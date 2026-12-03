@@ -1,0 +1,44 @@
+# AGENTS.md — Guide for AI Agents Maintaining `qpcr-analysis-pipeline`
+
+This repository provides a modular, offline Python pipeline for analyzing Bio-Rad CFX384 gradient `.rdml` and Applied Biosystems QuantStudio `.eds` qPCR runs and generating CSV, Markdown, LaTeX, PDF, PNG/SVG, and PowerPoint deliverables.
+
+## Package Layout
+
+```text
+qpcr_pipeline/
+├── cli.py            # Entry point (`qpcr-analyze` / `python -m qpcr_pipeline.cli`), auto-discovery, stage dispatch
+├── design_parser.py  # Parses `<Date> - <Experiment Title>.md` and `.xlsx` Sheet1 setup recipes
+├── rdml_parser.py    # Bio-Rad CFX384 .rdml XML parser, dynamic row-to-temp mapping, -d(RFU)/dT melt peaks
+├── eds_parser.py     # QuantStudio .eds Spec v2.0.0 JSON parser
+├── qc_metrics.py     # Cq_Adj (45.0), Amp %, summary aggregation, replicate variation QC flags
+├── plotting.py       # Dual 240-DPI PNG and Inkscape-editable SVG (`svg.fonttype = "none"`) plots
+├── report_writer.py  # Markdown, LaTeX, and `pdflatex` PDF generation
+└── pptx_builder.py   # Standardized 16:9 PowerPoint deck builder
+```
+
+## Design Invariants (Do Not Break)
+
+1. **No Hardcoded Plate Rows or Sample Counts**:
+   - Populated rows vary by run; `rdml_parser.py` must derive populated rows dynamically from `react` IDs and map them to annealing temperatures from `.md` or `<gradient>` bounds.
+   - Support 1 or more samples per oligo/target using `get_sample_color_map()` (not hardcoded two-allele assumptions).
+2. **Dynamic Setup Recipe**:
+   - Extract `Sheet1` from the companion `.xlsx` dynamically, including the total reaction volume (do not hardcode `10 µL`).
+3. **Summary Table Columns**:
+   - Default 6 columns: `Oligo`, `Temp`, `Template`, `Amp %`, `Cq (Mean ± SD)`, `Melt Curve Analysis`.
+   - Include `Specificity Assessment` **only** when `--specificity` is passed or explicitly requested in `.md`.
+4. **Slide & Report Structure**:
+   - **Title Slide**: Parse `<Date> - <Experiment Title>` from the filename stem; `<Experiment Title>` is the main title and `<Date>` is the sub-header (no footer on Slide 1).
+   - **Slide 2**: Structured 2-column cards (`Run & Assay Metadata`, `Oligo Combinations & Gradient Mapping`, `Thermal & Detection Settings`) + bottom summary banner.
+   - **Individual Target + Temp Slides**: `<Oligo> - <Temp>.0 °C (Row <Row>)` with side-by-side Amplification & Melt Peak (`60–95 °C`), right-side rounded-pill legend badges (one per sample), and well-wise table.
+   - **Final Slide & Final Report Section (`QC & Diagnostics`)**: Summarize call rate and explicitly call out wide replicate variation (`SD_Cq >= 1.0`, `CV >= 5%`, `Tm SD > 1.5 °C`, or partial dropouts) with well IDs.
+   - **Footers (Slides 2+)**: Left = `<Date>`, Center = `Operator: <Name>`, Right = Slide Number.
+5. **Inkscape SVG & LaTeX Margins**:
+   - Keep `plt.rcParams["svg.fonttype"] = "none"` so SVGs remain text-editable in Inkscape.
+   - Wrap long LaTeX metadata values with `p{...}` and use `\footnotesize` + `@{}l...{}` on recipe tables to prevent margin overflow.
+
+## Development & Verification (Windows)
+
+- Editable install: `pip install -e . --no-deps`
+- Test CLI: `python -m qpcr_pipeline.cli "<path-to-run>.rdml"`
+- Visually verify generated PDF pages with `pypdfium2` + image inspection after layout changes.
+- Keep modules focused and under ~350 lines each.

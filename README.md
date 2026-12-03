@@ -13,7 +13,9 @@ pip install -e .
 ## Usage
 
 ```powershell
-qpcr-analyze "03-12-2026 - LIBRA - Rice Allele primer test Round III.rdml"
+python -m qpcr_pipeline.cli "<Date> - <Experiment Title>.rdml"
+# or, if Scripts is on PATH:
+qpcr-analyze "<Date> - <Experiment Title>.rdml"
 ```
 
 Optional overrides:
