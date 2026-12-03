@@ -42,7 +42,7 @@ def plot_cq_comparison(
     samples = list(dict.fromkeys(summary_df["Template"]))
     n_oligos = max(1, len(oligos))
 
-    fig, axes = plt.subplots(1, n_oligos, figsize=(max(6.5, 4.2 * n_oligos), 4.8), sharey=True, squeeze=False)
+    fig, axes = plt.subplots(1, n_oligos, figsize=(max(10.5, 4.0 * n_oligos), 4.6), sharey=True, squeeze=False)
     axes_1d = axes[0]
     fig.suptitle(
         "Gradient qPCR Cq Comparison Across Oligo Combinations & Samples\n(Undetermined = 45.0 for display)",

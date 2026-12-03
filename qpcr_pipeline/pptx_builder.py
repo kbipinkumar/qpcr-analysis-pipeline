@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 import pandas as pd
+from PIL import Image
 from pptx import Presentation
 from pptx.dml.color import RGBColor
 from pptx.enum.shapes import MSO_SHAPE
@@ -25,6 +26,19 @@ RED_BG = RGBColor(0xFF, 0xEB, 0xEE)
 def _hex_to_rgb(hx: str) -> RGBColor:
     hx = hx.lstrip("#")
     return RGBColor(int(hx[0:2], 16), int(hx[2:4], 16), int(hx[4:6], 16))
+
+
+def _add_picture_fit(slide, img_path: Path, left: float, top: float, max_w: float, max_h: float):
+    """Add picture scaled to fit within (max_w, max_h) inches, centered horizontally."""
+    with Image.open(img_path) as im:
+        px_w, px_h = im.size
+    aspect = px_w / max(1, px_h)
+    w, h = max_w, max_w / aspect
+    if h > max_h:
+        h = max_h
+        w = max_h * aspect
+    x = left + (max_w - w) / 2.0
+    slide.shapes.add_picture(str(img_path), Inches(x), Inches(top), width=Inches(w), height=Inches(h))
 
 
 def build_pptx(
@@ -248,7 +262,7 @@ def build_pptx(
     add_title(s_ov, "Cq Comparison Across Oligo Combinations & Temperatures", "Undetermined plotted at 45.0")
     add_footer(s_ov, slide_num)
     slide_num += 1
-    s_ov.shapes.add_picture(str(png_dir / f"{base_name} - Cq_Comparison.png"), Inches(0.55), Inches(1.30), width=Inches(12.2))
+    _add_picture_fit(s_ov, png_dir / f"{base_name} - Cq_Comparison.png", 0.55, 1.22, 12.23, 5.58)
 
     # Individual Target + Temperature Slides
     tcols = ["Well", "Fluor", "Target", "Content", "Sample", "Cq", "Melt Temperature"]
