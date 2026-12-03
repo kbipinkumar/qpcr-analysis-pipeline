@@ -1,0 +1,198 @@
+"""Dual PNG (240 DPI) and Inkscape-editable SVG (svg.fonttype = 'none') plotting."""
+
+from pathlib import Path
+from typing import Dict, List, Tuple
+
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+
+plt.rcParams["svg.fonttype"] = "none"
+plt.rcParams["font.family"] = "DejaVu Sans"
+
+SAMPLE_PALETTE = ["#00897B", "#1565C0", "#D81B60", "#F4511E", "#6A1B9A", "#2E7D32"]
+
+
+def get_sample_color_map(samples: List[str]) -> Dict[str, str]:
+    """Assign a consistent distinct color to each sample."""
+    return {s: SAMPLE_PALETTE[i % len(SAMPLE_PALETTE)] for i, s in enumerate(samples)}
+
+
+def save_dual(fig, png_dir: Path, svg_dir: Path, base_name: str, stem: str) -> Path:
+    """Save both PNG and Inkscape-editable SVG."""
+    png_path = png_dir / f"{base_name} - {stem}.png"
+    svg_path = svg_dir / f"{base_name} - {stem}.svg"
+    fig.savefig(png_path, dpi=240, bbox_inches="tight")
+    fig.savefig(svg_path, format="svg", bbox_inches="tight")
+    plt.close(fig)
+    return png_path
+
+
+def plot_cq_comparison(
+    summary_df: pd.DataFrame,
+    png_dir: Path,
+    svg_dir: Path,
+    base_name: str,
+    color_map: Dict[str, str],
+) -> Path:
+    """Bar chart comparing Mean Cq across oligo combinations, temperatures, and samples."""
+    oligos = list(dict.fromkeys(summary_df["Oligo_Combination"]))
+    samples = list(dict.fromkeys(summary_df["Template"]))
+    n_oligos = max(1, len(oligos))
+
+    fig, axes = plt.subplots(1, n_oligos, figsize=(max(6.5, 4.2 * n_oligos), 4.6), sharey=True, squeeze=False)
+    axes_1d = axes[0]
+    fig.suptitle(
+        "Gradient qPCR Cq Comparison Across Oligo Combinations & Samples\n(Undetermined = 45.0 for display)",
+        fontsize=13, fontweight="bold", y=1.03,
+    )
+
+    n_s = max(1, len(samples))
+    width = min(0.36, 0.72 / n_s)
+
+    for ax, oligo in zip(axes_1d, oligos):
+        sub = summary_df[summary_df["Oligo_Combination"] == oligo].sort_values("Annealing_Temp_C")
+        temps = sorted(sub["Annealing_Temp_C"].unique())
+        x = np.arange(len(temps))
+
+        for s_idx, tmpl in enumerate(samples):
+            offset = (s_idx - (n_s - 1) / 2.0) * width
+            vals, errs, raws = [], [], []
+            for t in temps:
+                row = sub[(sub["Annealing_Temp_C"] == t) & (sub["Template"] == tmpl)]
+                if len(row):
+                    r = row.iloc[0]
+                    vals.append(r["Mean_Cq_Adj"])
+                    errs.append(0.0 if pd.isna(r["SD_Cq"]) else r["SD_Cq"])
+                    raws.append(r["Mean_Cq"])
+                else:
+                    vals.append(0.0)
+                    errs.append(0.0)
+                    raws.append(np.nan)
+
+            col = color_map[tmpl]
+            bars = ax.bar(x + offset, vals, width, yerr=errs, capsize=3, color=col, alpha=0.9, label=tmpl)
+            for rect, raw_v, err_v in zip(bars, raws, errs):
+                lbl = "ND" if pd.isna(raw_v) else f"{raw_v:.1f}"
+                ax.text(
+                    rect.get_x() + rect.get_width() / 2,
+                    rect.get_height() + err_v + 0.8,
+                    lbl,
+                    ha="center", va="bottom", fontsize=7.5, fontweight="bold", color=col,
+                )
+
+        ax.axhline(45.0, color="#666666", linestyle="--", linewidth=0.9, alpha=0.6)
+        ax.set_title(oligo, fontsize=11, fontweight="bold")
+        ax.set_xticks(x)
+        ax.set_xticklabels([f"{t} °C" for t in temps], fontsize=9)
+        ax.set_ylim(0, 52)
+        ax.grid(axis="y", linestyle=":", alpha=0.5)
+
+    axes_1d[0].set_ylabel("Mean Cq (cycles)", fontsize=10, fontweight="bold")
+    handles, labels = axes_1d[0].get_legend_handles_labels()
+    fig.legend(handles, labels, loc="upper right", frameon=True, fontsize=9)
+    fig.tight_layout()
+    return save_dual(fig, png_dir, svg_dir, base_name, "Cq_Comparison")
+
+
+def plot_single_panel(
+    oligo: str,
+    temp,
+    row_ch: str,
+    sub_df: pd.DataFrame,
+    wells_lookup: Dict[str, Dict],
+    png_dir: Path,
+    svg_dir: Path,
+    base_name: str,
+    color_map: Dict[str, str],
+) -> Tuple[Path, Path]:
+    """Generate individual Amplification & Melt Peak plots for one (Oligo, Temp) condition."""
+    fig_a, ax_a = plt.subplots(figsize=(5.1, 3.35))
+    max_cyc = 38
+    for _, r in sub_df.iterrows():
+        w = wells_lookup[r["Well"]]
+        col = color_map[r["Template"]]
+        if len(w["cycs"]):
+            ax_a.plot(w["cycs"], w["fls"], color=col, linewidth=1.4, alpha=0.9)
+            max_cyc = max(max_cyc, int(np.max(w["cycs"])) + 2)
+    ax_a.set_title("Amplification", fontsize=11, fontweight="bold", pad=6)
+    ax_a.set_xlabel("Cycles", fontsize=9, fontweight="bold")
+    ax_a.set_ylabel("RFU", fontsize=9, fontweight="bold")
+    ax_a.set_xlim(0, max_cyc)
+    ax_a.minorticks_on()
+    ax_a.grid(True, which="major", linestyle=":", alpha=0.55, color="#B0B0B0")
+    ax_a.tick_params(labelsize=8, direction="in", top=True, right=True)
+    fig_a.tight_layout()
+    t_str = f"{int(temp)}" if float(temp).is_integer() else f"{temp}"
+    amp_png = save_dual(fig_a, png_dir, svg_dir, base_name, f"{oligo}_{t_str}C_Row{row_ch}_amp")
+
+    fig_m, ax_m = plt.subplots(figsize=(5.1, 3.35))
+    for _, r in sub_df.iterrows():
+        w = wells_lookup[r["Well"]]
+        col = color_map[r["Template"]]
+        if len(w["tmps"]):
+            ax_m.plot(w["tmps"], w["dflt"], color=col, linewidth=1.4, alpha=0.9)
+    ax_m.set_title("Melt Peak", fontsize=11, fontweight="bold", pad=6)
+    ax_m.set_xlabel("Temperature, Celsius", fontsize=9, fontweight="bold")
+    ax_m.set_ylabel("-d(RFU)/dT", fontsize=9, fontweight="bold")
+    ax_m.set_xlim(60, 95)
+    ax_m.minorticks_on()
+    ax_m.grid(True, which="major", linestyle=":", alpha=0.55, color="#B0B0B0")
+    ax_m.tick_params(labelsize=8, direction="in", top=True, right=True)
+    fig_m.tight_layout()
+    melt_png = save_dual(fig_m, png_dir, svg_dir, base_name, f"{oligo}_{t_str}C_Row{row_ch}_melt")
+
+    return amp_png, melt_png
+
+
+def plot_oligo_combined(
+    oligo: str,
+    wells: List[Dict],
+    png_dir: Path,
+    svg_dir: Path,
+    base_name: str,
+    color_map: Dict[str, str],
+) -> Path:
+    """Generate multi-temperature combined Amplification & Melt curves for one oligo."""
+    sub_wells = [w for w in wells if w["Oligo_Combination"] == oligo]
+    temps = sorted({w["Annealing_Temp_C"] for w in sub_wells})
+    samples = list(dict.fromkeys(w["Template"] for w in sub_wells))
+    linestyles = ["-", "--", "-.", ":"]
+
+    fig, axes = plt.subplots(len(temps), 2, figsize=(12.5, 3.2 * len(temps)), squeeze=False)
+    fig.suptitle(f"{oligo} — Amplification & Melt Curves", fontsize=13, fontweight="bold", y=1.01)
+
+    for r_idx, temp in enumerate(temps):
+        ax_amp, ax_melt = axes[r_idx, 0], axes[r_idx, 1]
+        t_wells = [w for w in sub_wells if w["Annealing_Temp_C"] == temp]
+        for s_idx, tmpl in enumerate(samples):
+            tw = [w for w in t_wells if w["Template"] == tmpl]
+            col = color_map[tmpl]
+            ls = linestyles[s_idx % len(linestyles)]
+            for i, w in enumerate(tw):
+                lbl = f"{tmpl} (n={len(tw)})" if i == 0 else None
+                if len(w["cycs"]):
+                    ax_amp.plot(w["cycs"], w["fls"], color=col, linestyle=ls, linewidth=1.6, alpha=0.88, label=lbl)
+                if len(w["tmps"]):
+                    ax_melt.plot(w["tmps"], w["dflt"], color=col, linestyle=ls, linewidth=1.6, alpha=0.88, label=lbl)
+
+        ax_amp.set_title(f"{temp:g} °C — Amplification", fontsize=10, fontweight="bold")
+        ax_amp.set_xlabel("Cycle", fontsize=9)
+        ax_amp.set_ylabel("RFU", fontsize=9)
+        ax_amp.grid(True, linestyle=":", alpha=0.5)
+        ax_amp.legend(fontsize=8, loc="upper left")
+
+        ax_melt.set_title(f"{temp:g} °C — Melt Curve (-dF/dT)", fontsize=10, fontweight="bold")
+        ax_melt.set_xlabel("Temperature (°C)", fontsize=9)
+        ax_melt.set_ylabel("-dF/dT", fontsize=9)
+        ax_melt.set_xlim(68, 95)
+        melt_vals = [float(np.max(w["dflt"][w["tmps"] >= 68.0])) for w in t_wells if len(w["tmps"]) and np.any(w["tmps"] >= 68.0)]
+        melt_max = max(melt_vals) if melt_vals else 50.0
+        ax_melt.set_ylim(-10, max(50.0, melt_max * 1.18))
+        ax_melt.grid(True, linestyle=":", alpha=0.5)
+        ax_melt.legend(fontsize=8, loc="upper left")
+
+    fig.tight_layout()
+    return save_dual(fig, png_dir, svg_dir, base_name, oligo)

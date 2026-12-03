@@ -1,0 +1,89 @@
+"""Parse Applied Biosystems QuantStudio .eds archives (Spec v2.0.0 JSON)."""
+
+import json
+import zipfile
+from pathlib import Path
+from typing import Dict, List, Tuple
+
+import numpy as np
+
+
+def parse_eds(eds_path: Path) -> Tuple[Dict, List[Dict]]:
+    """Extract metadata and per-well amplification/melt data from QuantStudio .eds v2."""
+    with zipfile.ZipFile(eds_path, "r") as zf:
+        names = set(zf.namelist())
+        if "summary.json" not in names:
+            raise ValueError(f"Unsupported .eds version in {eds_path.name} (missing summary.json)")
+
+        summary = json.loads(zf.read("summary.json"))
+        run_sum = json.loads(zf.read("run/run_summary.json")) if "run/run_summary.json" in names else {}
+        plate = json.loads(zf.read("setup/plate_setup.json")) if "setup/plate_setup.json" in names else {}
+        analysis = json.loads(zf.read("primary/analysis_result.json")) if "primary/analysis_result.json" in names else {}
+        multi = json.loads(zf.read("primary/multicomponent_data.json")) if "primary/multicomponent_data.json" in names else {}
+
+    meta = {
+        "source_type": "eds",
+        "experiment_id": summary.get("experimentName", eds_path.stem),
+        "run_id": summary.get("runStatus", ""),
+        "instrument": f"{summary.get('instrumentType', '')} ({summary.get('blockType', '')})".strip(),
+        "date_made": str(run_sum.get("startTime", "")),
+        "date_updated": str(run_sum.get("endTime", "")),
+        "plate_format": summary.get("blockType", "384-well"),
+        "software": "QuantStudio Design & Analysis v2",
+        "bg_method": "QuantStudio Baseline",
+        "cq_method": "Relative Threshold / Ct",
+        "thermal_protocol": eds_path.name,
+        "lid_temp_c": "105",
+        "row_temp_map": {},
+    }
+
+    n_cols = 24 if "384" in meta["plate_format"] else 12
+    setup_by_idx = {w["index"]: w for w in plate.get("wells", [])}
+    bubble_by_idx = {w["wellIndex"]: w.get("bubbleFound", False) for w in multi.get("wellData", [])}
+
+    wells: List[Dict] = []
+    for wr in analysis.get("wellResults", []):
+        idx = wr["wellIndex"]
+        row_ch = chr(65 + idx // n_cols)
+        col_idx = (idx % n_cols) + 1
+        well = f"{row_ch}{col_idx}"
+        sw = setup_by_idx.get(idx, {})
+        sample = sw.get("sampleName", "Unknown")
+
+        for rr in wr.get("reactionResults", []):
+            target = rr.get("targetName", "Target")
+            amp = rr.get("amplificationResult", {})
+            melt = rr.get("meltResult", {})
+            raw_cq = amp.get("cq", -1.0)
+            cq = float(raw_cq) if (raw_cq is not None and float(raw_cq) > 0) else np.nan
+            drn = np.array(amp.get("deltaRn", amp.get("rn", [])), dtype=float)
+            cycs = np.arange(1, len(drn) + 1, dtype=float)
+            tmps = np.array(melt.get("derivativeRnTemperatures", []), dtype=float)
+            dflt = np.array(melt.get("derivativeRn", []), dtype=float)
+            peaks = melt.get("peaks", [])
+            tm_peak = float(peaks[0]["temperature"]) if peaks else (float(tmps[np.argmax(dflt)]) if len(dflt) else np.nan)
+
+            wells.append({
+                "Reaction_ID": idx + 1,
+                "Well": well,
+                "Row": row_ch,
+                "Column": col_idx,
+                "Oligo_Combination": target,
+                "Annealing_Temp_C": 60.0,
+                "Template": sample,
+                "Cq": cq,
+                "Cq_Adj": 45.0 if np.isnan(cq) else cq,
+                "Amplified": not np.isnan(cq),
+                "Max_RFU": float(np.max(drn)) if len(drn) else np.nan,
+                "End_RFU": float(drn[-1]) if len(drn) else np.nan,
+                "Min_RFU": float(np.min(drn)) if len(drn) else np.nan,
+                "Tm_C": tm_peak,
+                "Melt_Peak_dFdT": float(np.max(dflt)) if len(dflt) else np.nan,
+                "Bubble_Found": bubble_by_idx.get(idx, False),
+                "cycs": cycs,
+                "fls": drn,
+                "tmps": tmps,
+                "dflt": dflt,
+            })
+
+    return meta, wells

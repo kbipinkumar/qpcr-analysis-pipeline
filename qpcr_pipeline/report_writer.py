@@ -1,0 +1,328 @@
+"""Markdown, LaTeX, and PDF report generation."""
+
+import subprocess
+from pathlib import Path
+from typing import Dict, List
+
+import pandas as pd
+
+
+def tex_escape(s: str) -> str:
+    """Escape LaTeX special characters and common scientific symbols."""
+    s = str(s)
+    repls = [
+        ("\\", r"\textbackslash{}"),
+        ("&", r"\&"),
+        ("%", r"\%"),
+        ("$", r"\$"),
+        ("#", r"\#"),
+        ("_", r"\_"),
+        ("{", r"\{"),
+        ("}", r"\}"),
+        ("~", r"\textasciitilde{}"),
+        ("^", r"\textasciicircum{}"),
+        ("°", r"$^\circ$"),
+        ("±", r"$\pm$"),
+        ("µ", r"$\mu$"),
+        ("Δ", r"$\Delta$"),
+        ("→", r"$\rightarrow$"),
+        ("—", r"---"),
+    ]
+    for k, v in repls:
+        s = s.replace(k, v)
+    return s
+
+
+def build_markdown(
+    base_name: str,
+    run_date: str,
+    exp_title: str,
+    operator: str,
+    meta: Dict,
+    design_info: Dict,
+    recipe_cols: List[str],
+    recipe_rows: List[List[str]],
+    total_vol: str,
+    summary_df: pd.DataFrame,
+    wells_df: pd.DataFrame,
+    qc_flags: List[Dict],
+    include_specificity: bool,
+    png_dir: Path,
+) -> str:
+    """Generate the Markdown summary report."""
+    lines = [
+        f"# {exp_title}",
+        f"**Run Date:** {run_date or meta.get('date_made', '')[:10]} | **Operator:** {operator or '—'}",
+        "",
+        "## 1. Run & Assay Metadata",
+        "",
+        "| Parameter | Value |",
+        "| :--- | :--- |",
+        f"| **Operator** | {operator or '—'} |",
+        f"| **Experiment / Run** | {meta.get('experiment_id', '')} (`{meta.get('run_id', '')}`) |",
+        f"| **Date Made / Updated** | {meta.get('date_made', '')} / {meta.get('date_updated', '')} |",
+        f"| **Instrument** | {meta.get('instrument', '')} |",
+        f"| **Plate Format** | {meta.get('plate_format', '')} ({len(wells_df)} reactions populated) |",
+        f"| **Software** | {meta.get('software', '')} |",
+        f"| **Thermal Protocol** | `{meta.get('thermal_protocol', '')}` (Lid: {meta.get('lid_temp_c', '')} °C) |",
+        f"| **Baseline / Cq Method** | {meta.get('bg_method', '')} / {meta.get('cq_method', '')} |",
+    ]
+    if design_info.get("master_mix"):
+        lines.append(f"| **Master Mix** | {design_info['master_mix']} |")
+    if design_info.get("template_input"):
+        lines.append(f"| **Template Input** | {design_info['template_input']} |")
+
+    if recipe_cols and recipe_rows:
+        vol_lbl = f" ({total_vol} µL / reaction)" if total_vol else ""
+        lines.extend([
+            "",
+            f"## 2. PCR Reaction Setup Recipe{vol_lbl}",
+            "",
+            "| " + " | ".join(recipe_cols) + " |",
+            "| :--- |" + " :---: |" * (len(recipe_cols) - 1),
+        ])
+        for r in recipe_rows:
+            if "total" in r[0].lower():
+                lines.append("| **" + "** | **".join(r) + "** |")
+            else:
+                lines.append("| " + " | ".join(r) + " |")
+
+    lines.extend(["", "## 3. Summary of Results", ""])
+    hdr_cols = ["Oligo Combination", "Annealing Temp (°C)", "Template Type", "Amp %", "Cq Value (Mean ± SD)", "Melt Curve Analysis"]
+    if include_specificity:
+        hdr_cols.append("Specificity Assessment")
+    lines.append("| " + " | ".join(hdr_cols) + " |")
+    lines.append("| :--- | :---: | :--- | :---: | :---: | :--- |" + (" :--- |" if include_specificity else ""))
+
+    for _, r in summary_df.iterrows():
+        cq_str = "Undetermined (0/3)" if pd.isna(r["Mean_Cq"]) else f"{r['Mean_Cq']:.2f} ± {r['SD_Cq']:.2f} ({r['Replicates_Amplified']})"
+        row_cells = [
+            str(r["Oligo_Combination"]),
+            f"{r['Annealing_Temp_C']} °C",
+            str(r["Template"]),
+            f"{r['Amp_Pct']:.0f}%",
+            cq_str,
+            str(r["Melt_Curve_Analysis"]),
+        ]
+        if include_specificity:
+            row_cells.append(str(r["Specificity_Assessment"]))
+        lines.append("| " + " | ".join(row_cells) + " |")
+
+    lines.extend([
+        "",
+        "## 4. Graphical Overview",
+        "",
+        f"![Cq Comparison](../png/{base_name.replace(' ', '%20')}%20-%20Cq_Comparison.png)",
+        "",
+        "## 5. Individual Target & Temperature Plots",
+        "",
+    ])
+
+    oligos = list(dict.fromkeys(wells_df["Oligo_Combination"]))
+    for oligo in oligos:
+        sub_o = wells_df[wells_df["Oligo_Combination"] == oligo]
+        lines.extend([f"### {oligo}", ""])
+        for temp in sorted(sub_o["Annealing_Temp_C"].unique()):
+            row_ch = sub_o[sub_o["Annealing_Temp_C"] == temp]["Row"].iloc[0]
+            t_str = f"{int(temp)}" if float(temp).is_integer() else f"{temp}"
+            amp_url = f"../png/{base_name}%20-%20{oligo}_{t_str}C_Row{row_ch}_amp.png".replace(" ", "%20")
+            melt_url = f"../png/{base_name}%20-%20{oligo}_{t_str}C_Row{row_ch}_melt.png".replace(" ", "%20")
+            lines.extend([
+                f"#### {oligo} — {t_str}.0 °C (Row {row_ch})",
+                "",
+                "| Amplification | Melt Peak |",
+                "| :---: | :---: |",
+                f"| ![Amplification]({amp_url}) | ![Melt Peak]({melt_url}) |",
+                "",
+            ])
+
+    n_amp_total = int(wells_df["Amplified"].sum())
+    lines.extend([
+        "## 6. QC & Diagnostics",
+        "",
+        f"- **Total Reactions Analyzed**: {n_amp_total}/{len(wells_df)} wells amplified ({100.0 * n_amp_total / max(1, len(wells_df)):.1f}% call rate).",
+        f"- **Replicate Variation Callouts**: {len(qc_flags)}/{len(summary_df)} conditions flagged for wide `Cq` spread (`SD >= 1.0` or `CV >= 5%`), `Tm` shifts (`SD > 1.5 °C`), or partial dropouts.",
+        "",
+    ])
+    if qc_flags:
+        lines.extend([
+            "| Oligo | Temp | Template | QC Callout |",
+            "| :--- | :---: | :--- | :--- |",
+        ])
+        for q in qc_flags:
+            lines.append(f"| {q['Oligo']} | {q['Temp']} °C | {q['Template']} | {q['Flag']} |")
+
+    return "\n".join(lines)
+
+
+def build_latex_and_pdf(
+    base_name: str,
+    run_date: str,
+    exp_title: str,
+    operator: str,
+    meta: Dict,
+    design_info: Dict,
+    recipe_cols: List[str],
+    recipe_rows: List[List[str]],
+    total_vol: str,
+    summary_df: pd.DataFrame,
+    wells_df: pd.DataFrame,
+    qc_flags: List[Dict],
+    include_specificity: bool,
+    png_dir: Path,
+    latex_dir: Path,
+    pdf_dir: Path,
+) -> Path:
+    """Generate LaTeX report and compile to PDF using pdflatex."""
+    recipe_section = ""
+    if recipe_cols and recipe_rows:
+        col_spec = "@{}l" + "c" * (len(recipe_cols) - 1) + "@{}"
+        hdr_tex = " & ".join(f"\\textbf{{{tex_escape(c)}}}" for c in recipe_cols) + " \\\\"
+        r_lines = []
+        for i, r in enumerate(recipe_rows):
+            esc = [tex_escape(x) for x in r]
+            if i == len(recipe_rows) - 1:
+                r_lines.append("\\midrule\n" + " & ".join(f"\\textbf{{{x}}}" for x in esc) + " \\\\")
+            else:
+                r_lines.append(" & ".join(esc) + " \\\\")
+        vol_lbl = f" ({tex_escape(total_vol)} $\\mu$L / reaction)" if total_vol else ""
+        recipe_section = (
+            f"\\section*{{2. PCR Reaction Setup Recipe{vol_lbl}}}\n"
+            f"\\footnotesize\n\\begin{{tabular}}{{{col_spec}}}\n\\toprule\n{hdr_tex}\n\\midrule\n"
+            + "\n".join(r_lines)
+            + "\n\\bottomrule\n\\end{tabular}\n\\normalsize\n"
+        )
+
+    rows_tex = []
+    for _, r in summary_df.iterrows():
+        cq_str = "Undetermined" if pd.isna(r["Mean_Cq"]) else f"{r['Mean_Cq']:.2f} $\\pm$ {r['SD_Cq']:.2f} ({r['Replicates_Amplified']})"
+        cells = [
+            tex_escape(r["Oligo_Combination"]),
+            f"{r['Annealing_Temp_C']} $^\\circ$C",
+            tex_escape(r["Template"]),
+            f"{r['Amp_Pct']:.0f}\\%",
+            cq_str,
+            tex_escape(r["Melt_Curve_Analysis"]),
+        ]
+        if include_specificity:
+            cells.append(tex_escape(r["Specificity_Assessment"]))
+        rows_tex.append(" & ".join(cells) + " \\\\")
+
+    if include_specificity:
+        sum_spec = "p{2.1cm} c p{1.5cm} c p{2.4cm} p{4.2cm} p{3.5cm}"
+        sum_hdr = "\\textbf{Oligo} & \\textbf{Temp} & \\textbf{Template} & \\textbf{Amp \\%} & \\textbf{Cq (Mean $\\pm$ SD)} & \\textbf{Melt Curve Analysis} & \\textbf{Specificity} \\\\"
+    else:
+        sum_spec = "p{2.4cm} c p{1.8cm} c p{2.6cm} p{6.8cm}"
+        sum_hdr = "\\textbf{Oligo} & \\textbf{Temp} & \\textbf{Template} & \\textbf{Amp \\%} & \\textbf{Cq (Mean $\\pm$ SD)} & \\textbf{Melt Curve Analysis} \\\\"
+
+    png_cq = (png_dir / f"{base_name} - Cq_Comparison.png").as_posix()
+    oligo_figs = []
+    for oligo in list(dict.fromkeys(wells_df["Oligo_Combination"])):
+        sub_o = wells_df[wells_df["Oligo_Combination"] == oligo]
+        oligo_figs.append(f"\\subsection*{{{tex_escape(oligo)}}}")
+        for idx, temp in enumerate(sorted(sub_o["Annealing_Temp_C"].unique())):
+            row_ch = sub_o[sub_o["Annealing_Temp_C"] == temp]["Row"].iloc[0]
+            t_str = f"{int(temp)}" if float(temp).is_integer() else f"{temp}"
+            p_amp = (png_dir / f"{base_name} - {oligo}_{t_str}C_Row{row_ch}_amp.png").as_posix()
+            p_melt = (png_dir / f"{base_name} - {oligo}_{t_str}C_Row{row_ch}_melt.png").as_posix()
+            oligo_figs.append(
+                f"\\subsubsection*{{{tex_escape(oligo)} --- {t_str}.0 $^\\circ$C (Row {row_ch})}}\n"
+                f"\\begin{{center}}\n\\includegraphics[width=0.48\\textwidth]{{{p_amp}}}\\hfill\n"
+                f"\\includegraphics[width=0.48\\textwidth]{{{p_melt}}}\n\\end{{center}}"
+            )
+            if (idx + 1) % 2 == 0:
+                oligo_figs.append("\\clearpage")
+
+    qc_table = ""
+    if qc_flags:
+        qc_rows = [
+            f"{tex_escape(q['Oligo'])} & {q['Temp']} $^\\circ$C & {tex_escape(q['Template'])} & {tex_escape(q['Flag'])} \\\\"
+            for q in qc_flags
+        ]
+        qc_table = (
+            "\\footnotesize\n\\begin{longtable}{p{2.2cm} c p{1.6cm} p{10.5cm}}\n\\toprule\n"
+            "\\textbf{Oligo} & \\textbf{Temp} & \\textbf{Template} & \\textbf{QC Callout} \\\\\n\\midrule\n\\endhead\n"
+            + "\n".join(qc_rows)
+            + "\n\\bottomrule\n\\end{longtable}\n\\normalsize"
+        )
+
+    n_amp_total = int(wells_df["Amplified"].sum())
+    tex_src = rf"""\documentclass[10pt,a4paper]{{article}}
+\usepackage[margin=0.6in]{{geometry}}
+\usepackage{{booktabs}}
+\usepackage{{longtable}}
+\usepackage{{array}}
+\usepackage{{graphicx}}
+\usepackage{{hyperref}}
+
+\title{{\textbf{{{tex_escape(exp_title)}}}\\[4pt]\large Gradient qPCR Analysis Summary}}
+\author{{Operator: {tex_escape(operator or '---')} \quad|\quad {tex_escape(meta.get('plate_format', ''))}}}
+\date{{{tex_escape(run_date or meta.get('date_made', '')[:10])}}}
+
+\begin{{document}}
+\maketitle
+
+\section*{{1. Run \& Assay Metadata}}
+\begin{{tabular}}{{p{{3.8cm}}p{{13.2cm}}}}
+\toprule
+\textbf{{Parameter}} & \textbf{{Value}} \\
+\midrule
+Operator & {tex_escape(operator or '---')} \\
+Experiment / Run & {tex_escape(meta.get('experiment_id', ''))} ({tex_escape(meta.get('run_id', ''))}) \\
+Date Made / Updated & {tex_escape(meta.get('date_made', ''))} / {tex_escape(meta.get('date_updated', ''))} \\
+Instrument & {tex_escape(meta.get('instrument', ''))} \\
+Plate Format & {tex_escape(meta.get('plate_format', ''))} ({len(wells_df)} wells populated) \\
+Software & {tex_escape(meta.get('software', ''))} \\
+Thermal Protocol & {tex_escape(meta.get('thermal_protocol', ''))} (Lid: {tex_escape(meta.get('lid_temp_c', ''))} $^\circ$C) \\
+Baseline / Cq Method & {tex_escape(meta.get('bg_method', ''))} / {tex_escape(meta.get('cq_method', ''))} \\
+\bottomrule
+\end{{tabular}}
+
+{recipe_section}
+
+\clearpage
+\section*{{3. Summary of Results}}
+\footnotesize
+\begin{{longtable}}{{{sum_spec}}}
+\toprule
+{sum_hdr}
+\midrule
+\endhead
+{chr(10).join(rows_tex)}
+\bottomrule
+\end{{longtable}}
+\normalsize
+
+\section*{{4. Graphical Overview}}
+\begin{{center}}
+\includegraphics[width=0.98\textwidth]{{{png_cq}}}
+\end{{center}}
+
+\clearpage
+\section*{{5. Individual Target \& Temperature Plots}}
+{chr(10).join(oligo_figs)}
+
+\clearpage
+\section*{{6. QC \& Diagnostics}}
+\begin{{itemize}}
+  \item \textbf{{Total Wells}}: {n_amp_total}/{len(wells_df)} amplified ({100.0 * n_amp_total / max(1, len(wells_df)):.1f}\% call rate).
+  \item \textbf{{Replicate Variation Callouts}}: {len(qc_flags)}/{len(summary_df)} conditions flagged for wide Cq spread (SD $\ge$ 1.0 or CV $\ge$ 5\%), Tm shifts (SD $>$ 1.5 $^\circ$C), or partial dropouts.
+\end{{itemize}}
+{qc_table}
+
+\end{{document}}
+"""
+    tex_path = latex_dir / f"{base_name}.tex"
+    tex_path.write_text(tex_src, encoding="utf-8")
+
+    for _ in range(2):
+        subprocess.run(
+            ["pdflatex", "-interaction=nonstopmode", "-output-directory", str(pdf_dir), str(tex_path)],
+            capture_output=True, text=True,
+        )
+    pdf_path = pdf_dir / f"{base_name}.pdf"
+    for ext in (".aux", ".log", ".out"):
+        aux = pdf_dir / f"{base_name}{ext}"
+        if aux.exists():
+            aux.unlink()
+    return pdf_path

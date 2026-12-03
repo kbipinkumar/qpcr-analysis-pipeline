@@ -1,0 +1,133 @@
+"""Parse companion .md design notes and .xlsx setup recipes."""
+
+import re
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+
+import openpyxl
+
+
+def parse_run_name(stem: str) -> Tuple[str, str]:
+    """Split '<Date> - <Experiment Title>' into (date_str, title_str)."""
+    m = re.match(r"^(\d{2}-\d{2}-\d{4})\s*-\s*(.+)$", stem.strip())
+    if m:
+        return m.group(1).strip(), m.group(2).strip()
+    return "", stem.strip()
+
+
+def parse_md_design(md_path: Optional[Path]) -> Dict:
+    """Extract operator, objective, temperatures, specificity request, and notes from .md."""
+    info: Dict = {
+        "operator": "",
+        "objective": "",
+        "temps_mentioned": [],
+        "master_mix": "",
+        "template_input": "",
+        "request_specificity": False,
+        "raw_text": "",
+    }
+    if not md_path or not md_path.exists():
+        return info
+
+    text = md_path.read_text(encoding="utf-8", errors="replace")
+    info["raw_text"] = text
+
+    m_op = re.search(r"Operator\s*:\s*(.+)", text, re.IGNORECASE)
+    if m_op:
+        info["operator"] = m_op.group(1).strip()
+
+    m_obj = re.search(r"#\s*Objective\s*\n+[-*]?\s*(.+)", text, re.IGNORECASE)
+    if m_obj:
+        info["objective"] = m_obj.group(1).strip()
+
+    m_mm = re.search(r"##\s*PCR Master Mix\s*\n+[-*]?\s*(.+)", text, re.IGNORECASE)
+    if m_mm:
+        info["master_mix"] = re.sub(r"<[^>]+>", "", m_mm.group(1)).strip()
+
+    m_ti = re.search(r"##\s*Templates\s*\(([^)]+)\)", text, re.IGNORECASE)
+    if m_ti:
+        info["template_input"] = m_ti.group(1).strip()
+
+    temps = [int(t) for t in re.findall(r"(\d{2})\s*°?\s*C", text)]
+    info["temps_mentioned"] = sorted(set(temps))
+
+    if re.search(r"specificity\s+assessment", text, re.IGNORECASE):
+        info["request_specificity"] = True
+
+    return info
+
+
+def parse_xlsx_recipe(xlsx_path: Optional[Path]) -> Tuple[List[str], List[List[str]], str]:
+    """Extract per-reaction setup recipe from Sheet1 of companion .xlsx."""
+    if not xlsx_path or not xlsx_path.exists():
+        return [], [], ""
+
+    try:
+        wb = openpyxl.load_workbook(xlsx_path, data_only=True)
+    except Exception:
+        return [], [], ""
+
+    ws = wb.worksheets[0]
+    raw_rows = []
+    for r in range(1, ws.max_row + 1):
+        vals = [ws.cell(r, c).value for c in range(1, ws.max_column + 1)]
+        if any(v is not None for v in vals):
+            raw_rows.append((r, vals))
+
+    # Locate component column (first column with >= 5 non-empty string labels in lower rows)
+    comp_col = None
+    for c in range(ws.max_column):
+        str_count = sum(1 for _, v in raw_rows if c < len(v) and isinstance(v[c], str) and v[c].strip())
+        if str_count >= 5:
+            comp_col = c
+            break
+
+    if comp_col is None:
+        return [], [], ""
+
+    # Locate numeric mix columns to the right of comp_col
+    mix_cols = []
+    for c in range(comp_col + 1, ws.max_column):
+        num_count = sum(
+            1 for _, v in raw_rows
+            if c < len(v) and isinstance(v[c], (int, float))
+        )
+        if num_count >= 3:
+            mix_cols.append(c)
+
+    if not mix_cols:
+        return [], [], ""
+
+    # Build column headers from rows above component list
+    headers = ["Component"]
+    for idx, c in enumerate(mix_cols, start=1):
+        parts = []
+        for r_idx, v in raw_rows[:4]:
+            if c < len(v) and v[c] is not None and not isinstance(v[c], (int, float)):
+                parts.append(str(v[c]).strip())
+        label = "-".join(parts) if parts else f"Mix {idx}"
+        headers.append(f"{idx}: {label} (µL)")
+
+    # Build recipe rows
+    recipe_rows: List[List[str]] = []
+    total_vol = ""
+    for _, v in raw_rows:
+        comp = v[comp_col] if comp_col < len(v) else None
+        if not isinstance(comp, str) or not comp.strip():
+            continue
+        comp_str = comp.strip()
+        row_vals = [comp_str]
+        has_any = False
+        for c in mix_cols:
+            val = v[c] if c < len(v) else None
+            if isinstance(val, (int, float)):
+                has_any = True
+                row_vals.append(f"{round(float(val), 2):g}")
+            else:
+                row_vals.append("—")
+        if has_any:
+            if "total" in comp_str.lower():
+                total_vol = row_vals[1]
+            recipe_rows.append(row_vals)
+
+    return headers, recipe_rows, total_vol
