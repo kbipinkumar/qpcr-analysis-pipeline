@@ -64,10 +64,12 @@ def main():
 
     df_wells = pd.DataFrame([{k: v for k, v in w.items() if k not in ("cycs", "fls", "tmps", "dflt")} for w in wells_raw])
     df_wells["Cq_Rounded"] = df_wells["Cq"].round(2)
-    df_wells.to_csv(dirs["csv"] / f"{base_name}.csv", index=False)
-
     summary_df, qc_flags = build_summary_and_qc(df_wells)
-    summary_df.to_csv(dirs["csv"] / f"{base_name}_summary.csv", index=False)
+    try:
+        df_wells.to_csv(dirs["csv"] / f"{base_name}.csv", index=False)
+        summary_df.to_csv(dirs["csv"] / f"{base_name}_summary.csv", index=False)
+    except PermissionError as exc:
+        print(f"Warning: could not overwrite locked CSV ({exc}); continuing with in-memory data.")
     (dirs["csv"] / f"{base_name}_metadata.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
     (dirs["csv"] / f"{base_name}_qc_flags.json").write_text(json.dumps(qc_flags, indent=2), encoding="utf-8")
 

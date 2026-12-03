@@ -42,11 +42,11 @@ def plot_cq_comparison(
     samples = list(dict.fromkeys(summary_df["Template"]))
     n_oligos = max(1, len(oligos))
 
-    fig, axes = plt.subplots(1, n_oligos, figsize=(max(6.5, 4.2 * n_oligos), 4.6), sharey=True, squeeze=False)
+    fig, axes = plt.subplots(1, n_oligos, figsize=(max(6.5, 4.2 * n_oligos), 4.8), sharey=True, squeeze=False)
     axes_1d = axes[0]
     fig.suptitle(
         "Gradient qPCR Cq Comparison Across Oligo Combinations & Samples\n(Undetermined = 45.0 for display)",
-        fontsize=13, fontweight="bold", y=1.03,
+        fontsize=13, fontweight="bold", y=0.98,
     )
 
     n_s = max(1, len(samples))
@@ -92,8 +92,12 @@ def plot_cq_comparison(
 
     axes_1d[0].set_ylabel("Mean Cq (cycles)", fontsize=10, fontweight="bold")
     handles, labels = axes_1d[0].get_legend_handles_labels()
-    fig.legend(handles, labels, loc="upper right", frameon=True, fontsize=9)
-    fig.tight_layout()
+    fig.legend(
+        handles, labels,
+        loc="upper center", bbox_to_anchor=(0.5, 0.89),
+        ncol=min(4, max(1, len(samples))), frameon=True, fontsize=9.5,
+    )
+    fig.tight_layout(rect=[0, 0, 1, 0.83])
     return save_dual(fig, png_dir, svg_dir, base_name, "Cq_Comparison")
 
 
@@ -162,7 +166,7 @@ def plot_oligo_combined(
     linestyles = ["-", "--", "-.", ":"]
 
     fig, axes = plt.subplots(len(temps), 2, figsize=(12.5, 3.2 * len(temps)), squeeze=False)
-    fig.suptitle(f"{oligo} — Amplification & Melt Curves", fontsize=13, fontweight="bold", y=1.01)
+    fig.suptitle(f"{oligo} — Amplification & Melt Curves", fontsize=13, fontweight="bold", y=0.98)
 
     for r_idx, temp in enumerate(temps):
         ax_amp, ax_melt = axes[r_idx, 0], axes[r_idx, 1]
@@ -194,5 +198,5 @@ def plot_oligo_combined(
         ax_melt.grid(True, linestyle=":", alpha=0.5)
         ax_melt.legend(fontsize=8, loc="upper left")
 
-    fig.tight_layout()
+    fig.tight_layout(rect=[0, 0, 1, 0.95])
     return save_dual(fig, png_dir, svg_dir, base_name, oligo)
