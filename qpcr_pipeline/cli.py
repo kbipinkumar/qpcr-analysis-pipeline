@@ -16,6 +16,14 @@ from qpcr_pipeline.eds_parser import parse_eds
 from qpcr_pipeline.errors import InputError
 from qpcr_pipeline.plotting import get_sample_color_map, plot_cq_comparison, plot_oligo_combined
 from qpcr_pipeline.pptx_builder import build_pptx
+from qpcr_pipeline.provenance import (
+    build_provenance,
+    describe_input,
+    format_provenance_footer,
+    get_environment_info,
+    get_pipeline_info,
+    serialize_provenance,
+)
 from qpcr_pipeline.qc_metrics import build_summary_and_qc
 from qpcr_pipeline.rdml_parser import parse_rdml
 from qpcr_pipeline.report_writer import build_latex_and_pdf, build_markdown
@@ -112,6 +120,15 @@ def _run(args: argparse.Namespace) -> None:
         xlsx_path, _ = _resolve_companion(args.xlsx, in_path, ".xlsx")
         pptx_tmpl, _ = _resolve_companion(args.pptx, in_path, ".pptx")
 
+        pipeline_info = get_pipeline_info()
+        inputs_info = {
+            "run_file": describe_input(in_path),
+            "md": describe_input(md_path),
+            "xlsx": describe_input(xlsx_path),
+            "pptx_template": describe_input(pptx_tmpl),
+        }
+        provenance_footer = format_provenance_footer(pipeline_info, inputs_info["run_file"]["sha256"])
+
         design_info = parse_md_design(md_path)
         recipe_cols, recipe_rows, total_vol = parse_xlsx_recipe(xlsx_path)
 
@@ -120,7 +137,7 @@ def _run(args: argparse.Namespace) -> None:
         else:
             meta, wells_raw = parse_rdml(in_path, md_temps=design_info.get("temps_mentioned"), thresholds=DEFAULT_THRESHOLDS)
 
-        operator, _ = _resolve_operator(args.operator, meta, design_info, meta.get("source_type", "rdml"))
+        operator, operator_source = _resolve_operator(args.operator, meta, design_info, meta.get("source_type", "rdml"))
         include_spec = args.specificity or design_info.get("request_specificity", False)
 
         out_root = in_path.parent / base_name
@@ -165,6 +182,7 @@ def _run(args: argparse.Namespace) -> None:
                 recipe_cols, recipe_rows, total_vol, summary_df, df_wells, wells_raw,
                 qc_flags, include_spec, color_map, dirs["png"], dirs["svg"], dirs["pptx"],
                 pptx_tmpl, thresholds=DEFAULT_THRESHOLDS, written_files=written_files,
+                provenance_footer=provenance_footer,
             )
             written_files.append(out_pptx)
             print("PPTX:", out_pptx)
@@ -174,6 +192,7 @@ def _run(args: argparse.Namespace) -> None:
                 base_name, run_date, exp_title, operator, meta, design_info,
                 recipe_cols, recipe_rows, total_vol, summary_df, df_wells,
                 qc_flags, include_spec, dirs["png"], thresholds=DEFAULT_THRESHOLDS,
+                provenance_footer=provenance_footer,
             )
             md_out = dirs["markdown"] / f"{base_name}.md"
             atomic_write_text(md_out, md_text)
@@ -182,7 +201,7 @@ def _run(args: argparse.Namespace) -> None:
                 base_name, run_date, exp_title, operator, meta, design_info,
                 recipe_cols, recipe_rows, total_vol, summary_df, df_wells,
                 qc_flags, include_spec, dirs["png"], dirs["latex"], dirs["pdf"],
-                thresholds=DEFAULT_THRESHOLDS,
+                thresholds=DEFAULT_THRESHOLDS, provenance_footer=provenance_footer,
             )
             written_files.append(dirs["latex"] / f"{base_name}.tex")
             if pdf_out.exists():
@@ -196,6 +215,33 @@ def _run(args: argparse.Namespace) -> None:
         stale_files = [p.relative_to(out_root.resolve()).as_posix() for p in stale_paths]
         if stale_files:
             logger.warning("Stale file(s) from earlier run in %s: %s", out_root, ", ".join(stale_files))
+
+        env_info = get_environment_info(include_pdflatex=args.stage in ("all", "reports"))
+        resolved_args = {
+            "input_file": str(in_path),
+            "md": str(md_path) if md_path else None,
+            "xlsx": str(xlsx_path) if xlsx_path else None,
+            "pptx": str(pptx_tmpl) if pptx_tmpl else None,
+            "operator": args.operator,
+            "specificity": include_spec,
+            "stage": args.stage,
+        }
+        prov_data = build_provenance(
+            pipeline_info=pipeline_info,
+            environment_info=env_info,
+            argv=list(sys.argv),
+            resolved_args=resolved_args,
+            stage=args.stage,
+            operator=operator,
+            operator_source=operator_source,
+            inputs=inputs_info,
+            warnings=warnings_collected,
+            stale_files=stale_files,
+            out_root=out_root,
+            written_files=written_files,
+            thresholds=DEFAULT_THRESHOLDS,
+        )
+        atomic_write_text(prov_path, serialize_provenance(prov_data))
 
         print(f"Done: {len(df_wells)} wells, {len(summary_df)} summary rows, {len(qc_flags)} QC flags.")
     finally:

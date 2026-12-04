@@ -51,6 +51,7 @@ def build_markdown(
     include_specificity: bool,
     png_dir: Path,
     thresholds: QCThresholds = DEFAULT_THRESHOLDS,
+    provenance_footer: str = "",
 ) -> str:
     """Generate the Markdown summary report."""
     lines = [
@@ -156,6 +157,9 @@ def build_markdown(
         for q in qc_flags:
             lines.append(f"| {q['Oligo']} | {q['Temp']} °C | {q['Template']} | {q['Flag']} |")
 
+    if provenance_footer:
+        lines.extend(["", "---", "", f"*{provenance_footer}*"])
+
     return "\n".join(lines)
 
 
@@ -177,6 +181,7 @@ def build_latex_and_pdf(
     latex_dir: Path,
     pdf_dir: Path,
     thresholds: QCThresholds = DEFAULT_THRESHOLDS,
+    provenance_footer: str = "",
 ) -> Path:
     """Generate LaTeX report and compile to PDF using pdflatex."""
     recipe_section = ""
@@ -315,7 +320,7 @@ Baseline / Cq Method & {tex_escape(meta.get('bg_method', ''))} / {tex_escape(met
   \item \textbf{{Replicate Variation Callouts}}: {len(qc_flags)}/{len(summary_df)} conditions flagged for wide Cq spread (SD $\ge$ {thresholds.cq_sd_flag:.1f} or CV $\ge$ {thresholds.cq_cv_flag_pct:g}\%), Tm shifts (SD $>$ {thresholds.tm_sd_flag_c:.1f} $^\circ$C), or partial dropouts.
 \end{{itemize}}
 {qc_table}
-
+{f"{chr(10)}\\vspace{{10pt}}\\noindent\\footnotesize\\textit{{{tex_escape(provenance_footer)}}}\\normalsize" if provenance_footer else ""}
 \end{{document}}
 """
     tex_path = latex_dir / f"{base_name}.tex"

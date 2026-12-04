@@ -69,6 +69,7 @@ def build_pptx(
     template_pptx: Optional[Path] = None,
     thresholds: QCThresholds = DEFAULT_THRESHOLDS,
     written_files: Optional[List[Path]] = None,
+    provenance_footer: str = "",
 ) -> Path:
     """Build the standardized qPCR PowerPoint deck."""
     if template_pptx and template_pptx.exists():
@@ -349,6 +350,9 @@ def build_pptx(
         p_ok = tb_ok.text_frame.paragraphs[0]
         p_ok.text = "All technical replicate sets passed QC without wide Cq spread or Tm shifts."
         p_ok.font.size = Pt(14); p_ok.font.color.rgb = RGB_DARK
+
+    if provenance_footer:
+        s_qc.notes_slide.notes_text_frame.text = provenance_footer
 
     out_pptx = pptx_dir / f"{base_name}.pptx"
     prs.save(str(out_pptx))
