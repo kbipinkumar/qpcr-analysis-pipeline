@@ -117,14 +117,30 @@ def build_summary_and_qc(
                 cq_cv = (100.0 * cq_sd / cq_mean) if (not np.isnan(cq_sd) and cq_mean > 0) else np.nan
                 cq_adj_mean = float(sub["Cq_Adj"].mean())
                 max_rfu_mean = float(sub["Max_RFU"].mean())
-                tm_mean = float(sub["Tm_C"].mean())
-                tm_sd = float(sub["Tm_C"].std(ddof=1)) if len(sub) > 1 else 0.0
-                melt_h_mean = float(sub["Melt_Peak_dFdT"].mean())
 
+                amp_sub = sub[sub["Amplified"]]
+                amp_tms = amp_sub["Tm_C"].dropna()
+                amp_melt_h = amp_sub["Melt_Peak_dFdT"].dropna()
                 if n_amp == 0:
-                    melt_desc = f"No amplicon peak (flat baseline; max slope at {tm_mean:.1f} °C, -dF/dT={melt_h_mean:.1f})"
+                    tm_mean = np.nan
+                    tm_sd = np.nan
+                    melt_h_mean = np.nan
+                    all_tms = sub["Tm_C"].dropna()
+                    all_melt_h = sub["Melt_Peak_dFdT"].dropna()
+                    if len(all_tms) > 0:
+                        noise_tm = float(all_tms.mean())
+                        noise_h = float(all_melt_h.mean()) if len(all_melt_h) > 0 else np.nan
+                        melt_desc = f"No amplicon peak (flat baseline; noise max slope at {noise_tm:.1f} °C, -dF/dT={noise_h:.1f})"
+                    else:
+                        melt_desc = "No amplicon peak (flat baseline; noise max slope n/a)"
                 else:
-                    melt_desc = f"Distinct melt peak at Tm = {tm_mean:.1f} ± {tm_sd:.1f} °C (-dF/dT={melt_h_mean:.1f})"
+                    tm_mean = float(amp_tms.mean()) if len(amp_tms) > 0 else np.nan
+                    tm_sd = float(amp_tms.std(ddof=1)) if len(amp_tms) > 1 else np.nan
+                    melt_h_mean = float(amp_melt_h.mean()) if len(amp_melt_h) > 0 else np.nan
+                    tm_sd_str = "n/a" if np.isnan(tm_sd) else f"{tm_sd:.1f}"
+                    tm_mean_str = "n/a" if np.isnan(tm_mean) else f"{tm_mean:.1f}"
+                    melt_h_str = "n/a" if np.isnan(melt_h_mean) else f"{melt_h_mean:.1f}"
+                    melt_desc = f"Distinct melt peak at Tm = {tm_mean_str} ± {tm_sd_str} °C (-dF/dT={melt_h_str})"
 
                 dcq_val, dcq_bound, dcq_ref, spec = _compute_delta_cq(
                     tmpl, group_stats, present_samples, amp_templates, undet_templates, thresholds,
@@ -135,8 +151,12 @@ def build_summary_and_qc(
                 if not np.isnan(cq_sd) and (cq_sd >= thresholds.cq_sd_flag or (not np.isnan(cq_cv) and cq_cv >= thresholds.cq_cv_flag_pct)):
                     well_vals = ", ".join(f"{r['Well']}={r['Cq']:.2f}" for _, r in sub.iterrows() if not pd.isna(r["Cq"]))
                     issues.append(f"Wide Cq spread (SD={cq_sd:.2f}, CV={cq_cv:.1f}%: {well_vals})")
-                if n_amp > 0 and tm_sd > thresholds.tm_sd_flag_c:
-                    tm_vals = ", ".join(f"{r['Well']}={r['Tm_C']:.1f}°C" for _, r in sub.iterrows())
+                if n_amp >= 2 and not np.isnan(tm_sd) and tm_sd > thresholds.tm_sd_flag_c:
+                    tm_vals = ", ".join(
+                        f"{r['Well']}={r['Tm_C']:.1f}°C"
+                        for _, r in amp_sub.iterrows()
+                        if not pd.isna(r["Tm_C"])
+                    )
                     issues.append(f"Tm shift (SD={tm_sd:.2f}°C: {tm_vals})")
                 if 0 < n_amp < n_rep:
                     issues.append(f"Partial replicate dropout ({n_amp}/{n_rep} amplified)")
@@ -158,9 +178,9 @@ def build_summary_and_qc(
                     "SD_Cq": round(cq_sd, 2) if not np.isnan(cq_sd) else np.nan,
                     "Mean_Cq_Adj": round(cq_adj_mean, 2),
                     "Mean_Max_RFU": round(max_rfu_mean, 1),
-                    "Mean_Tm_C": round(tm_mean, 2),
-                    "SD_Tm_C": round(tm_sd, 2),
-                    "Mean_Melt_dFdT": round(melt_h_mean, 1),
+                    "Mean_Tm_C": round(tm_mean, 2) if not np.isnan(tm_mean) else np.nan,
+                    "SD_Tm_C": round(tm_sd, 2) if not np.isnan(tm_sd) else np.nan,
+                    "Mean_Melt_dFdT": round(melt_h_mean, 1) if not np.isnan(melt_h_mean) else np.nan,
                     "Melt_Curve_Analysis": melt_desc,
                     "Delta_Cq": dcq_val,
                     "Delta_Cq_Bound": dcq_bound,

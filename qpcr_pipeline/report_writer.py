@@ -98,7 +98,8 @@ def build_markdown(
     lines.append("| :--- | :---: | :--- | :---: | :---: | :--- |" + (" :--- |" if include_specificity else ""))
 
     for _, r in summary_df.iterrows():
-        cq_str = "Undetermined (0/3)" if pd.isna(r["Mean_Cq"]) else f"{r['Mean_Cq']:.2f} ± {r['SD_Cq']:.2f} ({r['Replicates_Amplified']})"
+        sd_str = "n/a" if pd.isna(r["SD_Cq"]) else f"{r['SD_Cq']:.2f}"
+        cq_str = "Undetermined (0/3)" if pd.isna(r["Mean_Cq"]) else f"{r['Mean_Cq']:.2f} ± {sd_str} ({r['Replicates_Amplified']})"
         row_cells = [
             str(r["Oligo_Combination"]),
             f"{r['Annealing_Temp_C']} °C",
@@ -199,7 +200,8 @@ def build_latex_and_pdf(
 
     rows_tex = []
     for _, r in summary_df.iterrows():
-        cq_str = "Undetermined" if pd.isna(r["Mean_Cq"]) else f"{r['Mean_Cq']:.2f} $\\pm$ {r['SD_Cq']:.2f} ({r['Replicates_Amplified']})"
+        sd_str = "n/a" if pd.isna(r["SD_Cq"]) else f"{r['SD_Cq']:.2f}"
+        cq_str = "Undetermined" if pd.isna(r["Mean_Cq"]) else f"{r['Mean_Cq']:.2f} $\\pm$ {sd_str} ({r['Replicates_Amplified']})"
         cells = [
             tex_escape(r["Oligo_Combination"]),
             f"{r['Annealing_Temp_C']} $^\\circ$C",
