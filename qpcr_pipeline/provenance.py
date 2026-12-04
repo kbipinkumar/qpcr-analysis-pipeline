@@ -6,6 +6,7 @@ import hashlib
 import importlib.metadata
 import json
 import logging
+import os
 from pathlib import Path
 import platform
 import subprocess
@@ -48,9 +49,11 @@ def get_pipeline_info() -> Dict[str, Any]:
     git_reason: Optional[str] = None
 
     try:
+        git_env = dict(os.environ)
+        git_env["GIT_CEILING_DIRECTORIES"] = str(repo_root.parent)
         rev = subprocess.run(
             ["git", "rev-parse", "HEAD"],
-            cwd=repo_root, capture_output=True, text=True, check=False,
+            cwd=repo_root, env=git_env, capture_output=True, text=True, check=False,
         )
         if rev.returncode != 0:
             git_reason = (rev.stderr or rev.stdout or "not a git repository").strip()
@@ -58,7 +61,7 @@ def get_pipeline_info() -> Dict[str, Any]:
             git_commit = rev.stdout.strip()
             st = subprocess.run(
                 ["git", "status", "--porcelain"],
-                cwd=repo_root, capture_output=True, text=True, check=False,
+                cwd=repo_root, env=git_env, capture_output=True, text=True, check=False,
             )
             if st.returncode == 0:
                 git_dirty = bool(st.stdout.strip())

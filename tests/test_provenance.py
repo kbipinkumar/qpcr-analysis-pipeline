@@ -111,6 +111,19 @@ def test_git_unavailable_does_not_raise(monkeypatch):
     assert info["git_reason"]
 
 
+def test_git_ceiling_directories_prevents_parent_repo_leak(monkeypatch):
+    seen_envs = []
+
+    def fake_run(cmd, **kwargs):
+        seen_envs.append(kwargs.get("env", {}))
+        return subprocess.CompletedProcess(cmd, 128, stdout="", stderr="fatal: not a git repository")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    info = get_pipeline_info()
+    assert info["git_commit"] is None
+    assert "GIT_CEILING_DIRECTORIES" in seen_envs[0]
+
+
 def test_old_provenance_removed_on_midrun_failure(tmp_path, monkeypatch):
     rdml = write_minimal_rdml(tmp_path / "15-01-2026 - Fail Midrun.rdml")
     out_root = tmp_path / "15-01-2026 - Fail Midrun"
@@ -155,24 +168,31 @@ def test_build_provenance_records_missing_output(tmp_path, caplog):
     assert any("pdf/missing.pdf" in r.message for r in caplog.records)
 
 
-def test_failed_pdflatex_marks_preexisting_pdf_stale(tmp_path, monkeypatch):
+def test_failed_pdflatex_marks_preexisting_pdf_stale(tmp_path, monkeypatch, capsys):
     rdml = write_minimal_rdml(tmp_path / "15-01-2026 - Pdf Fail.rdml")
     out_root = tmp_path / "15-01-2026 - Pdf Fail"
     old_pdf = out_root / "pdf" / "15-01-2026 - Pdf Fail.pdf"
     old_pdf.parent.mkdir(parents=True)
     old_pdf.write_bytes(b"%PDF-old")
+    log_file = out_root / "pdf" / "15-01-2026 - Pdf Fail.log"
+    log_file.write_text("! Undefined control sequence.", encoding="utf-8")
 
     monkeypatch.setattr(
         subprocess, "run",
-        lambda *a, **kw: subprocess.CompletedProcess(a[0], 1, stdout="", stderr="compile error"),
+        lambda *a, **kw: subprocess.CompletedProcess(a[0], 1, stdout="Fatal error\n! Undefined control sequence.", stderr=""),
     )
     monkeypatch.setattr("sys.argv", ["qpcr-analyze", str(rdml), "--stage", "reports"])
     cli.main()
+
+    captured = capsys.readouterr()
+    assert "PDF:" not in captured.out
+    assert log_file.exists()
 
     prov = json.loads((out_root / "provenance.json").read_text(encoding="utf-8"))
     out_paths = [e["path"] for e in prov["outputs"]]
     assert "pdf/15-01-2026 - Pdf Fail.pdf" not in out_paths
     assert "pdf/15-01-2026 - Pdf Fail.pdf" in prov["stale_files"]
+    assert any("Undefined control sequence" in w for w in prov["warnings"])
 
 
 def test_stale_external_symlink_does_not_crash(tmp_path, monkeypatch):

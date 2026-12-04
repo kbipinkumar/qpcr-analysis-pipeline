@@ -47,6 +47,7 @@ def test_cli_main_catches_input_error(monkeypatch, capsys):
 
 def test_plot_cq_comparison_scales_ylim_with_threshold(tmp_path, monkeypatch):
     import matplotlib.pyplot as plt
+    from matplotlib.figure import Figure
     from qpcr_pipeline.plotting import get_sample_color_map, plot_cq_comparison
     from qpcr_pipeline.qc_metrics import build_summary_and_qc
     from tests.conftest import make_wells_df
@@ -57,11 +58,12 @@ def test_plot_cq_comparison_scales_ylim_with_threshold(tmp_path, monkeypatch):
     orig_close = plt.close
 
     def capture_close(fig=None):
-        if fig is not None and fig.axes:
+        if isinstance(fig, Figure) and fig.axes:
             captured_ylims.append(fig.axes[0].get_ylim())
         orig_close(fig)
 
     monkeypatch.setattr(plt, "close", capture_close)
+    plt.close("all")
     png_dir, svg_dir = tmp_path / "png", tmp_path / "svg"
     png_dir.mkdir()
     svg_dir.mkdir()

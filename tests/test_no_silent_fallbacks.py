@@ -198,4 +198,12 @@ def test_mkstemp_permission_error_aborts_cleanly(tmp_path, monkeypatch, capsys):
     with pytest.raises(SystemExit) as excinfo:
         cli.main()
     assert excinfo.value.code == 2
-    assert "error:" in capsys.readouterr().err
+    err = capsys.readouterr().err.lower()
+    assert "error:" in err
+    assert "cannot write to output directory" in err
+    assert "excel" not in err
+
+
+def test_resolve_operator_preserves_eds_source():
+    op, src = cli._resolve_operator(None, {"experimenter_id": "Alice"}, {}, "eds")
+    assert (op, src) == ("Alice", "eds")

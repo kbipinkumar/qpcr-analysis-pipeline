@@ -4,6 +4,7 @@ import argparse
 import json
 import logging
 import os
+import stat
 import sys
 import tempfile
 from pathlib import Path
@@ -43,23 +44,36 @@ class _WarningCollector(logging.Handler):
         self.target.append(self.format(record))
 
 
+def _default_file_mode() -> int:
+    """Return standard 0o666 file mode masked by the process umask."""
+    umask = os.umask(0o022)
+    os.umask(umask)
+    return 0o666 & ~umask
+
+
 def atomic_write_text(target: Path, content: str) -> None:
     """Write UTF-8 text atomically via a temporary file in the same directory."""
     tmp_path: Optional[Path] = None
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
+        target_mode = stat.S_IMODE(target.stat().st_mode) if target.exists() else _default_file_mode()
         tmp_fd, tmp_name = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=target.parent)
         tmp_path = Path(tmp_name)
-        with os.fdopen(tmp_fd, "w", encoding="utf-8", newline="") as fh:
-            fh.write(content)
-        os.replace(tmp_path, target)
     except PermissionError as exc:
         if tmp_path is not None:
             tmp_path.unlink(missing_ok=True)
+        raise InputError(f"Cannot write to output directory '{target.parent}': {exc}") from exc
+
+    try:
+        with os.fdopen(tmp_fd, "w", encoding="utf-8", newline="") as fh:
+            fh.write(content)
+        os.chmod(tmp_path, target_mode)
+        os.replace(tmp_path, target)
+    except PermissionError as exc:
+        tmp_path.unlink(missing_ok=True)
         raise InputError(f"Cannot overwrite locked file '{target}': {exc}; close it in Excel and rerun.") from exc
     except OSError:
-        if tmp_path is not None:
-            tmp_path.unlink(missing_ok=True)
+        tmp_path.unlink(missing_ok=True)
         raise
 
 
@@ -86,12 +100,12 @@ def _resolve_companion(explicit: Optional[str], input_path: Path, ext: str) -> T
 
 
 def _resolve_operator(cli_op: Optional[str], meta: dict, design_info: dict, source_type: str) -> Tuple[str, str]:
-    """Resolve operator name and its source ('cli', 'rdml', 'md', or 'default')."""
+    """Resolve operator name and its source ('cli', 'rdml', 'eds', 'md', or 'default')."""
     if cli_op:
         return cli_op, "cli"
     meta_op = meta.get("experimenter_id", "")
     if meta_op and meta_op.lower() != "admin":
-        return meta_op, ("rdml" if source_type == "rdml" else "rdml")
+        return meta_op, (source_type or "rdml")
     md_op = design_info.get("operator", "")
     if md_op:
         return md_op, "md"
@@ -215,7 +229,8 @@ def _run(args: argparse.Namespace) -> None:
                 written_files=written_files,
             )
             print("Markdown:", md_out)
-            print("PDF:", pdf_out)
+            if pdf_out is not None:
+                print("PDF:", pdf_out)
 
         written_abs = {Path(os.path.abspath(p)) for p in written_files}
         stale_paths = sorted(p for p in pre_existing if p not in written_abs and p != prov_path)

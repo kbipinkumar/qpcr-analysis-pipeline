@@ -186,7 +186,7 @@ def build_latex_and_pdf(
     thresholds: QCThresholds = DEFAULT_THRESHOLDS,
     provenance_footer: str = "",
     written_files: Optional[List[Path]] = None,
-) -> Path:
+) -> Optional[Path]:
     """Generate LaTeX report and compile to PDF using pdflatex."""
     recipe_section = ""
     if recipe_cols and recipe_rows:
@@ -351,15 +351,18 @@ Baseline / Cq Method & {tex_escape(meta.get('bg_method', ''))} / {tex_escape(met
         if last_res is not None and last_res.returncode == 0 and pdf_path.exists():
             pdf_ok = True
         elif last_res is not None:
-            logger.warning("pdflatex failed (exit code %s); PDF output was not generated.", last_res.returncode)
+            tail = [ln.strip() for ln in (last_res.stdout or last_res.stderr or "").splitlines() if ln.strip()][-5:]
+            detail = f" ({' | '.join(tail)})" if tail else ""
+            logger.warning("pdflatex failed (exit code %s); PDF output was not generated.%s", last_res.returncode, detail)
     except FileNotFoundError:
         logger.warning("pdflatex not found; PDF compilation skipped.")
 
     if pdf_ok and written_files is not None:
         written_files.append(pdf_path)
 
-    for ext in (".aux", ".log", ".out"):
+    cleanup_exts = (".aux", ".log", ".out") if pdf_ok else (".aux", ".out")
+    for ext in cleanup_exts:
         aux = pdf_dir / f"{base_name}{ext}"
         if aux.exists():
             aux.unlink()
-    return pdf_path
+    return pdf_path if pdf_ok else None
