@@ -1,0 +1,163 @@
+"""Tests for partial-dropout handling, Delta Cq computation, and specificity logic."""
+
+from itertools import product
+import math
+
+import numpy as np
+import pytest
+
+from qpcr_pipeline.qc_metrics import build_summary_and_qc
+from qpcr_pipeline.report_writer import build_markdown
+from tests.conftest import make_wells_df
+
+
+def _build_sweep_cases():
+    cases = []
+    for n_templates in (1, 2, 3):
+        for n_rep in (1, 2, 3):
+            for amp_counts in product(range(n_rep + 1), repeat=n_templates):
+                cases.append((n_templates, n_rep, amp_counts))
+    return cases
+
+
+@pytest.mark.parametrize("n_templates,n_rep,amp_counts", _build_sweep_cases())
+def test_specificity_sweep_exhaustive(n_templates, n_rep, amp_counts):
+    rows = []
+    base_cqs = [16.5, 22.0, 31.0]
+    col = 1
+    for t_idx, n_amp in enumerate(amp_counts):
+        tmpl = f"Sample{t_idx + 1}"
+        for rep_idx in range(n_rep):
+            cq = base_cqs[t_idx] + rep_idx * 0.1 if rep_idx < n_amp else np.nan
+            rows.append({
+                "Well": f"A{col}",
+                "Column": col,
+                "Template": tmpl,
+                "Cq": cq,
+                "Amplified": rep_idx < n_amp,
+            })
+            col += 1
+
+    df = make_wells_df(rows)
+    summary, _ = build_summary_and_qc(df)
+    assert len(summary) == n_templates
+
+    for t_idx, n_amp in enumerate(amp_counts):
+        row = summary.iloc[t_idx]
+        spec = row["Specificity_Assessment"]
+        assert isinstance(spec, str) and len(spec.strip()) > 0
+        assert row["Delta_Cq_Bound"] in {"exact", "lower_bound", "none"}
+        if n_amp > 0:
+            assert "No amplification" not in spec
+
+
+def test_partial_dropout_single_amplifying_template():
+    rows = [
+        {"Well": "A1", "Column": 1, "Template": "Mutant", "Cq": 24.0, "Amplified": True},
+        {"Well": "A2", "Column": 2, "Template": "Mutant", "Cq": 24.4, "Amplified": True},
+        {"Well": "A3", "Column": 3, "Template": "Mutant", "Cq": np.nan, "Amplified": False},
+        {"Well": "A4", "Column": 4, "Template": "Wildtype", "Cq": np.nan, "Amplified": False},
+        {"Well": "A5", "Column": 5, "Template": "Wildtype", "Cq": np.nan, "Amplified": False},
+        {"Well": "A6", "Column": 6, "Template": "Wildtype", "Cq": np.nan, "Amplified": False},
+    ]
+    summary, qc_flags = build_summary_and_qc(make_wells_df(rows))
+    mut = summary[summary["Template"] == "Mutant"].iloc[0]
+    wt = summary[summary["Template"] == "Wildtype"].iloc[0]
+
+    assert "Partial amplification (2/3; Mutant)" == mut["Specificity_Assessment"]
+    assert mut["Delta_Cq_Bound"] == "lower_bound"
+    assert mut["Delta_Cq"] == pytest.approx(20.8)
+    assert mut["Delta_Cq_Reference"] == "Wildtype"
+
+    assert wt["Delta_Cq_Bound"] == "lower_bound"
+    assert wt["Delta_Cq"] == pytest.approx(20.8)
+    assert wt["Delta_Cq_Reference"] == "Mutant"
+    assert "ΔCq ≥ 20.8 vs Mutant" in wt["Specificity_Assessment"]
+    assert "Differential" in wt["Specificity_Assessment"]
+    assert any("Partial replicate dropout (2/3 amplified)" in f["Flag"] for f in qc_flags)
+
+
+def test_lower_bound_respects_differential_threshold():
+    # Reference at 38.0 -> lower bound = 45.0 - 38.0 = 7.0 < 10.0 (not differential)
+    rows = [
+        {"Well": "A1", "Column": 1, "Template": "SampleA", "Cq": 38.0, "Amplified": True},
+        {"Well": "A2", "Column": 2, "Template": "SampleB", "Cq": np.nan, "Amplified": False},
+    ]
+    summary, _ = build_summary_and_qc(make_wells_df(rows))
+    b = summary[summary["Template"] == "SampleB"].iloc[0]
+    assert b["Delta_Cq_Bound"] == "lower_bound"
+    assert b["Delta_Cq"] == pytest.approx(7.0)
+    assert "ΔCq ≥ 7.0 vs SampleA" in b["Specificity_Assessment"]
+    assert "Differential" not in b["Specificity_Assessment"]
+
+
+def test_two_amplifying_templates_exact_dcq():
+    rows = [
+        {"Well": "A1", "Column": 1, "Template": "Target", "Cq": 18.0, "Amplified": True},
+        {"Well": "A2", "Column": 2, "Template": "Target", "Cq": 18.0, "Amplified": True},
+        {"Well": "A3", "Column": 3, "Template": "OffTarget", "Cq": 30.5, "Amplified": True},
+        {"Well": "A4", "Column": 4, "Template": "OffTarget", "Cq": 30.5, "Amplified": True},
+    ]
+    summary, _ = build_summary_and_qc(make_wells_df(rows))
+    t_row = summary[summary["Template"] == "Target"].iloc[0]
+    o_row = summary[summary["Template"] == "OffTarget"].iloc[0]
+
+    assert t_row["Delta_Cq_Bound"] == "exact"
+    assert t_row["Delta_Cq"] == pytest.approx(-12.5)
+    assert t_row["Delta_Cq_Reference"] == "OffTarget"
+    assert "Differential amplification (ΔCq=-12.50 vs OffTarget)" == t_row["Specificity_Assessment"]
+
+    assert o_row["Delta_Cq_Bound"] == "exact"
+    assert o_row["Delta_Cq"] == pytest.approx(12.5)
+    assert o_row["Delta_Cq_Reference"] == "Target"
+    assert "Differential amplification (ΔCq=+12.50 vs Target)" == o_row["Specificity_Assessment"]
+
+
+def test_three_templates_lowest_mean_cq_is_reference():
+    # Sample order: High (28), Low (16), Mid (21). Reference must be Low (16).
+    rows = [
+        {"Well": "A1", "Column": 1, "Template": "High", "Cq": 28.0, "Amplified": True},
+        {"Well": "A2", "Column": 2, "Template": "Low", "Cq": 16.0, "Amplified": True},
+        {"Well": "A3", "Column": 3, "Template": "Mid", "Cq": 21.0, "Amplified": True},
+    ]
+    summary, _ = build_summary_and_qc(make_wells_df(rows))
+    by_tmpl = summary.set_index("Template")
+
+    # Non-reference templates compare against Low
+    assert by_tmpl.loc["High", "Delta_Cq_Reference"] == "Low"
+    assert by_tmpl.loc["High", "Delta_Cq"] == pytest.approx(12.0)
+    assert by_tmpl.loc["Mid", "Delta_Cq_Reference"] == "Low"
+    assert by_tmpl.loc["Mid", "Delta_Cq"] == pytest.approx(5.0)
+    # Reference template compares against lowest other amplified template (Mid = 21.0)
+    assert by_tmpl.loc["Low", "Delta_Cq_Reference"] == "Mid"
+    assert by_tmpl.loc["Low", "Delta_Cq"] == pytest.approx(-5.0)
+
+
+def test_no_amplified_templates_gives_none_bound():
+    rows = [
+        {"Well": "A1", "Column": 1, "Template": "SampleA", "Cq": np.nan, "Amplified": False},
+        {"Well": "A2", "Column": 2, "Template": "SampleB", "Cq": np.nan, "Amplified": False},
+    ]
+    summary, _ = build_summary_and_qc(make_wells_df(rows))
+    for _, row in summary.iterrows():
+        assert math.isnan(row["Delta_Cq"])
+        assert row["Delta_Cq_Bound"] == "none"
+        assert row["Delta_Cq_Reference"] == ""
+        assert row["Specificity_Assessment"] == "No amplification (0/1)"
+
+
+def test_markdown_keeps_six_default_columns(tmp_path):
+    rows = [
+        {"Well": "A1", "Column": 1, "Template": "SampleA", "Cq": 18.0, "Amplified": True},
+        {"Well": "A2", "Column": 2, "Template": "SampleB", "Cq": 29.0, "Amplified": True},
+    ]
+    wells_df = make_wells_df(rows)
+    summary_df, qc_flags = build_summary_and_qc(wells_df)
+    assert {"Delta_Cq", "Delta_Cq_Bound", "Delta_Cq_Reference"}.issubset(summary_df.columns)
+
+    md = build_markdown(
+        "test", "15-01-2026", "Title", "Op", {}, {}, [], [], "",
+        summary_df, wells_df, qc_flags, include_specificity=False, png_dir=tmp_path,
+    )
+    assert "| Oligo Combination | Annealing Temp (°C) | Template Type | Amp % | Cq Value (Mean ± SD) | Melt Curve Analysis |" in md
+    assert "Delta_Cq" not in md

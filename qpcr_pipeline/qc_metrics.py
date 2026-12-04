@@ -8,6 +8,71 @@ import pandas as pd
 from qpcr_pipeline.thresholds import DEFAULT_THRESHOLDS, QCThresholds
 
 
+def _compute_delta_cq(
+    tmpl: str,
+    stats: Dict[str, Dict],
+    present_samples: List[str],
+    amp_templates: List[str],
+    undet_templates: List[str],
+    thresholds: QCThresholds,
+) -> Tuple[float, str, str, str]:
+    """Return (delta_cq, bound_type, reference_name, specificity_text) for one template."""
+    st = stats[tmpl]
+    n_rep, n_amp, mean_cq = st["n_rep"], st["n_amp"], st["mean_cq"]
+
+    if not amp_templates:
+        return np.nan, "none", "", f"No amplification (0/{n_rep})"
+
+    ref_tmpl = min(amp_templates, key=lambda s: stats[s]["mean_cq"])
+    ref_mean = stats[ref_tmpl]["mean_cq"]
+
+    if len(present_samples) == 1:
+        if n_amp == n_rep:
+            return np.nan, "none", "", f"Specific amplification ({tmpl}; {n_amp}/{n_rep})"
+        return np.nan, "none", "", f"Partial amplification ({n_amp}/{n_rep}; {tmpl})"
+
+    if tmpl != ref_tmpl:
+        counterpart = ref_tmpl
+    else:
+        other_amps = [s for s in amp_templates if s != ref_tmpl]
+        if other_amps:
+            counterpart = min(other_amps, key=lambda s: stats[s]["mean_cq"])
+        else:
+            counterpart = [s for s in undet_templates if s != ref_tmpl][0]
+
+    if len(amp_templates) == 1:
+        lb = thresholds.undetermined_cq - ref_mean
+        dcq_val = round(lb, 2)
+        if n_amp == n_rep:
+            spec = f"Specific amplification ({tmpl}; {n_amp}/{n_rep})"
+        elif n_amp > 0:
+            spec = f"Partial amplification ({n_amp}/{n_rep}; {tmpl})"
+        elif lb >= thresholds.dcq_differential:
+            spec = f"Specific (no off-target; 0/{n_rep}; Differential, ΔCq ≥ {lb:.1f} vs {ref_tmpl})"
+        else:
+            spec = f"Specific (no off-target; 0/{n_rep}; ΔCq ≥ {lb:.1f} vs {ref_tmpl})"
+        return dcq_val, "lower_bound", counterpart, spec
+
+    # len(amp_templates) >= 2
+    if n_amp == 0:
+        lb = thresholds.undetermined_cq - ref_mean
+        dcq_val = round(lb, 2)
+        if lb >= thresholds.dcq_differential:
+            spec = f"Differential amplification (no amp 0/{n_rep}; ΔCq ≥ {lb:.1f} vs {ref_tmpl})"
+        else:
+            spec = f"No amplification (0/{n_rep}; ΔCq ≥ {lb:.1f} vs {ref_tmpl})"
+        return dcq_val, "lower_bound", ref_tmpl, spec
+
+    raw_dcq = mean_cq - stats[counterpart]["mean_cq"]
+    dcq_val = round(raw_dcq, 2)
+    partial_note = f"; partial {n_amp}/{n_rep}" if n_amp < n_rep else ""
+    if abs(raw_dcq) >= thresholds.dcq_differential:
+        spec = f"Differential amplification (ΔCq={raw_dcq:+.2f} vs {counterpart}{partial_note})"
+    else:
+        spec = f"Non-specific amplification (ΔCq={raw_dcq:+.2f} vs {counterpart}{partial_note})"
+    return dcq_val, "exact", counterpart, spec
+
+
 def build_summary_and_qc(
     df: pd.DataFrame,
     thresholds: QCThresholds = DEFAULT_THRESHOLDS,
@@ -24,22 +89,30 @@ def build_summary_and_qc(
         for temp in sorted(sub_o["Annealing_Temp_C"].unique()):
             sub_t = sub_o[sub_o["Annealing_Temp_C"] == temp]
 
-            # Cross-sample delta Cq context when 2+ samples exist
-            sample_means = {}
-            for s in samples:
+            present_samples = [s for s in samples if len(sub_t[sub_t["Template"] == s]) > 0]
+            group_stats: Dict[str, Dict] = {}
+            for s in present_samples:
                 s_df = sub_t[sub_t["Template"] == s]
-                if len(s_df) and s_df["Amplified"].sum() > 0:
-                    sample_means[s] = float(s_df["Cq"].dropna().mean())
+                s_amp_cqs = s_df.loc[s_df["Amplified"], "Cq"].dropna()
+                s_n_amp = int(s_df["Amplified"].sum())
+                group_stats[s] = {
+                    "n_rep": len(s_df),
+                    "n_amp": s_n_amp,
+                    "mean_cq": float(s_amp_cqs.mean()) if s_n_amp > 0 and len(s_amp_cqs) > 0 else np.nan,
+                }
+            amp_templates = [
+                s for s in present_samples
+                if group_stats[s]["n_amp"] > 0 and not np.isnan(group_stats[s]["mean_cq"])
+            ]
+            undet_templates = [s for s in present_samples if group_stats[s]["n_amp"] == 0]
 
-            for tmpl in samples:
+            for tmpl in present_samples:
                 sub = sub_t[sub_t["Template"] == tmpl]
-                if len(sub) == 0:
-                    continue
-                n_rep = len(sub)
-                n_amp = int(sub["Amplified"].sum())
+                n_rep = group_stats[tmpl]["n_rep"]
+                n_amp = group_stats[tmpl]["n_amp"]
                 amp_pct = round(100.0 * n_amp / n_rep, 1)
-                valid_cqs = sub["Cq"].dropna()
-                cq_mean = float(valid_cqs.mean()) if len(valid_cqs) > 0 else np.nan
+                valid_cqs = sub.loc[sub["Amplified"], "Cq"].dropna()
+                cq_mean = group_stats[tmpl]["mean_cq"]
                 cq_sd = float(valid_cqs.std(ddof=1)) if len(valid_cqs) > 1 else np.nan
                 cq_cv = (100.0 * cq_sd / cq_mean) if (not np.isnan(cq_sd) and cq_mean > 0) else np.nan
                 cq_adj_mean = float(sub["Cq_Adj"].mean())
@@ -53,22 +126,9 @@ def build_summary_and_qc(
                 else:
                     melt_desc = f"Distinct melt peak at Tm = {tm_mean:.1f} ± {tm_sd:.1f} °C (-dF/dT={melt_h_mean:.1f})"
 
-                # Specificity assessment (used only if requested)
-                if len(sample_means) == 1 and n_amp == n_rep:
-                    spec = f"Specific amplification ({tmpl}; {n_amp}/{n_rep})"
-                elif len(sample_means) == 1 and n_amp == 0:
-                    spec = f"Specific (no off-target; 0/{n_rep})"
-                elif len(sample_means) >= 2:
-                    others = [v for k, v in sample_means.items() if k != tmpl]
-                    dcq = (cq_mean - others[0]) if (not np.isnan(cq_mean) and others) else np.nan
-                    if not np.isnan(dcq) and abs(dcq) >= thresholds.dcq_differential:
-                        spec = f"Differential amplification (ΔCq={dcq:+.2f})"
-                    elif n_amp > 0:
-                        spec = f"Non-specific amplification (ΔCq={dcq:+.2f})" if not np.isnan(dcq) else "Amplified"
-                    else:
-                        spec = f"No amplification (0/{n_rep})"
-                else:
-                    spec = f"No amplification (0/{n_rep})"
+                dcq_val, dcq_bound, dcq_ref, spec = _compute_delta_cq(
+                    tmpl, group_stats, present_samples, amp_templates, undet_templates, thresholds,
+                )
 
                 # Replicate variation QC flagging
                 issues = []
@@ -102,6 +162,9 @@ def build_summary_and_qc(
                     "SD_Tm_C": round(tm_sd, 2),
                     "Mean_Melt_dFdT": round(melt_h_mean, 1),
                     "Melt_Curve_Analysis": melt_desc,
+                    "Delta_Cq": dcq_val,
+                    "Delta_Cq_Bound": dcq_bound,
+                    "Delta_Cq_Reference": dcq_ref,
                     "Specificity_Assessment": spec,
                 })
 
