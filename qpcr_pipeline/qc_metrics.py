@@ -5,8 +5,13 @@ from typing import Dict, List, Tuple
 import numpy as np
 import pandas as pd
 
+from qpcr_pipeline.thresholds import DEFAULT_THRESHOLDS, QCThresholds
 
-def build_summary_and_qc(df: pd.DataFrame) -> Tuple[pd.DataFrame, List[Dict]]:
+
+def build_summary_and_qc(
+    df: pd.DataFrame,
+    thresholds: QCThresholds = DEFAULT_THRESHOLDS,
+) -> Tuple[pd.DataFrame, List[Dict]]:
     """Aggregate well results by (Oligo, Temp, Template) and flag replicate variation."""
     rows = []
     qc_flags = []
@@ -56,7 +61,7 @@ def build_summary_and_qc(df: pd.DataFrame) -> Tuple[pd.DataFrame, List[Dict]]:
                 elif len(sample_means) >= 2:
                     others = [v for k, v in sample_means.items() if k != tmpl]
                     dcq = (cq_mean - others[0]) if (not np.isnan(cq_mean) and others) else np.nan
-                    if not np.isnan(dcq) and abs(dcq) >= 10.0:
+                    if not np.isnan(dcq) and abs(dcq) >= thresholds.dcq_differential:
                         spec = f"Differential amplification (ΔCq={dcq:+.2f})"
                     elif n_amp > 0:
                         spec = f"Non-specific amplification (ΔCq={dcq:+.2f})" if not np.isnan(dcq) else "Amplified"
@@ -67,10 +72,10 @@ def build_summary_and_qc(df: pd.DataFrame) -> Tuple[pd.DataFrame, List[Dict]]:
 
                 # Replicate variation QC flagging
                 issues = []
-                if not np.isnan(cq_sd) and (cq_sd >= 1.0 or (not np.isnan(cq_cv) and cq_cv >= 5.0)):
+                if not np.isnan(cq_sd) and (cq_sd >= thresholds.cq_sd_flag or (not np.isnan(cq_cv) and cq_cv >= thresholds.cq_cv_flag_pct)):
                     well_vals = ", ".join(f"{r['Well']}={r['Cq']:.2f}" for _, r in sub.iterrows() if not pd.isna(r["Cq"]))
                     issues.append(f"Wide Cq spread (SD={cq_sd:.2f}, CV={cq_cv:.1f}%: {well_vals})")
-                if n_amp > 0 and tm_sd > 1.5:
+                if n_amp > 0 and tm_sd > thresholds.tm_sd_flag_c:
                     tm_vals = ", ".join(f"{r['Well']}={r['Tm_C']:.1f}°C" for _, r in sub.iterrows())
                     issues.append(f"Tm shift (SD={tm_sd:.2f}°C: {tm_vals})")
                 if 0 < n_amp < n_rep:

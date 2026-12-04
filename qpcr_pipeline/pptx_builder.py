@@ -12,6 +12,7 @@ from pptx.enum.text import PP_ALIGN, MSO_ANCHOR
 from pptx.util import Inches, Pt
 
 from qpcr_pipeline.plotting import plot_single_panel
+from qpcr_pipeline.thresholds import DEFAULT_THRESHOLDS, QCThresholds
 
 RGB_HDR = RGBColor(0x0B, 0x4F, 0x6C)
 RGB_NAVY = RGBColor(0x1B, 0x36, 0x5D)
@@ -61,6 +62,7 @@ def build_pptx(
     svg_dir: Path,
     pptx_dir: Path,
     template_pptx: Optional[Path] = None,
+    thresholds: QCThresholds = DEFAULT_THRESHOLDS,
 ) -> Path:
     """Build the standardized qPCR PowerPoint deck."""
     if template_pptx and template_pptx.exists():
@@ -259,7 +261,7 @@ def build_pptx(
 
     # Overview Chart Slide
     s_ov = prs.slides.add_slide(layout)
-    add_title(s_ov, "Cq Comparison Across Oligo Combinations & Temperatures", "Undetermined plotted at 45.0")
+    add_title(s_ov, "Cq Comparison Across Oligo Combinations & Temperatures", f"Undetermined plotted at {thresholds.undetermined_cq:.1f}")
     add_footer(s_ov, slide_num)
     slide_num += 1
     _add_picture_fit(s_ov, png_dir / f"{base_name} - Cq_Comparison.png", 0.55, 1.22, 12.23, 5.58)
@@ -314,7 +316,7 @@ def build_pptx(
 
     if qc_flags:
         show_flags = qc_flags[:14]
-        qcols = ["Oligo", "Temp", "Template", "QC Callout (SD_Cq >= 1.0, CV >= 5%, or Tm SD > 1.5 °C)"]
+        qcols = ["Oligo", "Temp", "Template", f"QC Callout (SD_Cq >= {thresholds.cq_sd_flag:.1f}, CV >= {thresholds.cq_cv_flag_pct:g}%, or Tm SD > {thresholds.tm_sd_flag_c:.1f} °C)"]
         qw = [Inches(1.85), Inches(0.85), Inches(1.35), Inches(8.35)]
         qtbl = s_qc.shapes.add_table(len(show_flags) + 1, 4, Inches(0.45), Inches(1.15), sum(qw), Inches(5.65)).table
         for j, w in enumerate(qw):

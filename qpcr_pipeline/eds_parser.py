@@ -7,8 +7,10 @@ from typing import Dict, List, Tuple
 
 import numpy as np
 
+from qpcr_pipeline.thresholds import DEFAULT_THRESHOLDS, QCThresholds
 
-def parse_eds(eds_path: Path) -> Tuple[Dict, List[Dict]]:
+
+def parse_eds(eds_path: Path, thresholds: QCThresholds = DEFAULT_THRESHOLDS) -> Tuple[Dict, List[Dict]]:
     """Extract metadata and per-well amplification/melt data from QuantStudio .eds v2."""
     with zipfile.ZipFile(eds_path, "r") as zf:
         names = set(zf.namelist())
@@ -72,7 +74,7 @@ def parse_eds(eds_path: Path) -> Tuple[Dict, List[Dict]]:
                 "Annealing_Temp_C": 60.0,
                 "Template": sample,
                 "Cq": cq,
-                "Cq_Adj": 45.0 if np.isnan(cq) else cq,
+                "Cq_Adj": thresholds.undetermined_cq if np.isnan(cq) else cq,
                 "Amplified": not np.isnan(cq),
                 "Max_RFU": float(np.max(drn)) if len(drn) else np.nan,
                 "End_RFU": float(drn[-1]) if len(drn) else np.nan,

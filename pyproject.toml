@@ -19,6 +19,9 @@ dependencies = [
     "pillow>=10.0",
 ]
 
+[project.optional-dependencies]
+test = ["pytest>=7.0"]
+
 [project.scripts]
 qpcr-analyze = "qpcr_pipeline.cli:main"
 

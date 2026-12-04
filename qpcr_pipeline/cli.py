@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import sys
 from pathlib import Path
 from typing import Optional
 
@@ -9,6 +10,7 @@ import pandas as pd
 
 from qpcr_pipeline.design_parser import parse_md_design, parse_run_name, parse_xlsx_recipe
 from qpcr_pipeline.eds_parser import parse_eds
+from qpcr_pipeline.errors import InputError
 from qpcr_pipeline.plotting import get_sample_color_map, plot_cq_comparison, plot_oligo_combined
 from qpcr_pipeline.pptx_builder import build_pptx
 from qpcr_pipeline.qc_metrics import build_summary_and_qc
@@ -25,17 +27,7 @@ def auto_discover(input_path: Path, ext: str) -> Optional[Path]:
     return matches[0] if len(matches) == 1 else None
 
 
-def main():
-    parser = argparse.ArgumentParser(description="Unified qPCR analysis pipeline (.rdml / .eds)")
-    parser.add_argument("input_file", help="Path to .rdml or .eds run file")
-    parser.add_argument("--md", help="Optional path to experiment design .md file")
-    parser.add_argument("--xlsx", help="Optional path to setup recipe .xlsx file")
-    parser.add_argument("--pptx", help="Optional path to template .pptx file")
-    parser.add_argument("--operator", help="Operator name override")
-    parser.add_argument("--specificity", action="store_true", help="Include Specificity Assessment column in summary tables")
-    parser.add_argument("--stage", default="all", choices=["all", "analyze", "plots", "reports", "pptx"], help="Pipeline stage")
-    args = parser.parse_args()
-
+def _run(args: argparse.Namespace) -> None:
     in_path = Path(args.input_file).resolve()
     base_name = in_path.stem
     run_date, exp_title = parse_run_name(base_name)
@@ -106,6 +98,24 @@ def main():
         print("PDF:", pdf_out)
 
     print(f"Done: {len(df_wells)} wells, {len(summary_df)} summary rows, {len(qc_flags)} QC flags.")
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Unified qPCR analysis pipeline (.rdml / .eds)")
+    parser.add_argument("input_file", help="Path to .rdml or .eds run file")
+    parser.add_argument("--md", help="Optional path to experiment design .md file")
+    parser.add_argument("--xlsx", help="Optional path to setup recipe .xlsx file")
+    parser.add_argument("--pptx", help="Optional path to template .pptx file")
+    parser.add_argument("--operator", help="Operator name override")
+    parser.add_argument("--specificity", action="store_true", help="Include Specificity Assessment column in summary tables")
+    parser.add_argument("--stage", default="all", choices=["all", "analyze", "plots", "reports", "pptx"], help="Pipeline stage")
+    args = parser.parse_args()
+
+    try:
+        _run(args)
+    except InputError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        sys.exit(2)
 
 
 if __name__ == "__main__":

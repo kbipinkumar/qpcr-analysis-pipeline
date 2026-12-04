@@ -6,6 +6,8 @@ from typing import Dict, List
 
 import pandas as pd
 
+from qpcr_pipeline.thresholds import DEFAULT_THRESHOLDS, QCThresholds
+
 
 def tex_escape(s: str) -> str:
     """Escape LaTeX special characters and common scientific symbols."""
@@ -48,6 +50,7 @@ def build_markdown(
     qc_flags: List[Dict],
     include_specificity: bool,
     png_dir: Path,
+    thresholds: QCThresholds = DEFAULT_THRESHOLDS,
 ) -> str:
     """Generate the Markdown summary report."""
     lines = [
@@ -141,7 +144,7 @@ def build_markdown(
         "## 6. QC & Diagnostics",
         "",
         f"- **Total Reactions Analyzed**: {n_amp_total}/{len(wells_df)} wells amplified ({100.0 * n_amp_total / max(1, len(wells_df)):.1f}% call rate).",
-        f"- **Replicate Variation Callouts**: {len(qc_flags)}/{len(summary_df)} conditions flagged for wide `Cq` spread (`SD >= 1.0` or `CV >= 5%`), `Tm` shifts (`SD > 1.5 °C`), or partial dropouts.",
+        f"- **Replicate Variation Callouts**: {len(qc_flags)}/{len(summary_df)} conditions flagged for wide `Cq` spread (`SD >= {thresholds.cq_sd_flag:.1f}` or `CV >= {thresholds.cq_cv_flag_pct:g}%`), `Tm` shifts (`SD > {thresholds.tm_sd_flag_c:.1f} °C`), or partial dropouts.",
         "",
     ])
     if qc_flags:
@@ -172,6 +175,7 @@ def build_latex_and_pdf(
     png_dir: Path,
     latex_dir: Path,
     pdf_dir: Path,
+    thresholds: QCThresholds = DEFAULT_THRESHOLDS,
 ) -> Path:
     """Generate LaTeX report and compile to PDF using pdflatex."""
     recipe_section = ""
@@ -306,7 +310,7 @@ Baseline / Cq Method & {tex_escape(meta.get('bg_method', ''))} / {tex_escape(met
 \section*{{6. QC \& Diagnostics}}
 \begin{{itemize}}
   \item \textbf{{Total Wells}}: {n_amp_total}/{len(wells_df)} amplified ({100.0 * n_amp_total / max(1, len(wells_df)):.1f}\% call rate).
-  \item \textbf{{Replicate Variation Callouts}}: {len(qc_flags)}/{len(summary_df)} conditions flagged for wide Cq spread (SD $\ge$ 1.0 or CV $\ge$ 5\%), Tm shifts (SD $>$ 1.5 $^\circ$C), or partial dropouts.
+  \item \textbf{{Replicate Variation Callouts}}: {len(qc_flags)}/{len(summary_df)} conditions flagged for wide Cq spread (SD $\ge$ {thresholds.cq_sd_flag:.1f} or CV $\ge$ {thresholds.cq_cv_flag_pct:g}\%), Tm shifts (SD $>$ {thresholds.tm_sd_flag_c:.1f} $^\circ$C), or partial dropouts.
 \end{{itemize}}
 {qc_table}
 

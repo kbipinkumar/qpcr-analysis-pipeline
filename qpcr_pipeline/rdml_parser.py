@@ -7,6 +7,8 @@ from typing import Dict, List, Tuple
 
 import numpy as np
 
+from qpcr_pipeline.thresholds import DEFAULT_THRESHOLDS, QCThresholds
+
 
 def map_rows_to_temps(
     populated_rows: List[str],
@@ -31,7 +33,11 @@ def map_rows_to_temps(
     return {r: 60.0 for r in row_sorted}
 
 
-def parse_rdml(rdml_path: Path, md_temps: List[int] = None) -> Tuple[Dict, List[Dict]]:
+def parse_rdml(
+    rdml_path: Path,
+    md_temps: List[int] = None,
+    thresholds: QCThresholds = DEFAULT_THRESHOLDS,
+) -> Tuple[Dict, List[Dict]]:
     """Extract metadata, thermal cycling protocol, and per-well curves from .rdml."""
     with zipfile.ZipFile(rdml_path, "r") as zf:
         xml_name = [n for n in zf.namelist() if n.endswith(".xml")][0]
@@ -118,7 +124,8 @@ def parse_rdml(rdml_path: Path, md_temps: List[int] = None) -> Tuple[Dict, List[
         mfls = np.array([x[1] for x in mdps], dtype=float)
         dflt = -np.gradient(mfls, tmps) if len(tmps) > 1 else np.zeros_like(tmps)
 
-        mask_melt = (tmps >= 70.0) & (tmps <= 92.0)
+        t_lo, t_hi = thresholds.melt_window_c
+        mask_melt = (tmps >= t_lo) & (tmps <= t_hi)
         if np.any(mask_melt):
             sub_tmps, sub_dflt = tmps[mask_melt], dflt[mask_melt]
             p_idx = int(np.argmax(sub_dflt))
@@ -140,7 +147,7 @@ def parse_rdml(rdml_path: Path, md_temps: List[int] = None) -> Tuple[Dict, List[
             "Annealing_Temp_C": temp_c,
             "Template": sample,
             "Cq": cq,
-            "Cq_Adj": 45.0 if np.isnan(cq) else cq,
+            "Cq_Adj": thresholds.undetermined_cq if np.isnan(cq) else cq,
             "Amplified": not np.isnan(cq),
             "Max_RFU": float(np.max(fls)) if len(fls) else np.nan,
             "End_RFU": float(fls[-1]) if len(fls) else np.nan,

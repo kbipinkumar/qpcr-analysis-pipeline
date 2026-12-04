@@ -9,6 +9,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
+from qpcr_pipeline.thresholds import DEFAULT_THRESHOLDS, QCThresholds
+
 plt.rcParams["svg.fonttype"] = "none"
 plt.rcParams["font.family"] = "DejaVu Sans"
 
@@ -36,6 +38,7 @@ def plot_cq_comparison(
     svg_dir: Path,
     base_name: str,
     color_map: Dict[str, str],
+    thresholds: QCThresholds = DEFAULT_THRESHOLDS,
 ) -> Path:
     """Bar chart comparing Mean Cq across oligo combinations, temperatures, and samples."""
     oligos = list(dict.fromkeys(summary_df["Oligo_Combination"]))
@@ -45,7 +48,7 @@ def plot_cq_comparison(
     fig, axes = plt.subplots(1, n_oligos, figsize=(max(10.5, 4.0 * n_oligos), 4.6), sharey=True, squeeze=False)
     axes_1d = axes[0]
     fig.suptitle(
-        "Gradient qPCR Cq Comparison Across Oligo Combinations & Samples\n(Undetermined = 45.0 for display)",
+        f"Gradient qPCR Cq Comparison Across Oligo Combinations & Samples\n(Undetermined = {thresholds.undetermined_cq:.1f} for display)",
         fontsize=13, fontweight="bold", y=0.98,
     )
 
@@ -83,7 +86,7 @@ def plot_cq_comparison(
                     ha="center", va="bottom", fontsize=7.5, fontweight="bold", color=col,
                 )
 
-        ax.axhline(45.0, color="#666666", linestyle="--", linewidth=0.9, alpha=0.6)
+        ax.axhline(thresholds.undetermined_cq, color="#666666", linestyle="--", linewidth=0.9, alpha=0.6)
         ax.set_title(oligo, fontsize=11, fontweight="bold")
         ax.set_xticks(x)
         ax.set_xticklabels([f"{t} °C" for t in temps], fontsize=9)
