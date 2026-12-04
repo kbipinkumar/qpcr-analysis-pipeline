@@ -10,10 +10,13 @@ qpcr_pipeline/
 ├── design_parser.py  # Parses `<Date> - <Experiment Title>.md` and `.xlsx` Sheet1 setup recipes
 ├── rdml_parser.py    # Bio-Rad CFX384 .rdml XML parser, dynamic row-to-temp mapping, -d(RFU)/dT melt peaks
 ├── eds_parser.py     # QuantStudio .eds Spec v2.0.0 JSON parser
-├── qc_metrics.py     # Cq_Adj (45.0), Amp %, summary aggregation, replicate variation QC flags
+├── qc_metrics.py     # Cq_Adj, Amp %, ΔCq, summary aggregation, replicate variation QC flags
 ├── plotting.py       # Dual 240-DPI PNG and Inkscape-editable SVG (`svg.fonttype = "none"`) plots
 ├── report_writer.py  # Markdown, LaTeX, and `pdflatex` PDF generation
-└── pptx_builder.py   # Standardized 16:9 PowerPoint deck builder
+├── pptx_builder.py   # Standardized 16:9 PowerPoint deck builder
+├── thresholds.py     # Frozen `QCThresholds` dataclass and `DEFAULT_THRESHOLDS`
+├── errors.py         # `InputError` exception for user-fixable input/output errors
+└── provenance.py     # Run provenance hashing, environment capture, and `provenance.json`
 ```
 
 ## Design Invariants (Do Not Break)
@@ -35,6 +38,10 @@ qpcr_pipeline/
 5. **Inkscape SVG & LaTeX Margins**:
    - Keep `plt.rcParams["svg.fonttype"] = "none"` so SVGs remain text-editable in Inkscape.
    - Wrap long LaTeX metadata values with `p{...}` and use `\footnotesize` + `@{}l...{}` on recipe tables to prevent margin overflow.
+6. **Hardening & Provenance**:
+   - No silent fallbacks: every fallback logs a WARNING and is recorded in provenance.
+   - All QC thresholds live in `thresholds.py`.
+   - Every run writes `provenance.json` last.
 
 ## Development & Verification (Windows)
 

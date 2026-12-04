@@ -25,3 +25,16 @@ Optional overrides:
 - `--operator <Name>`: Operator override
 - `--specificity`: Include `Specificity Assessment` column in summary tables
 - `--stage all|analyze|plots|reports|pptx`: Run specific pipeline stage(s)
+
+## Provenance
+
+Each run writes `<output_dir>/provenance.json` as its final step, recording the pipeline version and git state, Python/package environment, CLI arguments, SHA-256 hashes and sizes of all inputs and generated outputs, active `QCThresholds`, collected warnings, and any pre-existing stale files left untouched in the output folder. A matching one-line provenance stamp is also added to the Markdown/LaTeX reports and the final PowerPoint slide's speaker notes.
+
+## Tests
+
+Install the optional test dependency and run the offline test suite (uses synthetic fixtures, requires neither `pdflatex` nor network access):
+
+```powershell
+pip install -e ".[test]"
+python -m pytest -v
+```
