@@ -1,13 +1,16 @@
 """Parse Bio-Rad CFX384 / standard RDML archives (.rdml)."""
 
+import logging
 import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 
 from qpcr_pipeline.thresholds import DEFAULT_THRESHOLDS, QCThresholds
+
+logger = logging.getLogger("qpcr_pipeline")
 
 
 def map_rows_to_temps(
@@ -15,6 +18,7 @@ def map_rows_to_temps(
     md_temps: List[int],
     grad_high: float = None,
     grad_low: float = None,
+    warnings_out: Optional[List[str]] = None,
 ) -> Dict[str, float]:
     """Dynamically map populated plate rows (e.g. D..H) to annealing temperatures."""
     row_sorted = sorted(populated_rows)
@@ -23,13 +27,26 @@ def map_rows_to_temps(
         temps_desc = sorted(md_temps, reverse=True)
         return {r: float(t) for r, t in zip(row_sorted, temps_desc)}
 
+    if md_temps:
+        reason = f".md temperatures {md_temps} (count={len(md_temps)}) do not match populated rows {row_sorted} (count={len(row_sorted)})"
+    else:
+        reason = f"no temperatures found in .md for populated rows {row_sorted}"
+
     if grad_high is not None and grad_low is not None:
+        msg = f"Row-to-temperature mapping fell back to RDML gradient interpolation ({grad_low:g}–{grad_high:g} °C): {reason}."
+        logger.warning(msg)
+        if warnings_out is not None:
+            warnings_out.append(msg)
         # Linear interpolation across 16 rows (A=0 .. P=15)
         return {
             r: round(grad_high - (ord(r) - 65) * (grad_high - grad_low) / 15.0, 1)
             for r in row_sorted
         }
 
+    msg = f"Row-to-temperature mapping fell back to default 60.0 °C: {reason} and no gradient bounds in RDML."
+    logger.warning(msg)
+    if warnings_out is not None:
+        warnings_out.append(msg)
     return {r: 60.0 for r in row_sorted}
 
 
@@ -98,8 +115,10 @@ def parse_rdml(
 
     reacts = run_el.findall(f"{ns}react")
     pop_rows = sorted({chr(65 + (int(r.attrib["id"]) - 1) // n_cols) for r in reacts})
-    row_temp_map = map_rows_to_temps(pop_rows, md_temps or [], grad_high, grad_low)
+    rdml_warnings: List[str] = []
+    row_temp_map = map_rows_to_temps(pop_rows, md_temps or [], grad_high, grad_low, warnings_out=rdml_warnings)
     meta["row_temp_map"] = row_temp_map
+    meta["warnings"] = rdml_warnings
 
     wells: List[Dict] = []
     for react in reacts:

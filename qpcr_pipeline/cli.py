@@ -2,9 +2,12 @@
 
 import argparse
 import json
+import logging
+import os
 import sys
+import tempfile
 from pathlib import Path
-from typing import Optional
+from typing import List, Optional, Tuple
 
 import pandas as pd
 
@@ -16,88 +19,189 @@ from qpcr_pipeline.pptx_builder import build_pptx
 from qpcr_pipeline.qc_metrics import build_summary_and_qc
 from qpcr_pipeline.rdml_parser import parse_rdml
 from qpcr_pipeline.report_writer import build_latex_and_pdf, build_markdown
+from qpcr_pipeline.thresholds import DEFAULT_THRESHOLDS
+
+logger = logging.getLogger("qpcr_pipeline")
+
+
+class _WarningCollector(logging.Handler):
+    """Collect formatted WARNING+ messages into a list."""
+
+    def __init__(self, target: List[str]) -> None:
+        super().__init__(level=logging.WARNING)
+        self.target = target
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.target.append(self.format(record))
+
+
+def atomic_write_text(target: Path, content: str) -> None:
+    """Write UTF-8 text atomically via a temporary file in the same directory."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp_fd, tmp_name = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=target.parent)
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(tmp_fd, "w", encoding="utf-8", newline="") as fh:
+            fh.write(content)
+        os.replace(tmp_path, target)
+    except PermissionError as exc:
+        tmp_path.unlink(missing_ok=True)
+        raise InputError(f"Cannot overwrite locked file '{target}': {exc}; close it in Excel and rerun.") from exc
+    except OSError:
+        tmp_path.unlink(missing_ok=True)
+        raise
 
 
 def auto_discover(input_path: Path, ext: str) -> Optional[Path]:
-    """Find companion file with matching stem, or single matching file in same directory."""
+    """Find companion file with exact matching stem (`input_path.with_suffix(ext)`)."""
     candidate = input_path.with_suffix(ext)
     if candidate.exists():
         return candidate
-    matches = sorted(input_path.parent.glob(f"*{ext}"))
-    return matches[0] if len(matches) == 1 else None
+    logger.info("No companion %s file (%s); skipping.", ext, candidate.name)
+    return None
+
+
+def _resolve_companion(explicit: Optional[str], input_path: Path, ext: str) -> Tuple[Optional[Path], str]:
+    """Resolve an optional companion file and return (path, status)."""
+    if explicit:
+        path = Path(explicit).resolve()
+        if not path.exists():
+            raise InputError(f"Requested {ext} file not found: {path}")
+        return path, "used"
+    discovered = auto_discover(input_path, ext)
+    if discovered is not None:
+        return discovered, "used"
+    return None, "not_found"
+
+
+def _resolve_operator(cli_op: Optional[str], meta: dict, design_info: dict, source_type: str) -> Tuple[str, str]:
+    """Resolve operator name and its source ('cli', 'rdml', 'md', or 'default')."""
+    if cli_op:
+        return cli_op, "cli"
+    meta_op = meta.get("experimenter_id", "")
+    if meta_op and meta_op.lower() != "admin":
+        return meta_op, ("rdml" if source_type == "rdml" else "rdml")
+    md_op = design_info.get("operator", "")
+    if md_op:
+        return md_op, "md"
+    return "—", "default"
 
 
 def _run(args: argparse.Namespace) -> None:
-    in_path = Path(args.input_file).resolve()
-    base_name = in_path.stem
-    run_date, exp_title = parse_run_name(base_name)
+    warnings_collected: List[str] = []
+    stream_handler = logging.StreamHandler(sys.stderr)
+    stream_handler.setLevel(logging.INFO)
+    stream_handler.setFormatter(logging.Formatter("%(levelname)s: %(message)s"))
+    collector_handler = _WarningCollector(warnings_collected)
+    collector_handler.setFormatter(logging.Formatter("%(message)s"))
 
-    md_path = Path(args.md).resolve() if args.md else auto_discover(in_path, ".md")
-    xlsx_path = Path(args.xlsx).resolve() if args.xlsx else auto_discover(in_path, ".xlsx")
-    pptx_tmpl = Path(args.pptx).resolve() if args.pptx else auto_discover(in_path, ".pptx")
+    prev_level = logger.level
+    logger.setLevel(logging.INFO)
+    logger.addHandler(stream_handler)
+    logger.addHandler(collector_handler)
 
-    design_info = parse_md_design(md_path)
-    recipe_cols, recipe_rows, total_vol = parse_xlsx_recipe(xlsx_path)
-
-    if in_path.suffix.lower() == ".eds":
-        meta, wells_raw = parse_eds(in_path)
-    else:
-        meta, wells_raw = parse_rdml(in_path, md_temps=design_info.get("temps_mentioned"))
-
-    operator = args.operator or meta.get("experimenter_id", "")
-    if not operator or operator.lower() == "admin":
-        operator = design_info.get("operator") or "—"
-    include_spec = args.specificity or design_info.get("request_specificity", False)
-
-    out_root = in_path.parent / base_name
-    dirs = {k: out_root / k for k in ("csv", "markdown", "latex", "pdf", "png", "svg", "pptx")}
-    for d in dirs.values():
-        d.mkdir(parents=True, exist_ok=True)
-
-    df_wells = pd.DataFrame([{k: v for k, v in w.items() if k not in ("cycs", "fls", "tmps", "dflt")} for w in wells_raw])
-    df_wells["Cq_Rounded"] = df_wells["Cq"].round(2)
-    summary_df, qc_flags = build_summary_and_qc(df_wells)
     try:
-        df_wells.to_csv(dirs["csv"] / f"{base_name}.csv", index=False)
-        summary_df.to_csv(dirs["csv"] / f"{base_name}_summary.csv", index=False)
-    except PermissionError as exc:
-        print(f"Warning: could not overwrite locked CSV ({exc}); continuing with in-memory data.")
-    (dirs["csv"] / f"{base_name}_metadata.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
-    (dirs["csv"] / f"{base_name}_qc_flags.json").write_text(json.dumps(qc_flags, indent=2), encoding="utf-8")
+        in_path = Path(args.input_file).resolve()
+        if not in_path.exists():
+            raise InputError(f"Input run file not found: {in_path}")
 
-    samples = list(dict.fromkeys(df_wells["Template"]))
-    color_map = get_sample_color_map(samples)
+        base_name = in_path.stem
+        run_date, exp_title = parse_run_name(base_name)
 
-    if args.stage in ("all", "plots", "reports", "pptx"):
-        plot_cq_comparison(summary_df, dirs["png"], dirs["svg"], base_name, color_map)
-        for oligo in list(dict.fromkeys(df_wells["Oligo_Combination"])):
-            plot_oligo_combined(oligo, wells_raw, dirs["png"], dirs["svg"], base_name, color_map)
+        md_path, _ = _resolve_companion(args.md, in_path, ".md")
+        xlsx_path, _ = _resolve_companion(args.xlsx, in_path, ".xlsx")
+        pptx_tmpl, _ = _resolve_companion(args.pptx, in_path, ".pptx")
 
-    if args.stage in ("all", "pptx", "reports"):
-        out_pptx = build_pptx(
-            base_name, run_date, exp_title, operator, meta, design_info,
-            recipe_cols, recipe_rows, total_vol, summary_df, df_wells, wells_raw,
-            qc_flags, include_spec, color_map, dirs["png"], dirs["svg"], dirs["pptx"], pptx_tmpl,
+        design_info = parse_md_design(md_path)
+        recipe_cols, recipe_rows, total_vol = parse_xlsx_recipe(xlsx_path)
+
+        if in_path.suffix.lower() == ".eds":
+            meta, wells_raw = parse_eds(in_path, thresholds=DEFAULT_THRESHOLDS)
+        else:
+            meta, wells_raw = parse_rdml(in_path, md_temps=design_info.get("temps_mentioned"), thresholds=DEFAULT_THRESHOLDS)
+
+        operator, _ = _resolve_operator(args.operator, meta, design_info, meta.get("source_type", "rdml"))
+        include_spec = args.specificity or design_info.get("request_specificity", False)
+
+        out_root = in_path.parent / base_name
+        pre_existing = (
+            {p.resolve() for p in out_root.rglob("*") if p.is_file()}
+            if out_root.exists()
+            else set()
         )
-        print("PPTX:", out_pptx)
+        dirs = {k: out_root / k for k in ("csv", "markdown", "latex", "pdf", "png", "svg", "pptx")}
+        for d in dirs.values():
+            d.mkdir(parents=True, exist_ok=True)
 
-    if args.stage in ("all", "reports"):
-        md_text = build_markdown(
-            base_name, run_date, exp_title, operator, meta, design_info,
-            recipe_cols, recipe_rows, total_vol, summary_df, df_wells,
-            qc_flags, include_spec, dirs["png"],
-        )
-        md_out = dirs["markdown"] / f"{base_name}.md"
-        md_out.write_text(md_text, encoding="utf-8")
-        pdf_out = build_latex_and_pdf(
-            base_name, run_date, exp_title, operator, meta, design_info,
-            recipe_cols, recipe_rows, total_vol, summary_df, df_wells,
-            qc_flags, include_spec, dirs["png"], dirs["latex"], dirs["pdf"],
-        )
-        print("Markdown:", md_out)
-        print("PDF:", pdf_out)
+        df_wells = pd.DataFrame([{k: v for k, v in w.items() if k not in ("cycs", "fls", "tmps", "dflt")} for w in wells_raw])
+        df_wells["Cq_Rounded"] = df_wells["Cq"].round(2)
+        summary_df, qc_flags = build_summary_and_qc(df_wells, thresholds=DEFAULT_THRESHOLDS)
 
-    print(f"Done: {len(df_wells)} wells, {len(summary_df)} summary rows, {len(qc_flags)} QC flags.")
+        written_files: List[Path] = []
+        wells_csv = dirs["csv"] / f"{base_name}.csv"
+        summary_csv = dirs["csv"] / f"{base_name}_summary.csv"
+        meta_json = dirs["csv"] / f"{base_name}_metadata.json"
+        qc_json = dirs["csv"] / f"{base_name}_qc_flags.json"
+
+        atomic_write_text(wells_csv, df_wells.to_csv(index=False))
+        atomic_write_text(summary_csv, summary_df.to_csv(index=False))
+        atomic_write_text(meta_json, json.dumps(meta, indent=2))
+        atomic_write_text(qc_json, json.dumps(qc_flags, indent=2))
+        written_files.extend([wells_csv, summary_csv, meta_json, qc_json])
+
+        samples = list(dict.fromkeys(df_wells["Template"]))
+        color_map = get_sample_color_map(samples)
+
+        if args.stage in ("all", "plots", "reports", "pptx"):
+            cq_png = plot_cq_comparison(summary_df, dirs["png"], dirs["svg"], base_name, color_map, thresholds=DEFAULT_THRESHOLDS)
+            written_files.extend([cq_png, dirs["svg"] / f"{cq_png.stem}.svg"])
+            for oligo in list(dict.fromkeys(df_wells["Oligo_Combination"])):
+                ol_png = plot_oligo_combined(oligo, wells_raw, dirs["png"], dirs["svg"], base_name, color_map)
+                written_files.extend([ol_png, dirs["svg"] / f"{ol_png.stem}.svg"])
+
+        if args.stage in ("all", "pptx", "reports"):
+            out_pptx = build_pptx(
+                base_name, run_date, exp_title, operator, meta, design_info,
+                recipe_cols, recipe_rows, total_vol, summary_df, df_wells, wells_raw,
+                qc_flags, include_spec, color_map, dirs["png"], dirs["svg"], dirs["pptx"],
+                pptx_tmpl, thresholds=DEFAULT_THRESHOLDS, written_files=written_files,
+            )
+            written_files.append(out_pptx)
+            print("PPTX:", out_pptx)
+
+        if args.stage in ("all", "reports"):
+            md_text = build_markdown(
+                base_name, run_date, exp_title, operator, meta, design_info,
+                recipe_cols, recipe_rows, total_vol, summary_df, df_wells,
+                qc_flags, include_spec, dirs["png"], thresholds=DEFAULT_THRESHOLDS,
+            )
+            md_out = dirs["markdown"] / f"{base_name}.md"
+            atomic_write_text(md_out, md_text)
+            written_files.append(md_out)
+            pdf_out = build_latex_and_pdf(
+                base_name, run_date, exp_title, operator, meta, design_info,
+                recipe_cols, recipe_rows, total_vol, summary_df, df_wells,
+                qc_flags, include_spec, dirs["png"], dirs["latex"], dirs["pdf"],
+                thresholds=DEFAULT_THRESHOLDS,
+            )
+            written_files.append(dirs["latex"] / f"{base_name}.tex")
+            if pdf_out.exists():
+                written_files.append(pdf_out)
+            print("Markdown:", md_out)
+            print("PDF:", pdf_out)
+
+        prov_path = (out_root / "provenance.json").resolve()
+        written_resolved = {p.resolve() for p in written_files}
+        stale_paths = sorted(p for p in pre_existing if p not in written_resolved and p != prov_path)
+        stale_files = [p.relative_to(out_root.resolve()).as_posix() for p in stale_paths]
+        if stale_files:
+            logger.warning("Stale file(s) from earlier run in %s: %s", out_root, ", ".join(stale_files))
+
+        print(f"Done: {len(df_wells)} wells, {len(summary_df)} summary rows, {len(qc_flags)} QC flags.")
+    finally:
+        logger.removeHandler(stream_handler)
+        logger.removeHandler(collector_handler)
+        logger.setLevel(prev_level)
 
 
 def main():

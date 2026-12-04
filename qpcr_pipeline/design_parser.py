@@ -1,10 +1,17 @@
 """Parse companion .md design notes and .xlsx setup recipes."""
 
+import logging
 import re
+import zipfile
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 import openpyxl
+from openpyxl.utils.exceptions import InvalidFileException
+
+from qpcr_pipeline.errors import InputError
+
+logger = logging.getLogger("qpcr_pipeline")
 
 
 def parse_run_name(stem: str) -> Tuple[str, str]:
@@ -64,70 +71,75 @@ def parse_xlsx_recipe(xlsx_path: Optional[Path]) -> Tuple[List[str], List[List[s
 
     try:
         wb = openpyxl.load_workbook(xlsx_path, data_only=True)
-    except Exception:
-        return [], [], ""
+    except (zipfile.BadZipFile, InvalidFileException, KeyError, OSError) as exc:
+        raise InputError(f"Could not read setup workbook '{xlsx_path}': {exc}") from exc
 
-    ws = wb.worksheets[0]
-    raw_rows = []
-    for r in range(1, ws.max_row + 1):
-        vals = [ws.cell(r, c).value for c in range(1, ws.max_column + 1)]
-        if any(v is not None for v in vals):
-            raw_rows.append((r, vals))
+    try:
+        ws = wb.worksheets[0]
+        raw_rows = []
+        for r in range(1, ws.max_row + 1):
+            vals = [ws.cell(r, c).value for c in range(1, ws.max_column + 1)]
+            if any(v is not None for v in vals):
+                raw_rows.append((r, vals))
 
-    # Locate component column (first column with >= 5 non-empty string labels in lower rows)
-    comp_col = None
-    for c in range(ws.max_column):
-        str_count = sum(1 for _, v in raw_rows if c < len(v) and isinstance(v[c], str) and v[c].strip())
-        if str_count >= 5:
-            comp_col = c
-            break
+        # Locate component column (first column with >= 5 non-empty string labels in lower rows)
+        comp_col = None
+        for c in range(ws.max_column):
+            str_count = sum(1 for _, v in raw_rows if c < len(v) and isinstance(v[c], str) and v[c].strip())
+            if str_count >= 5:
+                comp_col = c
+                break
 
-    if comp_col is None:
-        return [], [], ""
+        if comp_col is None:
+            logger.warning("setup recipe omitted: could not locate component table in %s", xlsx_path)
+            return [], [], ""
 
-    # Locate numeric mix columns to the right of comp_col
-    mix_cols = []
-    for c in range(comp_col + 1, ws.max_column):
-        num_count = sum(
-            1 for _, v in raw_rows
-            if c < len(v) and isinstance(v[c], (int, float))
-        )
-        if num_count >= 3:
-            mix_cols.append(c)
+        # Locate numeric mix columns to the right of comp_col
+        mix_cols = []
+        for c in range(comp_col + 1, ws.max_column):
+            num_count = sum(
+                1 for _, v in raw_rows
+                if c < len(v) and isinstance(v[c], (int, float))
+            )
+            if num_count >= 3:
+                mix_cols.append(c)
 
-    if not mix_cols:
-        return [], [], ""
+        if not mix_cols:
+            logger.warning("setup recipe omitted: could not locate component table in %s", xlsx_path)
+            return [], [], ""
 
-    # Build column headers from rows above component list
-    headers = ["Component"]
-    for idx, c in enumerate(mix_cols, start=1):
-        parts = []
-        for r_idx, v in raw_rows[:4]:
-            if c < len(v) and v[c] is not None and not isinstance(v[c], (int, float)):
-                parts.append(str(v[c]).strip())
-        label = "-".join(parts) if parts else f"Mix {idx}"
-        headers.append(f"{idx}: {label} (µL)")
+        # Build column headers from rows above component list
+        headers = ["Component"]
+        for idx, c in enumerate(mix_cols, start=1):
+            parts = []
+            for r_idx, v in raw_rows[:4]:
+                if c < len(v) and v[c] is not None and not isinstance(v[c], (int, float)):
+                    parts.append(str(v[c]).strip())
+            label = "-".join(parts) if parts else f"Mix {idx}"
+            headers.append(f"{idx}: {label} (µL)")
 
-    # Build recipe rows
-    recipe_rows: List[List[str]] = []
-    total_vol = ""
-    for _, v in raw_rows:
-        comp = v[comp_col] if comp_col < len(v) else None
-        if not isinstance(comp, str) or not comp.strip():
-            continue
-        comp_str = comp.strip()
-        row_vals = [comp_str]
-        has_any = False
-        for c in mix_cols:
-            val = v[c] if c < len(v) else None
-            if isinstance(val, (int, float)):
-                has_any = True
-                row_vals.append(f"{round(float(val), 2):g}")
-            else:
-                row_vals.append("—")
-        if has_any:
-            if "total" in comp_str.lower():
-                total_vol = row_vals[1]
-            recipe_rows.append(row_vals)
+        # Build recipe rows
+        recipe_rows: List[List[str]] = []
+        total_vol = ""
+        for _, v in raw_rows:
+            comp = v[comp_col] if comp_col < len(v) else None
+            if not isinstance(comp, str) or not comp.strip():
+                continue
+            comp_str = comp.strip()
+            row_vals = [comp_str]
+            has_any = False
+            for c in mix_cols:
+                val = v[c] if c < len(v) else None
+                if isinstance(val, (int, float)):
+                    has_any = True
+                    row_vals.append(f"{round(float(val), 2):g}")
+                else:
+                    row_vals.append("—")
+            if has_any:
+                if "total" in comp_str.lower():
+                    total_vol = row_vals[1]
+                recipe_rows.append(row_vals)
 
-    return headers, recipe_rows, total_vol
+        return headers, recipe_rows, total_vol
+    finally:
+        wb.close()

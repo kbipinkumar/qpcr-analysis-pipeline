@@ -1,5 +1,7 @@
 """PowerPoint deck generation following qpcr-analysis standards."""
 
+import logging
+import zipfile
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -9,10 +11,13 @@ from pptx import Presentation
 from pptx.dml.color import RGBColor
 from pptx.enum.shapes import MSO_SHAPE
 from pptx.enum.text import PP_ALIGN, MSO_ANCHOR
+from pptx.exc import PackageNotFoundError
 from pptx.util import Inches, Pt
 
 from qpcr_pipeline.plotting import plot_single_panel
 from qpcr_pipeline.thresholds import DEFAULT_THRESHOLDS, QCThresholds
+
+logger = logging.getLogger("qpcr_pipeline")
 
 RGB_HDR = RGBColor(0x0B, 0x4F, 0x6C)
 RGB_NAVY = RGBColor(0x1B, 0x36, 0x5D)
@@ -63,6 +68,7 @@ def build_pptx(
     pptx_dir: Path,
     template_pptx: Optional[Path] = None,
     thresholds: QCThresholds = DEFAULT_THRESHOLDS,
+    written_files: Optional[List[Path]] = None,
 ) -> Path:
     """Build the standardized qPCR PowerPoint deck."""
     if template_pptx and template_pptx.exists():
@@ -72,7 +78,8 @@ def build_pptx(
                 prs.part.drop_rel(sldId.rId)
                 prs.slides._sldIdLst.remove(sldId)
             layout = prs.slide_layouts[0]
-        except Exception:
+        except (PackageNotFoundError, zipfile.BadZipFile, KeyError, IndexError, OSError, ValueError) as exc:
+            logger.warning("Could not load PowerPoint template '%s' (%s); using blank 16:9 deck.", template_pptx, exc)
             prs = Presentation()
             prs.slide_width, prs.slide_height = Inches(13.333333), Inches(7.5)
             layout = prs.slide_layouts[6]
@@ -278,6 +285,13 @@ def build_pptx(
             row_ch = sub_t["Row"].iloc[0]
 
             amp_png, melt_png = plot_single_panel(oligo, temp, row_ch, sub_t, wells_lookup, png_dir, svg_dir, base_name, color_map)
+            if written_files is not None:
+                written_files.extend([
+                    amp_png,
+                    svg_dir / f"{amp_png.stem}.svg",
+                    melt_png,
+                    svg_dir / f"{melt_png.stem}.svg",
+                ])
 
             s = prs.slides.add_slide(layout)
             t_str = f"{int(temp)}" if float(temp).is_integer() else f"{temp}"
