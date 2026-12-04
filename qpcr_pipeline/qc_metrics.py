@@ -132,10 +132,13 @@ def build_summary_and_qc(
                     tm_mean = float(amp_tms.mean()) if len(amp_tms) > 0 else np.nan
                     tm_sd = float(amp_tms.std(ddof=1)) if len(amp_tms) > 1 else np.nan
                     melt_h_mean = float(amp_melt_h.mean()) if len(amp_melt_h) > 0 else np.nan
-                    tm_sd_str = "n/a" if np.isnan(tm_sd) else f"{tm_sd:.1f}"
-                    tm_mean_str = "n/a" if np.isnan(tm_mean) else f"{tm_mean:.1f}"
-                    melt_h_str = "n/a" if np.isnan(melt_h_mean) else f"{melt_h_mean:.1f}"
-                    melt_desc = f"Distinct melt peak at Tm = {tm_mean_str} ± {tm_sd_str} °C (-dF/dT={melt_h_str})"
+                    if len(amp_tms) == 0 and len(amp_melt_h) == 0:
+                        melt_desc = "Melt curve data unavailable"
+                    else:
+                        tm_sd_str = "n/a" if np.isnan(tm_sd) else f"{tm_sd:.1f}"
+                        tm_mean_str = "n/a" if np.isnan(tm_mean) else f"{tm_mean:.1f}"
+                        melt_h_str = "n/a" if np.isnan(melt_h_mean) else f"{melt_h_mean:.1f}"
+                        melt_desc = f"Distinct melt peak at Tm = {tm_mean_str} ± {tm_sd_str} °C (-dF/dT={melt_h_str})"
 
                 dcq_val, dcq_bound, dcq_ref, spec = _compute_delta_cq(
                     tmpl, group_stats, present_samples, amp_templates, thresholds,

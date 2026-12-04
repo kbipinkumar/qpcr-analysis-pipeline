@@ -183,3 +183,19 @@ def test_locked_csv_permission_error_aborts_before_downstream(tmp_path, monkeypa
     assert not list((out_root / "png").glob("*"))
     assert not list((out_root / "svg").glob("*"))
     assert not list((out_root / "pptx").glob("*"))
+
+
+def test_mkstemp_permission_error_aborts_cleanly(tmp_path, monkeypatch, capsys):
+    import tempfile
+    rdml = write_minimal_rdml(tmp_path / "15-01-2026 - Unwritable.rdml")
+
+    def fail_mkstemp(*args, **kwargs):
+        raise PermissionError("directory not writable")
+
+    monkeypatch.setattr(tempfile, "mkstemp", fail_mkstemp)
+    monkeypatch.setattr("sys.argv", ["qpcr-analyze", str(rdml), "--stage", "analyze"])
+
+    with pytest.raises(SystemExit) as excinfo:
+        cli.main()
+    assert excinfo.value.code == 2
+    assert "error:" in capsys.readouterr().err

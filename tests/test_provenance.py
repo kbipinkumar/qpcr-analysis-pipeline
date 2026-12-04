@@ -153,3 +153,47 @@ def test_build_provenance_records_missing_output(tmp_path, caplog):
     assert prov["outputs"] == [{"path": "pdf/missing.pdf", "sha256": None, "size_bytes": None, "status": "missing"}]
     assert any("pdf/missing.pdf" in w for w in prov["warnings"])
     assert any("pdf/missing.pdf" in r.message for r in caplog.records)
+
+
+def test_failed_pdflatex_marks_preexisting_pdf_stale(tmp_path, monkeypatch):
+    rdml = write_minimal_rdml(tmp_path / "15-01-2026 - Pdf Fail.rdml")
+    out_root = tmp_path / "15-01-2026 - Pdf Fail"
+    old_pdf = out_root / "pdf" / "15-01-2026 - Pdf Fail.pdf"
+    old_pdf.parent.mkdir(parents=True)
+    old_pdf.write_bytes(b"%PDF-old")
+
+    monkeypatch.setattr(
+        subprocess, "run",
+        lambda *a, **kw: subprocess.CompletedProcess(a[0], 1, stdout="", stderr="compile error"),
+    )
+    monkeypatch.setattr("sys.argv", ["qpcr-analyze", str(rdml), "--stage", "reports"])
+    cli.main()
+
+    prov = json.loads((out_root / "provenance.json").read_text(encoding="utf-8"))
+    out_paths = [e["path"] for e in prov["outputs"]]
+    assert "pdf/15-01-2026 - Pdf Fail.pdf" not in out_paths
+    assert "pdf/15-01-2026 - Pdf Fail.pdf" in prov["stale_files"]
+
+
+def test_stale_external_symlink_does_not_crash(tmp_path, monkeypatch):
+    from pathlib import Path
+    rdml = write_minimal_rdml(tmp_path / "15-01-2026 - Symlink Run.rdml")
+    external = tmp_path / "outside.txt"
+    external.write_text("external", encoding="utf-8")
+    out_root = tmp_path / "15-01-2026 - Symlink Run"
+    out_root.mkdir()
+    link_path = out_root / "ext_link.txt"
+    link_path.write_text("placeholder", encoding="utf-8")
+
+    orig_resolve = Path.resolve
+
+    def fake_resolve(self, strict=False):
+        if self.name == "ext_link.txt":
+            return external
+        return orig_resolve(self, strict=strict)
+
+    monkeypatch.setattr(Path, "resolve", fake_resolve)
+    monkeypatch.setattr("sys.argv", ["qpcr-analyze", str(rdml), "--stage", "analyze"])
+    cli.main()
+    prov = json.loads((out_root / "provenance.json").read_text(encoding="utf-8"))
+    assert "ext_link.txt" in prov["stale_files"]

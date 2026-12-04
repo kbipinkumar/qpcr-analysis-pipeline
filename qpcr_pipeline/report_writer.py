@@ -1,12 +1,15 @@
 """Markdown, LaTeX, and PDF report generation."""
 
+import logging
 import subprocess
 from pathlib import Path
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 import pandas as pd
 
 from qpcr_pipeline.thresholds import DEFAULT_THRESHOLDS, QCThresholds
+
+logger = logging.getLogger("qpcr_pipeline")
 
 
 def tex_escape(s: str) -> str:
@@ -182,6 +185,7 @@ def build_latex_and_pdf(
     pdf_dir: Path,
     thresholds: QCThresholds = DEFAULT_THRESHOLDS,
     provenance_footer: str = "",
+    written_files: Optional[List[Path]] = None,
 ) -> Path:
     """Generate LaTeX report and compile to PDF using pdflatex."""
     recipe_section = ""
@@ -332,13 +336,28 @@ Baseline / Cq Method & {tex_escape(meta.get('bg_method', ''))} / {tex_escape(met
 """
     tex_path = latex_dir / f"{base_name}.tex"
     tex_path.write_text(tex_src, encoding="utf-8")
+    if written_files is not None:
+        written_files.append(tex_path)
 
-    for _ in range(2):
-        subprocess.run(
-            ["pdflatex", "-interaction=nonstopmode", "-output-directory", str(pdf_dir), str(tex_path)],
-            capture_output=True, text=True,
-        )
     pdf_path = pdf_dir / f"{base_name}.pdf"
+    pdf_ok = False
+    try:
+        last_res = None
+        for _ in range(2):
+            last_res = subprocess.run(
+                ["pdflatex", "-interaction=nonstopmode", "-output-directory", str(pdf_dir), str(tex_path)],
+                capture_output=True, text=True,
+            )
+        if last_res is not None and last_res.returncode == 0 and pdf_path.exists():
+            pdf_ok = True
+        elif last_res is not None:
+            logger.warning("pdflatex failed (exit code %s); PDF output was not generated.", last_res.returncode)
+    except FileNotFoundError:
+        logger.warning("pdflatex not found; PDF compilation skipped.")
+
+    if pdf_ok and written_files is not None:
+        written_files.append(pdf_path)
+
     for ext in (".aux", ".log", ".out"):
         aux = pdf_dir / f"{base_name}{ext}"
         if aux.exists():

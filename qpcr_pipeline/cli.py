@@ -45,18 +45,21 @@ class _WarningCollector(logging.Handler):
 
 def atomic_write_text(target: Path, content: str) -> None:
     """Write UTF-8 text atomically via a temporary file in the same directory."""
-    target.parent.mkdir(parents=True, exist_ok=True)
-    tmp_fd, tmp_name = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=target.parent)
-    tmp_path = Path(tmp_name)
+    tmp_path: Optional[Path] = None
     try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp_fd, tmp_name = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=target.parent)
+        tmp_path = Path(tmp_name)
         with os.fdopen(tmp_fd, "w", encoding="utf-8", newline="") as fh:
             fh.write(content)
         os.replace(tmp_path, target)
     except PermissionError as exc:
-        tmp_path.unlink(missing_ok=True)
+        if tmp_path is not None:
+            tmp_path.unlink(missing_ok=True)
         raise InputError(f"Cannot overwrite locked file '{target}': {exc}; close it in Excel and rerun.") from exc
     except OSError:
-        tmp_path.unlink(missing_ok=True)
+        if tmp_path is not None:
+            tmp_path.unlink(missing_ok=True)
         raise
 
 
@@ -142,15 +145,19 @@ def _run(args: argparse.Namespace) -> None:
         include_spec = args.specificity or design_info.get("request_specificity", False)
 
         out_root = in_path.parent / base_name
+        out_root_abs = Path(os.path.abspath(out_root))
         pre_existing = (
-            {p.resolve() for p in out_root.rglob("*") if p.is_file()}
-            if out_root.exists()
+            {Path(os.path.abspath(p)) for p in out_root_abs.rglob("*") if p.is_file() or p.is_symlink()}
+            if out_root_abs.exists()
             else set()
         )
         dirs = {k: out_root / k for k in ("csv", "markdown", "latex", "pdf", "png", "svg", "pptx")}
-        for d in dirs.values():
-            d.mkdir(parents=True, exist_ok=True)
-        prov_path = (out_root / "provenance.json").resolve()
+        try:
+            for d in dirs.values():
+                d.mkdir(parents=True, exist_ok=True)
+        except PermissionError as exc:
+            raise InputError(f"Cannot create output directory under '{out_root}': {exc}") from exc
+        prov_path = Path(os.path.abspath(out_root / "provenance.json"))
         prov_path.unlink(missing_ok=True)
 
         df_wells = pd.DataFrame([{k: v for k, v in w.items() if k not in ("cycs", "fls", "tmps", "dflt")} for w in wells_raw])
@@ -205,16 +212,14 @@ def _run(args: argparse.Namespace) -> None:
                 recipe_cols, recipe_rows, total_vol, summary_df, df_wells,
                 qc_flags, include_spec, dirs["png"], dirs["latex"], dirs["pdf"],
                 thresholds=DEFAULT_THRESHOLDS, provenance_footer=provenance_footer,
+                written_files=written_files,
             )
-            written_files.append(dirs["latex"] / f"{base_name}.tex")
-            if pdf_out.exists():
-                written_files.append(pdf_out)
             print("Markdown:", md_out)
             print("PDF:", pdf_out)
 
-        written_resolved = {p.resolve() for p in written_files}
-        stale_paths = sorted(p for p in pre_existing if p not in written_resolved and p != prov_path)
-        stale_files = [p.relative_to(out_root.resolve()).as_posix() for p in stale_paths]
+        written_abs = {Path(os.path.abspath(p)) for p in written_files}
+        stale_paths = sorted(p for p in pre_existing if p not in written_abs and p != prov_path)
+        stale_files = [p.relative_to(out_root_abs).as_posix() for p in stale_paths]
         if stale_files:
             logger.warning("Stale file(s) from earlier run in %s: %s", out_root, ", ".join(stale_files))
 

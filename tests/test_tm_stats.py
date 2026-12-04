@@ -102,3 +102,11 @@ def test_tm_shift_flag_lists_only_amplified_wells():
     assert "A1=80.0°C" in tm_flags[0]
     assert "A2=84.0°C" in tm_flags[0]
     assert "A3=" not in tm_flags[0]
+
+
+def test_amplified_well_without_melt_data_reports_unavailable():
+    rows = [
+        {"Well": "A1", "Column": 1, "Template": "SampleA", "Cq": 22.0, "Amplified": True, "Tm_C": np.nan, "Melt_Peak_dFdT": np.nan},
+    ]
+    summary, _ = build_summary_and_qc(make_wells_df(rows))
+    assert summary.iloc[0]["Melt_Curve_Analysis"] == "Melt curve data unavailable"
