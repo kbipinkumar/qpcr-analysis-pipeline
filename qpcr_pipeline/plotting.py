@@ -90,7 +90,7 @@ def plot_cq_comparison(
         ax.set_title(oligo, fontsize=11, fontweight="bold")
         ax.set_xticks(x)
         ax.set_xticklabels([f"{t} °C" for t in temps], fontsize=9)
-        ax.set_ylim(0, 52)
+        ax.set_ylim(0, max(52.0, thresholds.undetermined_cq + 7.0))
         ax.grid(axis="y", linestyle=":", alpha=0.5)
 
     axes_1d[0].set_ylabel("Mean Cq (cycles)", fontsize=10, fontweight="bold")

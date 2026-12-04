@@ -43,3 +43,30 @@ def test_cli_main_catches_input_error(monkeypatch, capsys):
     assert excinfo.value.code == 2
     captured = capsys.readouterr()
     assert captured.err.strip() == "error: bad input file"
+
+
+def test_plot_cq_comparison_scales_ylim_with_threshold(tmp_path, monkeypatch):
+    import matplotlib.pyplot as plt
+    from qpcr_pipeline.plotting import get_sample_color_map, plot_cq_comparison
+    from qpcr_pipeline.qc_metrics import build_summary_and_qc
+    from tests.conftest import make_wells_df
+
+    wells_df = make_wells_df([{"Well": "A1", "Column": 1, "Template": "SampleA", "Cq": float("nan"), "Cq_Adj": 60.0, "Amplified": False}])
+    summary_df, _ = build_summary_and_qc(wells_df)
+    captured_ylims = []
+    orig_close = plt.close
+
+    def capture_close(fig=None):
+        if fig is not None and fig.axes:
+            captured_ylims.append(fig.axes[0].get_ylim())
+        orig_close(fig)
+
+    monkeypatch.setattr(plt, "close", capture_close)
+    png_dir, svg_dir = tmp_path / "png", tmp_path / "svg"
+    png_dir.mkdir()
+    svg_dir.mkdir()
+    plot_cq_comparison(
+        summary_df, png_dir, svg_dir, "run", get_sample_color_map(["SampleA"]),
+        thresholds=QCThresholds(undetermined_cq=60.0),
+    )
+    assert captured_ylims and captured_ylims[0][1] == pytest.approx(67.0)

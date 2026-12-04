@@ -92,6 +92,7 @@ def _resolve_operator(cli_op: Optional[str], meta: dict, design_info: dict, sour
     md_op = design_info.get("operator", "")
     if md_op:
         return md_op, "md"
+    logger.warning("Operator not specified in CLI, run metadata, or .md; falling back to default placeholder '—'.")
     return "—", "default"
 
 
@@ -149,6 +150,8 @@ def _run(args: argparse.Namespace) -> None:
         dirs = {k: out_root / k for k in ("csv", "markdown", "latex", "pdf", "png", "svg", "pptx")}
         for d in dirs.values():
             d.mkdir(parents=True, exist_ok=True)
+        prov_path = (out_root / "provenance.json").resolve()
+        prov_path.unlink(missing_ok=True)
 
         df_wells = pd.DataFrame([{k: v for k, v in w.items() if k not in ("cycs", "fls", "tmps", "dflt")} for w in wells_raw])
         df_wells["Cq_Rounded"] = df_wells["Cq"].round(2)
@@ -209,7 +212,6 @@ def _run(args: argparse.Namespace) -> None:
             print("Markdown:", md_out)
             print("PDF:", pdf_out)
 
-        prov_path = (out_root / "provenance.json").resolve()
         written_resolved = {p.resolve() for p in written_files}
         stale_paths = sorted(p for p in pre_existing if p not in written_resolved and p != prov_path)
         stale_files = [p.relative_to(out_root.resolve()).as_posix() for p in stale_paths]

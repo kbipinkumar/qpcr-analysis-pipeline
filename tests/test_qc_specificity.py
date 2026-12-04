@@ -65,9 +65,9 @@ def test_partial_dropout_single_amplifying_template():
     wt = summary[summary["Template"] == "Wildtype"].iloc[0]
 
     assert "Partial amplification (2/3; Mutant)" == mut["Specificity_Assessment"]
-    assert mut["Delta_Cq_Bound"] == "lower_bound"
-    assert mut["Delta_Cq"] == pytest.approx(20.8)
-    assert mut["Delta_Cq_Reference"] == "Wildtype"
+    assert mut["Delta_Cq_Bound"] == "none"
+    assert math.isnan(mut["Delta_Cq"])
+    assert mut["Delta_Cq_Reference"] == ""
 
     assert wt["Delta_Cq_Bound"] == "lower_bound"
     assert wt["Delta_Cq"] == pytest.approx(20.8)
@@ -161,3 +161,18 @@ def test_markdown_keeps_six_default_columns(tmp_path):
     )
     assert "| Oligo Combination | Annealing Temp (°C) | Template Type | Amp % | Cq Value (Mean ± SD) | Melt Curve Analysis |" in md
     assert "Delta_Cq" not in md
+
+
+def test_markdown_uses_actual_replicate_count_for_undetermined(tmp_path):
+    rows = [
+        {"Well": "A1", "Column": 1, "Template": "SampleA", "Cq": np.nan, "Amplified": False},
+        {"Well": "A2", "Column": 2, "Template": "SampleA", "Cq": np.nan, "Amplified": False},
+    ]
+    wells_df = make_wells_df(rows)
+    summary_df, qc_flags = build_summary_and_qc(wells_df)
+    md = build_markdown(
+        "test", "15-01-2026", "Title", "Op", {}, {}, [], [], "",
+        summary_df, wells_df, qc_flags, include_specificity=False, png_dir=tmp_path,
+    )
+    assert "Undetermined (0/2)" in md
+    assert "Undetermined (0/3)" not in md

@@ -70,6 +70,7 @@ def parse_rdml(
 
     exp_el = root.find(f"{ns}experimenter")
     tcc_el = root.find(f"{ns}thermalCyclingConditions")
+    rdml_warnings: List[str] = []
 
     grad_high, grad_low = None, None
     steps_summary = []
@@ -77,8 +78,17 @@ def parse_rdml(
         for st in tcc_el.findall(f"{ns}step"):
             g = st.find(f"{ns}gradient")
             if g is not None:
-                grad_high = float(txt(g, "highTemperature", "66"))
-                grad_low = float(txt(g, "lowTemperature", "55"))
+                raw_high = txt(g, "highTemperature")
+                raw_low = txt(g, "lowTemperature")
+                if not raw_high or not raw_low:
+                    msg = (
+                        f"RDML gradient bounds incomplete (high={raw_high!r}, low={raw_low!r}); "
+                        "falling back to defaults 66/55 °C."
+                    )
+                    logger.warning(msg)
+                    rdml_warnings.append(msg)
+                grad_high = float(raw_high or "66")
+                grad_low = float(raw_low or "55")
                 steps_summary.append(f"Gradient {grad_low:g}–{grad_high:g} °C ({txt(g, 'duration')} s)")
 
     meta = {
@@ -109,13 +119,21 @@ def parse_rdml(
     meta["bg_method"] = txt(run_el, "backgroundDeterminationMethod")
     meta["cq_method"] = txt(run_el, "cqDetectionMethod")
     fmt_el = run_el.find(f"{ns}pcrFormat")
-    n_rows = int(txt(fmt_el, "rows", "16"))
-    n_cols = int(txt(fmt_el, "columns", "24"))
+    raw_rows = txt(fmt_el, "rows")
+    raw_cols = txt(fmt_el, "columns")
+    if not raw_rows or not raw_cols:
+        msg = (
+            f"RDML pcrFormat incomplete (rows={raw_rows!r}, columns={raw_cols!r}); "
+            "falling back to 16x24 (384-well)."
+        )
+        logger.warning(msg)
+        rdml_warnings.append(msg)
+    n_rows = int(raw_rows or "16")
+    n_cols = int(raw_cols or "24")
     meta["plate_format"] = f"{n_rows}x{n_cols} ({n_rows * n_cols}-well)"
 
     reacts = run_el.findall(f"{ns}react")
     pop_rows = sorted({chr(65 + (int(r.attrib["id"]) - 1) // n_cols) for r in reacts})
-    rdml_warnings: List[str] = []
     row_temp_map = map_rows_to_temps(pop_rows, md_temps or [], grad_high, grad_low, warnings_out=rdml_warnings)
     meta["row_temp_map"] = row_temp_map
     meta["warnings"] = rdml_warnings
@@ -151,6 +169,12 @@ def parse_rdml(
             tm_peak = float(sub_tmps[p_idx])
             melt_peak_h = float(sub_dflt[p_idx])
         elif len(dflt) > 0:
+            msg = (
+                f"Well {well}: no melt curve points in configured window {t_lo:g}–{t_hi:g} °C; "
+                "falling back to global melt peak."
+            )
+            logger.warning(msg)
+            rdml_warnings.append(msg)
             p_idx = int(np.argmax(dflt))
             tm_peak = float(tmps[p_idx])
             melt_peak_h = float(dflt[p_idx])

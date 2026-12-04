@@ -82,14 +82,17 @@ def test_corrupt_pptx_template_logs_warning(tmp_path, caplog):
     Image.new("RGB", (100, 50), "white").save(png_dir / "run - Cq_Comparison.png")
     wells_raw = [dict(r, cycs=np.array([1.0]), fls=np.array([1.0]), tmps=np.array([80.0]), dflt=np.array([1.0])) for r in wells_df.to_dict("records")]
 
+    warnings_out = []
     with caplog.at_level(logging.WARNING, logger="qpcr_pipeline"):
         out = build_pptx(
             "run", "15-01-2026", "Title", "Op", {}, {}, [], [], "",
             summary_df, wells_df, wells_raw, qc_flags, False, get_sample_color_map(["SampleA"]),
-            png_dir, svg_dir, pptx_dir, template_pptx=bad_pptx,
+            png_dir, svg_dir, pptx_dir, template_pptx=bad_pptx, warnings_out=warnings_out,
         )
     assert out.exists()
     assert any("bad_template.pptx" in r.message for r in caplog.records)
+    assert len(warnings_out) == 1
+    assert "bad_template.pptx" in warnings_out[0]
 
 
 def test_rdml_temp_fallback_logs_warning_and_records_meta(tmp_path, caplog):
@@ -105,6 +108,59 @@ def test_rdml_temp_fallback_logs_warning_and_records_meta(tmp_path, caplog):
     assert res == {"A": 60.0}
     assert len(w_default) == 1
     assert "60.0" in w_default[0]
+
+
+def test_rdml_melt_window_and_xml_defaults_log_warnings(tmp_path, caplog):
+    import zipfile
+    rdml_path = tmp_path / "15-01-2026 - Missing Defaults.rdml"
+    # RDML without gradient high/low temps, without pcrFormat, and with melt temps outside (70, 92)
+    xml_str = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<rdml xmlns="http://www.rdml.org" version="1.1">'
+        '<thermalCyclingConditions id="P1"><step><gradient><duration>30</duration></gradient></step></thermalCyclingConditions>'
+        '<experiment id="E1"><run id="R1">'
+        '<react id="1"><sample id="S1"/><data><tar id="T1"/><cq>20.0</cq>'
+        '<adp><cyc>1</cyc><fluor>100</fluor></adp>'
+        '<mdp><tmp>55.0</tmp><fluor>500</fluor></mdp>'
+        '<mdp><tmp>60.0</tmp><fluor>400</fluor></mdp>'
+        '</data></react></run></experiment></rdml>'
+    )
+    with zipfile.ZipFile(rdml_path, "w") as zf:
+        zf.writestr("rdml_data.xml", xml_str.encode("utf-8"))
+
+    with caplog.at_level(logging.WARNING, logger="qpcr_pipeline"):
+        meta, _ = parse_rdml(rdml_path)
+
+    joined = "\n".join(meta["warnings"])
+    assert "gradient bounds incomplete" in joined
+    assert "pcrFormat incomplete" in joined
+    assert "Well A1: no melt curve points in configured window" in joined
+
+
+def test_default_operator_fallback_logs_warning(tmp_path, monkeypatch):
+    import json
+    import zipfile
+    rdml_path = tmp_path / "15-01-2026 - No Operator.rdml"
+    xml_str = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<rdml xmlns="http://www.rdml.org" version="1.1">'
+        '<experimenter id="admin"/>'
+        '<experiment id="E1"><run id="R1">'
+        '<pcrFormat><rows>16</rows><columns>24</columns></pcrFormat>'
+        '<react id="1"><sample id="S1"/><data><tar id="T1"/><cq>20.0</cq>'
+        '<adp><cyc>1</cyc><fluor>100</fluor></adp>'
+        '<mdp><tmp>75.0</tmp><fluor>500</fluor></mdp>'
+        '<mdp><tmp>80.0</tmp><fluor>400</fluor></mdp>'
+        '</data></react></run></experiment></rdml>'
+    )
+    with zipfile.ZipFile(rdml_path, "w") as zf:
+        zf.writestr("rdml_data.xml", xml_str.encode("utf-8"))
+
+    monkeypatch.setattr("sys.argv", ["qpcr-analyze", str(rdml_path), "--stage", "analyze"])
+    cli.main()
+    prov = json.loads((tmp_path / "15-01-2026 - No Operator" / "provenance.json").read_text(encoding="utf-8"))
+    assert prov["run"]["operator"] == {"value": "—", "source": "default"}
+    assert any("default placeholder" in w for w in prov["warnings"])
 
 
 def test_locked_csv_permission_error_aborts_before_downstream(tmp_path, monkeypatch, capsys):

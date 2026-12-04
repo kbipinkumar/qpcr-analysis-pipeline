@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 import hashlib
 import importlib.metadata
 import json
+import logging
 from pathlib import Path
 import platform
 import subprocess
@@ -12,6 +13,8 @@ from typing import Any, Dict, List, Optional
 
 import qpcr_pipeline
 from qpcr_pipeline.thresholds import DEFAULT_THRESHOLDS, QCThresholds
+
+logger = logging.getLogger("qpcr_pipeline")
 
 PACKAGE_NAME = "qpcr-analysis-pipeline"
 ENV_PACKAGES = ("numpy", "pandas", "matplotlib", "openpyxl", "python-pptx", "pillow")
@@ -141,17 +144,31 @@ def build_provenance(
     """Assemble the full schema_version=1 provenance dictionary."""
     out_resolved = out_root.resolve()
     prov_resolved = (out_resolved / "provenance.json").resolve()
+    warnings_out = list(warnings)
     seen = set()
     output_entries = []
     for p in written_files:
         rp = p.resolve()
-        if rp == prov_resolved or rp in seen or not rp.exists():
+        if rp == prov_resolved or rp in seen:
             continue
         seen.add(rp)
+        rel_path = rp.relative_to(out_resolved).as_posix()
+        if not rp.exists():
+            msg = f"Expected output file missing when writing provenance: {rel_path}"
+            logger.warning(msg)
+            warnings_out.append(msg)
+            output_entries.append({
+                "path": rel_path,
+                "sha256": None,
+                "size_bytes": None,
+                "status": "missing",
+            })
+            continue
         output_entries.append({
-            "path": rp.relative_to(out_resolved).as_posix(),
+            "path": rel_path,
             "sha256": sha256_file(rp),
             "size_bytes": rp.stat().st_size,
+            "status": "written",
         })
     output_entries.sort(key=lambda e: e["path"])
 
@@ -168,7 +185,7 @@ def build_provenance(
         },
         "inputs": inputs,
         "thresholds": asdict(thresholds),
-        "warnings": list(warnings),
+        "warnings": warnings_out,
         "stale_files": list(stale_files),
         "outputs": output_entries,
     }

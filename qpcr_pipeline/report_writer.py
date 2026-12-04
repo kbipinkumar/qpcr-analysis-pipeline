@@ -100,7 +100,7 @@ def build_markdown(
 
     for _, r in summary_df.iterrows():
         sd_str = "n/a" if pd.isna(r["SD_Cq"]) else f"{r['SD_Cq']:.2f}"
-        cq_str = "Undetermined (0/3)" if pd.isna(r["Mean_Cq"]) else f"{r['Mean_Cq']:.2f} ± {sd_str} ({r['Replicates_Amplified']})"
+        cq_str = f"Undetermined ({r['Replicates_Amplified']})" if pd.isna(r["Mean_Cq"]) else f"{r['Mean_Cq']:.2f} ± {sd_str} ({r['Replicates_Amplified']})"
         row_cells = [
             str(r["Oligo_Combination"]),
             f"{r['Annealing_Temp_C']} °C",
@@ -258,6 +258,13 @@ def build_latex_and_pdf(
         )
 
     n_amp_total = int(wells_df["Amplified"].sum())
+    footer_tex = (
+        "\n\\vspace{10pt}\\noindent\\footnotesize\\textit{"
+        + tex_escape(provenance_footer)
+        + "}\\normalsize"
+        if provenance_footer
+        else ""
+    )
     tex_src = rf"""\documentclass[10pt,a4paper]{{article}}
 \usepackage[margin=0.6in]{{geometry}}
 \usepackage{{booktabs}}
@@ -320,7 +327,7 @@ Baseline / Cq Method & {tex_escape(meta.get('bg_method', ''))} / {tex_escape(met
   \item \textbf{{Replicate Variation Callouts}}: {len(qc_flags)}/{len(summary_df)} conditions flagged for wide Cq spread (SD $\ge$ {thresholds.cq_sd_flag:.1f} or CV $\ge$ {thresholds.cq_cv_flag_pct:g}\%), Tm shifts (SD $>$ {thresholds.tm_sd_flag_c:.1f} $^\circ$C), or partial dropouts.
 \end{{itemize}}
 {qc_table}
-{f"{chr(10)}\\vspace{{10pt}}\\noindent\\footnotesize\\textit{{{tex_escape(provenance_footer)}}}\\normalsize" if provenance_footer else ""}
+{footer_tex}
 \end{{document}}
 """
     tex_path = latex_dir / f"{base_name}.tex"

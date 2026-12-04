@@ -109,3 +109,47 @@ def test_git_unavailable_does_not_raise(monkeypatch):
     assert info["git_commit"] is None
     assert info["git_dirty"] is None
     assert info["git_reason"]
+
+
+def test_old_provenance_removed_on_midrun_failure(tmp_path, monkeypatch):
+    rdml = write_minimal_rdml(tmp_path / "15-01-2026 - Fail Midrun.rdml")
+    out_root = tmp_path / "15-01-2026 - Fail Midrun"
+    prov_path = out_root / "provenance.json"
+    out_root.mkdir(parents=True)
+    prov_path.write_text('{"stale": true}', encoding="utf-8")
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("plot failure")
+
+    monkeypatch.setattr(cli, "plot_cq_comparison", boom)
+    monkeypatch.setattr("sys.argv", ["qpcr-analyze", str(rdml), "--stage", "plots"])
+    try:
+        cli.main()
+    except RuntimeError:
+        pass
+    assert not prov_path.exists()
+
+
+def test_build_provenance_records_missing_output(tmp_path, caplog):
+    import logging
+    from qpcr_pipeline.provenance import build_provenance, get_environment_info
+
+    missing = tmp_path / "pdf" / "missing.pdf"
+    with caplog.at_level(logging.WARNING, logger="qpcr_pipeline"):
+        prov = build_provenance(
+            pipeline_info={"name": "qpcr-analysis-pipeline", "version": "0.1.0", "git_commit": None, "git_dirty": None, "git_reason": "test"},
+            environment_info=get_environment_info(False),
+            argv=["qpcr-analyze"],
+            resolved_args={},
+            stage="reports",
+            operator="Tester",
+            operator_source="cli",
+            inputs={},
+            warnings=[],
+            stale_files=[],
+            out_root=tmp_path,
+            written_files=[missing],
+        )
+    assert prov["outputs"] == [{"path": "pdf/missing.pdf", "sha256": None, "size_bytes": None, "status": "missing"}]
+    assert any("pdf/missing.pdf" in w for w in prov["warnings"])
+    assert any("pdf/missing.pdf" in r.message for r in caplog.records)
