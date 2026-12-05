@@ -8,7 +8,8 @@ import subprocess
 from pptx import Presentation
 
 from qpcr_pipeline import cli
-from qpcr_pipeline.provenance import describe_input, get_pipeline_info
+import qpcr_pipeline
+from qpcr_pipeline.provenance import compute_source_hash, describe_input, get_pipeline_info
 from qpcr_pipeline.qc_metrics import build_summary_and_qc
 from qpcr_pipeline.report_writer import build_latex_and_pdf, build_markdown
 from qpcr_pipeline.thresholds import DEFAULT_THRESHOLDS
@@ -34,6 +35,8 @@ def test_end_to_end_provenance_and_stale_detection(tmp_path, monkeypatch):
     assert prov["error"] is None
     assert prov["pipeline"]["name"] == "qpcr-analysis-pipeline"
     assert prov["pipeline"]["version"]
+    expected_src = compute_source_hash(cli.Path(qpcr_pipeline.__file__).resolve().parent)
+    assert prov["pipeline"]["source"] == expected_src
     assert prov["environment"]["pdflatex"] is None
     assert prov["run"]["stage"] == "pptx"
     assert prov["run"]["operator"] == {"value": "Tester", "source": "rdml"}
@@ -72,6 +75,7 @@ def test_end_to_end_provenance_and_stale_detection(tmp_path, monkeypatch):
     last_slide = prs.slides[-1]
     notes_text = last_slide.notes_slide.notes_text_frame.text
     assert f"v{prov['pipeline']['version']}" in notes_text
+    assert f"src {expected_src['tree_sha256'][:8]}" in notes_text
     assert expected_sha[:12] in notes_text
     assert "see provenance.json" in notes_text
     body_text = "\n".join(sh.text_frame.text for sh in last_slide.shapes if sh.has_text_frame)
@@ -227,3 +231,50 @@ def test_stale_external_symlink_does_not_crash(tmp_path, monkeypatch):
     cli.main()
     prov = json.loads((out_root / "provenance.json").read_text(encoding="utf-8"))
     assert "ext_link.txt" in prov["stale_files"]
+
+
+def test_compute_source_hash_properties(tmp_path):
+    # Create files in two different orders; ignore __pycache__ and non-.py
+    d1 = tmp_path / "d1"
+    d2 = tmp_path / "d2"
+    for d in (d1, d2):
+        (d / "sub").mkdir(parents=True)
+        (d / "__pycache__").mkdir()
+        (d / "__pycache__" / "cached.py").write_text("x = 999\n", encoding="utf-8")
+        (d / "notes.txt").write_text("ignored\n", encoding="utf-8")
+
+    (d1 / "a.py").write_text("x = 1\n", encoding="utf-8")
+    (d1 / "sub" / "b.py").write_text("y = 2\n", encoding="utf-8")
+
+    (d2 / "sub" / "b.py").write_text("y = 2\n", encoding="utf-8")
+    (d2 / "a.py").write_text("x = 1\n", encoding="utf-8")
+
+    h1 = compute_source_hash(d1)
+    h1_again = compute_source_hash(d1)
+    h2 = compute_source_hash(d2)
+
+    assert h1 == h1_again
+    assert h1 == h2
+    assert list(h1["files"].keys()) == ["a.py", "sub/b.py"]
+    assert all("__pycache__" not in k and k.endswith(".py") for k in h1["files"])
+
+    # One-byte change flips tree_sha256
+    (d1 / "sub" / "b.py").write_text("y = 3\n", encoding="utf-8")
+    h1_mod = compute_source_hash(d1)
+    assert h1_mod["tree_sha256"] != h1["tree_sha256"]
+
+
+def test_dirty_git_records_diff_sha256(monkeypatch):
+    def fake_run(cmd, **kwargs):
+        if cmd[:2] == ["git", "rev-parse"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout="deadbeef" * 5 + "\n", stderr="")
+        if cmd[:2] == ["git", "status"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout=" M qpcr_pipeline/cli.py\n", stderr="")
+        if cmd[:2] == ["git", "diff"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout=b"diff --git a/x b/x\n", stderr=b"")
+        raise AssertionError(cmd)
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    info = get_pipeline_info()
+    assert info["git_dirty"] is True
+    assert info["git_diff_sha256"] == hashlib.sha256(b"diff --git a/x b/x\n").hexdigest()
