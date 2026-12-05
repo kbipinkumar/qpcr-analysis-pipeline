@@ -41,6 +41,7 @@ def write_minimal_rdml(
     grad_low: float = 55.0,
     n_rows: int = 16,
     n_cols: int = 24,
+    melt_temps: Tuple[float, ...] = (70.0, 75.0, 80.0, 85.0, 90.0),
 ) -> Path:
     """Write a minimal valid Bio-Rad-style .rdml zip archive."""
     if wells is None:
@@ -59,7 +60,7 @@ def write_minimal_rdml(
         )
         mdps = "".join(
             f"<mdp><tmp>{t}</tmp><fluor>{1000.0 - 50.0 * max(0, t - 75)}</fluor></mdp>"
-            for t in (70.0, 75.0, 80.0, 85.0, 90.0)
+            for t in melt_temps
         )
         react_xml_parts.append(
             f'<react id="{rid}">'

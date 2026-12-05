@@ -139,6 +139,7 @@ def parse_rdml(
     meta["warnings"] = rdml_warnings
 
     wells: List[Dict] = []
+    max_cyc = 0
     for react in reacts:
         rid = int(react.attrib["id"])
         row_idx = (rid - 1) // n_cols
@@ -155,6 +156,8 @@ def parse_rdml(
         adps = sorted([(int(txt(a, "cyc")), float(txt(a, "fluor"))) for a in data_el.findall(f"{ns}adp")])
         cycs = np.array([x[0] for x in adps], dtype=float)
         fls = np.array([x[1] for x in adps], dtype=float)
+        if len(cycs):
+            max_cyc = max(max_cyc, int(np.max(cycs)))
 
         mdps = sorted([(float(txt(m, "tmp")), float(txt(m, "fluor"))) for m in data_el.findall(f"{ns}mdp")])
         tmps = np.array([x[0] for x in mdps], dtype=float)
@@ -203,4 +206,5 @@ def parse_rdml(
             "dflt": dflt,
         })
 
+    meta["n_cycles"] = max_cyc if max_cyc > 0 else None
     return meta, wells

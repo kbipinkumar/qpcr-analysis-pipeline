@@ -143,6 +143,7 @@ def build_provenance(
     out_root: Path,
     written_files: List[Path],
     thresholds: QCThresholds = DEFAULT_THRESHOLDS,
+    n_cycles: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Assemble the full schema_version=1 provenance dictionary."""
     out_resolved = out_root.resolve()
@@ -187,6 +188,10 @@ def build_provenance(
             "operator": {"value": operator, "source": operator_source},
         },
         "inputs": inputs,
+        "derived": {
+            "n_cycles": n_cycles,
+            "delta_cq_bound_basis": "n_cycles" if n_cycles is not None else "undetermined_cq_default",
+        },
         "thresholds": asdict(thresholds),
         "warnings": warnings_out,
         "stale_files": list(stale_files),

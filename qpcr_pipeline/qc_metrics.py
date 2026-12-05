@@ -1,11 +1,14 @@
 """QC aggregation, replicate statistics, and variation callouts."""
 
-from typing import Dict, List, Tuple
+import logging
+from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 import pandas as pd
 
 from qpcr_pipeline.thresholds import DEFAULT_THRESHOLDS, QCThresholds
+
+logger = logging.getLogger("qpcr_pipeline")
 
 
 def _compute_delta_cq(
@@ -14,6 +17,7 @@ def _compute_delta_cq(
     present_samples: List[str],
     amp_templates: List[str],
     thresholds: QCThresholds,
+    n_cycles: Optional[int] = None,
 ) -> Tuple[float, str, str, str]:
     """Return (delta_cq, bound_type, reference_name, specificity_text) for one template."""
     st = stats[tmpl]
@@ -31,7 +35,7 @@ def _compute_delta_cq(
         return np.nan, "none", "", f"Partial amplification ({n_amp}/{n_rep}; {tmpl})"
 
     if len(amp_templates) == 1:
-        lb = thresholds.undetermined_cq - ref_mean
+        lb = max(0.0, float(n_cycles) - ref_mean) if n_cycles is not None else (thresholds.undetermined_cq - ref_mean)
         if n_amp == n_rep:
             return np.nan, "none", "", f"Specific amplification ({tmpl}; {n_amp}/{n_rep})"
         if n_amp > 0:
@@ -45,7 +49,7 @@ def _compute_delta_cq(
 
     # len(amp_templates) >= 2
     if n_amp == 0:
-        lb = thresholds.undetermined_cq - ref_mean
+        lb = max(0.0, float(n_cycles) - ref_mean) if n_cycles is not None else (thresholds.undetermined_cq - ref_mean)
         dcq_val = round(lb, 2)
         if lb >= thresholds.dcq_differential:
             spec = f"Differential amplification (no amp 0/{n_rep}; ΔCq ≥ {lb:.1f} vs {ref_tmpl})"
@@ -72,8 +76,14 @@ def _compute_delta_cq(
 def build_summary_and_qc(
     df: pd.DataFrame,
     thresholds: QCThresholds = DEFAULT_THRESHOLDS,
+    n_cycles: Optional[int] = None,
 ) -> Tuple[pd.DataFrame, List[Dict]]:
     """Aggregate well results by (Oligo, Temp, Template) and flag replicate variation."""
+    if n_cycles is None:
+        logger.warning(
+            "Run cycle count unavailable (n_cycles=None); ΔCq lower bound falls back to thresholds.undetermined_cq (%g).",
+            thresholds.undetermined_cq,
+        )
     rows = []
     qc_flags = []
 
@@ -141,7 +151,7 @@ def build_summary_and_qc(
                         melt_desc = f"Distinct melt peak at Tm = {tm_mean_str} ± {tm_sd_str} °C (-dF/dT={melt_h_str})"
 
                 dcq_val, dcq_bound, dcq_ref, spec = _compute_delta_cq(
-                    tmpl, group_stats, present_samples, amp_templates, thresholds,
+                    tmpl, group_stats, present_samples, amp_templates, thresholds, n_cycles=n_cycles,
                 )
 
                 # Replicate variation QC flagging

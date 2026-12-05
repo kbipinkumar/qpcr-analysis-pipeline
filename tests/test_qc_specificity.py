@@ -176,3 +176,48 @@ def test_markdown_uses_actual_replicate_count_for_undetermined(tmp_path):
     )
     assert "Undetermined (0/2)" in md
     assert "Undetermined (0/3)" not in md
+
+
+def test_delta_cq_lower_bound_uses_n_cycles(caplog):
+    import logging
+    from qpcr_pipeline.eds_parser import derive_eds_n_cycles
+
+    rows = [
+        {"Well": "A1", "Column": 1, "Template": "Match", "Cq": 32.0, "Amplified": True},
+        {"Well": "A2", "Column": 2, "Template": "Mismatch", "Cq": np.nan, "Amplified": False},
+    ]
+    df = make_wells_df(rows)
+
+    # (a) 40-cycle run -> lower bound = 40 - 32 = 8.0 (< 10.0, not Differential)
+    s40, _ = build_summary_and_qc(df, n_cycles=40)
+    m40 = s40[s40["Template"] == "Mismatch"].iloc[0]
+    assert m40["Delta_Cq"] == pytest.approx(8.0)
+    assert m40["Delta_Cq_Bound"] == "lower_bound"
+    assert "Differential" not in m40["Specificity_Assessment"]
+
+    # (b) 45-cycle run -> lower bound = 45 - 32 = 13.0 (>= 10.0, Differential)
+    s45, _ = build_summary_and_qc(df, n_cycles=45)
+    m45 = s45[s45["Template"] == "Mismatch"].iloc[0]
+    assert m45["Delta_Cq"] == pytest.approx(13.0)
+    assert "Differential" in m45["Specificity_Assessment"]
+
+    # (c) n_cycles=None falls back to thresholds.undetermined_cq (45.0) and logs a WARNING
+    with caplog.at_level(logging.WARNING, logger="qpcr_pipeline"):
+        s_none, _ = build_summary_and_qc(df, n_cycles=None)
+    m_none = s_none[s_none["Template"] == "Mismatch"].iloc[0]
+    assert m_none["Delta_Cq"] == pytest.approx(13.0)
+    assert any("undetermined_cq" in r.message for r in caplog.records)
+
+    # (e) EDS cycle-count helper on synthetic in-memory analysis structures
+    assert derive_eds_n_cycles({"wellResults": [{"reactionResults": [{"amplificationResult": {"deltaRn": [0.1] * 40}}]}]}) == 40
+    assert derive_eds_n_cycles({"wellResults": [{"reactionResults": [{"amplificationResult": {"rn": [0.2] * 35}}]}]}) == 35
+    assert derive_eds_n_cycles({"wellResults": []}) is None
+
+
+def test_rdml_derives_n_cycles_from_fixture(tmp_path):
+    from qpcr_pipeline.rdml_parser import parse_rdml
+    from tests.conftest import write_minimal_rdml
+
+    rdml = write_minimal_rdml(tmp_path / "15-01-2026 - Cycles.rdml")
+    meta, _ = parse_rdml(rdml)
+    assert meta["n_cycles"] == 5

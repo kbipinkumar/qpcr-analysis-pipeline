@@ -35,6 +35,7 @@ def test_end_to_end_provenance_and_stale_detection(tmp_path, monkeypatch):
     assert prov["environment"]["pdflatex"] is None
     assert prov["run"]["stage"] == "pptx"
     assert prov["run"]["operator"] == {"value": "Tester", "source": "rdml"}
+    assert prov["derived"] == {"n_cycles": 5, "delta_cq_bound_basis": "n_cycles"}
 
     expected_sha = hashlib.sha256(rdml.read_bytes()).hexdigest()
     assert prov["inputs"]["run_file"]["sha256"] == expected_sha

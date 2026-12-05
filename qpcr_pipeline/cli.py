@@ -176,7 +176,8 @@ def _run(args: argparse.Namespace) -> None:
 
         df_wells = pd.DataFrame([{k: v for k, v in w.items() if k not in ("cycs", "fls", "tmps", "dflt")} for w in wells_raw])
         df_wells["Cq_Rounded"] = df_wells["Cq"].round(2)
-        summary_df, qc_flags = build_summary_and_qc(df_wells, thresholds=DEFAULT_THRESHOLDS)
+        n_cycles = meta.get("n_cycles")
+        summary_df, qc_flags = build_summary_and_qc(df_wells, thresholds=DEFAULT_THRESHOLDS, n_cycles=n_cycles)
 
         written_files: List[Path] = []
         wells_csv = dirs["csv"] / f"{base_name}.csv"
@@ -262,6 +263,7 @@ def _run(args: argparse.Namespace) -> None:
             out_root=out_root,
             written_files=written_files,
             thresholds=DEFAULT_THRESHOLDS,
+            n_cycles=n_cycles,
         )
         atomic_write_text(prov_path, serialize_provenance(prov_data))
 

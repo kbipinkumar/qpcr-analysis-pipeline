@@ -1,13 +1,28 @@
 """Parse Applied Biosystems QuantStudio .eds archives (Spec v2.0.0 JSON)."""
 
 import json
+import logging
 import zipfile
 from pathlib import Path
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 
 from qpcr_pipeline.thresholds import DEFAULT_THRESHOLDS, QCThresholds
+
+logger = logging.getLogger("qpcr_pipeline")
+
+
+def derive_eds_n_cycles(analysis: Dict) -> Optional[int]:
+    """Derive maximum cycle count from QuantStudio amplification arrays."""
+    max_len = 0
+    for wr in analysis.get("wellResults", []):
+        for rr in wr.get("reactionResults", []):
+            amp = rr.get("amplificationResult", {})
+            arr = amp.get("deltaRn", amp.get("rn", []))
+            if arr is not None:
+                max_len = max(max_len, len(arr))
+    return max_len if max_len > 0 else None
 
 
 def parse_eds(eds_path: Path, thresholds: QCThresholds = DEFAULT_THRESHOLDS) -> Tuple[Dict, List[Dict]]:
@@ -37,6 +52,8 @@ def parse_eds(eds_path: Path, thresholds: QCThresholds = DEFAULT_THRESHOLDS) -> 
         "thermal_protocol": eds_path.name,
         "lid_temp_c": "105",
         "row_temp_map": {},
+        "n_cycles": derive_eds_n_cycles(analysis),
+        "warnings": [],
     }
 
     n_cols = 24 if "384" in meta["plate_format"] else 12
