@@ -139,6 +139,7 @@ def parse_rdml(
     meta["warnings"] = rdml_warnings
 
     wells: List[Dict] = []
+    melt_fallback_wells: List[str] = []
     max_cyc = 0
     for react in reacts:
         rid = int(react.attrib["id"])
@@ -172,12 +173,7 @@ def parse_rdml(
             tm_peak = float(sub_tmps[p_idx])
             melt_peak_h = float(sub_dflt[p_idx])
         elif len(dflt) > 0:
-            msg = (
-                f"Well {well}: no melt curve points in configured window {t_lo:g}–{t_hi:g} °C; "
-                "falling back to global melt peak."
-            )
-            logger.warning(msg)
-            rdml_warnings.append(msg)
+            melt_fallback_wells.append(well)
             p_idx = int(np.argmax(dflt))
             tm_peak = float(tmps[p_idx])
             melt_peak_h = float(dflt[p_idx])
@@ -205,6 +201,17 @@ def parse_rdml(
             "tmps": tmps,
             "dflt": dflt,
         })
+
+    if melt_fallback_wells:
+        t_lo, t_hi = thresholds.melt_window_c
+        shown = ", ".join(melt_fallback_wells[:10])
+        extra = f", +{len(melt_fallback_wells) - 10} more" if len(melt_fallback_wells) > 10 else ""
+        msg = (
+            f"{len(melt_fallback_wells)} well(s) had no melt points in {t_lo:g}–{t_hi:g} °C; "
+            f"used the global melt peak: {shown}{extra}."
+        )
+        logger.warning(msg)
+        rdml_warnings.append(msg)
 
     meta["n_cycles"] = max_cyc if max_cyc > 0 else None
     return meta, wells

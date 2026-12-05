@@ -70,7 +70,6 @@ def build_pptx(
     thresholds: QCThresholds = DEFAULT_THRESHOLDS,
     written_files: Optional[List[Path]] = None,
     provenance_footer: str = "",
-    warnings_out: Optional[List[str]] = None,
 ) -> Path:
     """Build the standardized qPCR PowerPoint deck."""
     if template_pptx and template_pptx.exists():
@@ -81,10 +80,7 @@ def build_pptx(
                 prs.slides._sldIdLst.remove(sldId)
             layout = prs.slide_layouts[0]
         except (PackageNotFoundError, zipfile.BadZipFile, KeyError, IndexError, OSError, ValueError) as exc:
-            msg = f"Could not load PowerPoint template '{template_pptx}' ({exc}); using blank 16:9 deck."
-            logger.warning(msg)
-            if warnings_out is not None:
-                warnings_out.append(msg)
+            logger.warning("Could not load PowerPoint template '%s' (%s); using blank 16:9 deck.", template_pptx, exc)
             prs = Presentation()
             prs.slide_width, prs.slide_height = Inches(13.333333), Inches(7.5)
             layout = prs.slide_layouts[6]

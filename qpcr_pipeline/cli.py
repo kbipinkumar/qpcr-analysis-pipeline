@@ -7,7 +7,7 @@ import logging
 import os
 import sys
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 import pandas as pd
 
@@ -33,15 +33,39 @@ from qpcr_pipeline.thresholds import DEFAULT_THRESHOLDS
 logger = logging.getLogger("qpcr_pipeline")
 
 
+class _DedupeFilter(logging.Filter):
+    """Suppress exact duplicate log messages after the first occurrence."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._seen: set[str] = set()
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        msg = record.getMessage()
+        if msg in self._seen:
+            return False
+        self._seen.add(msg)
+        return True
+
+
 class _WarningCollector(logging.Handler):
-    """Collect formatted WARNING+ messages into a list."""
+    """Collect distinct WARNING+ messages into a list, annotating repeats with (×N)."""
 
     def __init__(self, target: List[str]) -> None:
         super().__init__(level=logging.WARNING)
         self.target = target
+        self._counts: Dict[str, int] = {}
+        self._index: Dict[str, int] = {}
 
     def emit(self, record: logging.LogRecord) -> None:
-        self.target.append(self.format(record))
+        msg = self.format(record)
+        if msg not in self._counts:
+            self._counts[msg] = 1
+            self._index[msg] = len(self.target)
+            self.target.append(msg)
+        else:
+            self._counts[msg] += 1
+            self.target[self._index[msg]] = f"{msg} (×{self._counts[msg]})"
 
 
 def auto_discover(input_path: Path, ext: str) -> Optional[Path]:
@@ -85,6 +109,7 @@ def _run(args: argparse.Namespace) -> None:
     stream_handler = logging.StreamHandler(sys.stderr)
     stream_handler.setLevel(logging.INFO)
     stream_handler.setFormatter(logging.Formatter("%(levelname)s: %(message)s"))
+    stream_handler.addFilter(_DedupeFilter())
     collector_handler = _WarningCollector(warnings_collected)
     collector_handler.setFormatter(logging.Formatter("%(message)s"))
 

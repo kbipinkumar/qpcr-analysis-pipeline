@@ -82,17 +82,16 @@ def test_corrupt_pptx_template_logs_warning(tmp_path, caplog):
     Image.new("RGB", (100, 50), "white").save(png_dir / "run - Cq_Comparison.png")
     wells_raw = [dict(r, cycs=np.array([1.0]), fls=np.array([1.0]), tmps=np.array([80.0]), dflt=np.array([1.0])) for r in wells_df.to_dict("records")]
 
-    warnings_out = []
+    import inspect
+    assert "warnings_out" not in inspect.signature(build_pptx).parameters
     with caplog.at_level(logging.WARNING, logger="qpcr_pipeline"):
         out = build_pptx(
             "run", "15-01-2026", "Title", "Op", {}, {}, [], [], "",
             summary_df, wells_df, wells_raw, qc_flags, False, get_sample_color_map(["SampleA"]),
-            png_dir, svg_dir, pptx_dir, template_pptx=bad_pptx, warnings_out=warnings_out,
+            png_dir, svg_dir, pptx_dir, template_pptx=bad_pptx,
         )
     assert out.exists()
     assert any("bad_template.pptx" in r.message for r in caplog.records)
-    assert len(warnings_out) == 1
-    assert "bad_template.pptx" in warnings_out[0]
 
 
 def test_rdml_temp_fallback_logs_warning_and_records_meta(tmp_path, caplog):
@@ -134,7 +133,46 @@ def test_rdml_melt_window_and_xml_defaults_log_warnings(tmp_path, caplog):
     joined = "\n".join(meta["warnings"])
     assert "gradient bounds incomplete" in joined
     assert "pcrFormat incomplete" in joined
-    assert "Well A1: no melt curve points in configured window" in joined
+    assert "1 well(s) had no melt points in 70–92 °C; used the global melt peak: A1." in joined
+
+
+def test_rdml_melt_window_aggregates_many_wells(tmp_path, monkeypatch):
+    import json
+    wells = [(i, "SampleA", "Oligo1", 22.0) for i in range(1, 13)]
+    rdml = write_minimal_rdml(
+        tmp_path / "15-01-2026 - Melt Fallback.rdml",
+        wells=wells,
+        melt_temps=(55.0, 60.0),
+    )
+    monkeypatch.setattr("sys.argv", ["qpcr-analyze", str(rdml), "--stage", "analyze"])
+    cli.main()
+    prov = json.loads((tmp_path / "15-01-2026 - Melt Fallback" / "provenance.json").read_text(encoding="utf-8"))
+    melt_msgs = [w for w in prov["warnings"] if "no melt points" in w]
+    assert len(melt_msgs) == 1
+    assert "12 well(s)" in melt_msgs[0]
+    assert "+2 more" in melt_msgs[0]
+    assert "A1" in melt_msgs[0] and "A10" in melt_msgs[0]
+
+
+def test_cli_logging_deduplicates_stderr_and_counts_provenance_warnings(tmp_path, monkeypatch, capsys):
+    import json
+    rdml = write_minimal_rdml(tmp_path / "15-01-2026 - Dedupe.rdml")
+    orig_parse = cli.parse_rdml
+
+    def noisy_parse(*args, **kwargs):
+        res = orig_parse(*args, **kwargs)
+        for _ in range(3):
+            cli.logger.warning("repeated synthetic warning")
+        return res
+
+    monkeypatch.setattr(cli, "parse_rdml", noisy_parse)
+    monkeypatch.setattr("sys.argv", ["qpcr-analyze", str(rdml), "--stage", "analyze"])
+    cli.main()
+
+    err = capsys.readouterr().err
+    assert err.count("repeated synthetic warning") == 1
+    prov = json.loads((tmp_path / "15-01-2026 - Dedupe" / "provenance.json").read_text(encoding="utf-8"))
+    assert "repeated synthetic warning (×3)" in prov["warnings"]
 
 
 def test_default_operator_fallback_logs_warning(tmp_path, monkeypatch):
