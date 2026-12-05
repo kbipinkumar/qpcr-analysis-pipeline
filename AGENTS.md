@@ -16,7 +16,8 @@ qpcr_pipeline/
 ├── pptx_builder.py   # Standardized 16:9 PowerPoint deck builder
 ├── thresholds.py     # Frozen `QCThresholds` dataclass and `DEFAULT_THRESHOLDS`
 ├── errors.py         # `InputError` exception for user-fixable input/output errors
-└── provenance.py     # Run provenance hashing, environment capture, and `provenance.json`
+├── io_utils.py       # Atomic file writing and preflight writability checks
+└── provenance.py     # Run provenance hashing, source-tree hash, and `provenance.json`
 ```
 
 ## Design Invariants (Do Not Break)
@@ -41,6 +42,10 @@ qpcr_pipeline/
 6. **Hardening & Provenance**:
    - No silent fallbacks: every fallback logs a WARNING and is recorded in provenance.
    - All QC thresholds live in `thresholds.py`.
+   - ΔCq lower bounds use the run's cycle count; `undetermined_cq` is display-only.
+   - Preflight writability before generating outputs; provenance status is incomplete, complete or failed.
+   - Provenance includes a source-tree hash.
+   - Example data and instrument run files are never committed.
    - Every run writes `provenance.json` last.
 
 ## Development & Verification (Windows)
