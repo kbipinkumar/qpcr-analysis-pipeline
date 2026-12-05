@@ -245,3 +245,14 @@ def test_mkstemp_permission_error_aborts_cleanly(tmp_path, monkeypatch, capsys):
 def test_resolve_operator_preserves_eds_source():
     op, src = cli._resolve_operator(None, {"experimenter_id": "Alice"}, {}, "eds")
     assert (op, src) == ("Alice", "eds")
+
+
+def test_dedupe_filter_distinguishes_log_levels():
+    import logging
+    flt = cli._DedupeFilter()
+    r_info = logging.LogRecord("qpcr_pipeline", logging.INFO, "x.py", 1, "same msg", (), None)
+    r_warn1 = logging.LogRecord("qpcr_pipeline", logging.WARNING, "x.py", 1, "same msg", (), None)
+    r_warn2 = logging.LogRecord("qpcr_pipeline", logging.WARNING, "x.py", 1, "same msg", (), None)
+    assert flt.filter(r_info) is True
+    assert flt.filter(r_warn1) is True
+    assert flt.filter(r_warn2) is False

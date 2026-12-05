@@ -4,9 +4,12 @@ import os
 from pathlib import Path
 import stat
 import tempfile
+import threading
 from typing import Dict, List, Optional, Tuple
 
 from qpcr_pipeline.errors import InputError
+
+_UMASK_LOCK = threading.Lock()
 
 STAGE_CHECK_DIRS: Dict[str, Tuple[str, ...]] = {
     "analyze": ("csv",),
@@ -19,8 +22,9 @@ STAGE_CHECK_DIRS: Dict[str, Tuple[str, ...]] = {
 
 def _default_file_mode() -> int:
     """Return standard 0o666 file mode masked by the process umask."""
-    umask = os.umask(0o022)
-    os.umask(umask)
+    with _UMASK_LOCK:
+        umask = os.umask(0o022)
+        os.umask(umask)
     return 0o666 & ~umask
 
 

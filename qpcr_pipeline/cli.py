@@ -38,13 +38,13 @@ class _DedupeFilter(logging.Filter):
 
     def __init__(self) -> None:
         super().__init__()
-        self._seen: set[str] = set()
+        self._seen: set[Tuple[int, str]] = set()
 
     def filter(self, record: logging.LogRecord) -> bool:
-        msg = record.getMessage()
-        if msg in self._seen:
+        key = (record.levelno, record.getMessage())
+        if key in self._seen:
             return False
-        self._seen.add(msg)
+        self._seen.add(key)
         return True
 
 
@@ -139,17 +139,6 @@ def _run(args: argparse.Namespace) -> None:
         }
         provenance_footer = format_provenance_footer(pipeline_info, inputs_info["run_file"]["sha256"])
 
-        design_info = parse_md_design(md_path)
-        recipe_cols, recipe_rows, total_vol = parse_xlsx_recipe(xlsx_path)
-
-        if in_path.suffix.lower() == ".eds":
-            meta, wells_raw = parse_eds(in_path, thresholds=DEFAULT_THRESHOLDS)
-        else:
-            meta, wells_raw = parse_rdml(in_path, md_temps=design_info.get("temps_mentioned"), thresholds=DEFAULT_THRESHOLDS)
-
-        operator, operator_source = _resolve_operator(args.operator, meta, design_info, meta.get("source_type", "rdml"))
-        include_spec = args.specificity or design_info.get("request_specificity", False)
-
         out_root = in_path.parent / base_name
         out_root_abs = Path(os.path.abspath(out_root))
         pre_existing = (
@@ -164,7 +153,10 @@ def _run(args: argparse.Namespace) -> None:
         except PermissionError as exc:
             raise InputError(f"Cannot create output directory under '{out_root}': {exc}") from exc
         prov_path = Path(os.path.abspath(out_root / "provenance.json"))
-        n_cycles = meta.get("n_cycles")
+        n_cycles: Optional[int] = None
+        operator = args.operator or "—"
+        operator_source = "cli" if args.operator else "default"
+        include_spec = bool(args.specificity)
         env_info = get_environment_info(include_pdflatex=args.stage in ("all", "reports"))
         start_ts = datetime.now(timezone.utc).isoformat()
         resolved_args = {
@@ -178,6 +170,7 @@ def _run(args: argparse.Namespace) -> None:
         }
 
         def _make_prov(status: str, files: List[Path], stale: List[str], err: Optional[dict] = None) -> dict:
+            resolved_args["specificity"] = include_spec
             return build_provenance(
                 pipeline_info=pipeline_info,
                 environment_info=env_info,
@@ -204,6 +197,18 @@ def _run(args: argparse.Namespace) -> None:
         current_target: Optional[Path] = None
         try:
             try:
+                design_info = parse_md_design(md_path)
+                recipe_cols, recipe_rows, total_vol = parse_xlsx_recipe(xlsx_path)
+
+                if in_path.suffix.lower() == ".eds":
+                    meta, wells_raw = parse_eds(in_path, thresholds=DEFAULT_THRESHOLDS)
+                else:
+                    meta, wells_raw = parse_rdml(in_path, md_temps=design_info.get("temps_mentioned"), thresholds=DEFAULT_THRESHOLDS)
+
+                operator, operator_source = _resolve_operator(args.operator, meta, design_info, meta.get("source_type", "rdml"))
+                include_spec = args.specificity or design_info.get("request_specificity", False)
+                n_cycles = meta.get("n_cycles")
+
                 preflight_output_dirs(dirs, args.stage)
 
                 df_wells = pd.DataFrame([{k: v for k, v in w.items() if k not in ("cycs", "fls", "tmps", "dflt")} for w in wells_raw])
@@ -256,7 +261,7 @@ def _run(args: argparse.Namespace) -> None:
                     current_target = md_out
                     atomic_write_text(md_out, md_text)
                     written_files.append(md_out)
-                    current_target = dirs["pdf"] / f"{base_name}.pdf"
+                    current_target = dirs["latex"] / f"{base_name}.tex"
                     pdf_out = build_latex_and_pdf(
                         base_name, run_date, exp_title, operator, meta, design_info,
                         recipe_cols, recipe_rows, total_vol, summary_df, df_wells,

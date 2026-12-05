@@ -49,6 +49,12 @@ def _format_epoch_ms(raw: Optional[str]) -> str:
         return s
 
 
+def _parse_num_series(cells: List[str]) -> List[float]:
+    """Parse tab-delimited numeric cells, stripping trailing blanks while preserving interior NaNs."""
+    trimmed = list(cells)
+    while trimmed and not trimmed[-1].strip():
+        trimmed.pop()
+    return [_parse_float(x) for x in trimmed]
 def _parse_manifest(text: str) -> Dict[str, str]:
     info: Dict[str, str] = {}
     for line in text.splitlines():
@@ -81,9 +87,9 @@ def _parse_v1_analysis_txt(text: str) -> List[Dict]:
             }
             records.append(cur)
         elif cur is not None and head == "Rn values":
-            cur["rn"] = [_parse_float(x) for x in parts[1:] if x.strip()]
+            cur["rn"] = _parse_num_series(parts[1:])
         elif cur is not None and head == "Delta Rn values":
-            cur["drn"] = [_parse_float(x) for x in parts[1:] if x.strip()]
+            cur["drn"] = _parse_num_series(parts[1:])
     return records
 
 
@@ -107,9 +113,9 @@ def _parse_v1_melt_txt(text: str) -> Dict[Tuple[int, str], Dict]:
             }
             melt_map[(cur["well_idx"], cur["target"])] = cur
         elif cur is not None and head == "Delta Rn Sample Temperatures":
-            cur["tmps"] = [_parse_float(x) for x in parts[1:] if x.strip()]
+            cur["tmps"] = _parse_num_series(parts[1:])
         elif cur is not None and head == "Delta Rn values":
-            cur["dflt"] = [_parse_float(x) for x in parts[1:] if x.strip()]
+            cur["dflt"] = _parse_num_series(parts[1:])
     return melt_map
 
 
@@ -127,14 +133,18 @@ def _parse_v1_tcprotocol(zf: zipfile.ZipFile, names: Set[str], warnings: List[st
     info["lid_temp_c"] = (tc.findtext("CoverTemperature") or "").strip()
 
     anneal = None
+    total_reps = 0
     for st in tc.findall("TCStage"):
         if (st.findtext("StageFlag") or "").strip() == "CYCLING":
-            info["n_cycles"] = (st.findtext("NumOfRepetitions") or "").strip()
+            rep_txt = (st.findtext("NumOfRepetitions") or "").strip()
+            if rep_txt.isdigit():
+                total_reps += int(rep_txt)
             for step in st.findall("TCStep"):
                 if (step.findtext("CollectionFlag") or "").strip() == "1":
                     t_val = _parse_float(step.findtext("Temperature") or "")
                     if not np.isnan(t_val):
                         anneal = t_val
+    info["n_cycles"] = str(total_reps) if total_reps > 0 else ""
     if anneal is not None:
         info["annealing_temp_c"] = f"{anneal:g}"
     else:

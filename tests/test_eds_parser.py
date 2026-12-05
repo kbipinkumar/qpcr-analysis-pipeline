@@ -179,3 +179,27 @@ def test_parse_eds_unsupported_raises_value_error(tmp_path):
         zf.writestr("unknown.txt", "data")
     with pytest.raises(ValueError, match="Unsupported .eds version"):
         parse_eds(bad)
+
+
+def test_parse_eds_v1_multistage_cycling_and_interior_blank_cycle(tmp_path):
+    from qpcr_pipeline.eds_parser import _parse_num_series
+    series = _parse_num_series(["1.0", "", "3.0", "", ""])
+    assert len(series) == 3
+    assert series[0] == pytest.approx(1.0) and np.isnan(series[1]) and series[2] == pytest.approx(3.0)
+
+    eds = tmp_path / "10-01-2026 - V1 MultiStage.eds"
+    tc_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<TCProtocol><ProtocolName>Multi</ProtocolName><CoverTemperature>105.0</CoverTemperature>'
+        '<TCStage><StageFlag>CYCLING</StageFlag><NumOfRepetitions>10</NumOfRepetitions></TCStage>'
+        '<TCStage><StageFlag>CYCLING</StageFlag><NumOfRepetitions>30</NumOfRepetitions>'
+        '<TCStep><CollectionFlag>1</CollectionFlag><Temperature>60.0</Temperature></TCStep>'
+        '</TCStage></TCProtocol>'
+    )
+    analysis_txt = "Session Name\t\nWell\tSample Name\tDetector\tTask\tCt\n0\tSampleA\tGene1\tTarget\t20.0\n"
+    with zipfile.ZipFile(eds, "w") as zf:
+        zf.writestr("apldbio/sds/experiment.xml", "<Experiment><Name>MS</Name></Experiment>")
+        zf.writestr("apldbio/sds/tcprotocol.xml", tc_xml)
+        zf.writestr("apldbio/sds/analysis_result.txt", analysis_txt)
+    meta, _ = parse_eds(eds)
+    assert meta["n_cycles"] == 40

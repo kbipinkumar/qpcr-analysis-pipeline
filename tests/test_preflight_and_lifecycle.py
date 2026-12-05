@@ -115,3 +115,22 @@ def test_preflight_reports_multiple_locked_files(tmp_path, monkeypatch):
     msg = str(excinfo.value)
     assert str(f1) in msg
     assert str(f2) in msg
+
+
+def test_early_parse_failure_replaces_old_provenance_with_failed(tmp_path, monkeypatch):
+    rdml = write_minimal_rdml(tmp_path / "15-01-2026 - Early Fail.rdml")
+    bad_xlsx = tmp_path / "15-01-2026 - Early Fail.xlsx"
+    bad_xlsx.write_bytes(b"corrupt xlsx bytes")
+    out_root = tmp_path / "15-01-2026 - Early Fail"
+    out_root.mkdir()
+    (out_root / "provenance.json").write_text('{"status": "complete", "stale": true}', encoding="utf-8")
+
+    monkeypatch.setattr("sys.argv", ["qpcr-analyze", str(rdml), "--stage", "analyze"])
+    with pytest.raises(SystemExit) as excinfo:
+        cli.main()
+    assert excinfo.value.code == 2
+
+    prov = json.loads((out_root / "provenance.json").read_text(encoding="utf-8"))
+    assert "stale" not in prov
+    assert prov["status"] == "failed"
+    assert prov["error"]["type"] == "InputError"
