@@ -9,7 +9,7 @@ qpcr_pipeline/
 ├── cli.py            # Entry point (`qpcr-analyze` / `python -m qpcr_pipeline.cli`), auto-discovery, stage dispatch
 ├── design_parser.py  # Parses `<Date> - <Experiment Title>.md` and `.xlsx` Sheet1 setup recipes
 ├── rdml_parser.py    # Bio-Rad CFX384 .rdml XML parser, dynamic row-to-temp mapping, -d(RFU)/dT melt peaks
-├── eds_parser.py     # QuantStudio .eds Spec v2.0.0 JSON parser
+├── eds_parser.py     # QuantStudio / ViiA7 .eds parser (Spec v2.0.0 JSON & v1.3.x XML/text)
 ├── qc_metrics.py     # Cq_Adj, Amp %, ΔCq, summary aggregation, replicate variation QC flags
 ├── plotting.py       # Dual 240-DPI PNG and Inkscape-editable SVG (`svg.fonttype = "none"`) plots
 ├── report_writer.py  # Markdown, LaTeX, and `pdflatex` PDF generation

@@ -1,0 +1,181 @@
+"""Tests for QuantStudio .eds v1.3.x XML/text and v2.0.0 JSON parsing."""
+
+import json
+import logging
+from pathlib import Path
+import zipfile
+
+import numpy as np
+import pytest
+
+from qpcr_pipeline import cli
+from qpcr_pipeline.eds_parser import parse_eds
+from qpcr_pipeline.thresholds import QCThresholds
+
+
+def _write_synthetic_eds_v2(path: Path) -> Path:
+    summary = {
+        "experimentName": "SynthV2Exp",
+        "runStatus": "COMPLETE",
+        "instrumentType": "QuantStudio 5",
+        "blockType": "96-well",
+    }
+    run_sum = {"startTime": "2026-01-10T10:00:00Z", "endTime": "2026-01-10T11:00:00Z"}
+    plate = {
+        "wells": [
+            {"index": 0, "sampleName": "SampleA"},
+            {"index": 1, "sampleName": "SampleB"},
+        ]
+    }
+    analysis = {
+        "wellResults": [
+            {
+                "wellIndex": 0,
+                "reactionResults": [{
+                    "targetName": "Gene1",
+                    "amplificationResult": {"cq": 21.5, "deltaRn": [0.1 * c for c in range(1, 41)]},
+                    "meltResult": {
+                        "derivativeRnTemperatures": [75.0, 80.0, 85.0],
+                        "derivativeRn": [1.0, 25.0, 2.0],
+                        "peaks": [{"temperature": 80.0}],
+                    },
+                }],
+            },
+            {
+                "wellIndex": 1,
+                "reactionResults": [{
+                    "targetName": "Gene1",
+                    "amplificationResult": {"cq": -1.0, "deltaRn": [0.01] * 40},
+                    "meltResult": {
+                        "derivativeRnTemperatures": [75.0, 80.0, 85.0],
+                        "derivativeRn": [0.5, 0.6, 0.4],
+                        "peaks": [],
+                    },
+                }],
+            },
+        ]
+    }
+    with zipfile.ZipFile(path, "w") as zf:
+        zf.writestr("summary.json", json.dumps(summary))
+        zf.writestr("run/run_summary.json", json.dumps(run_sum))
+        zf.writestr("setup/plate_setup.json", json.dumps(plate))
+        zf.writestr("primary/analysis_result.json", json.dumps(analysis))
+    return path
+
+
+def _write_synthetic_eds_v1(path: Path, include_melt: bool = True, include_tc: bool = True) -> Path:
+    manifest = (
+        "Manifest-Version: 1.0\n"
+        "Implementation-Title: QuantStudio 6 and 7 Software\n"
+        "Implementation-Version: 1.2\n"
+        "Specification-Version: 1.3.0\n"
+    )
+    experiment_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<Experiment><Name>SynthV1Exp</Name><RunState>COMPLETE</RunState>'
+        '<RunStartTime>1455343126000</RunStartTime><RunEndTime>1455347757734</RunEndTime></Experiment>'
+    )
+    plate_setup_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<Plate><Rows>16</Rows><Columns>24</Columns></Plate>'
+    )
+    tc_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<TCProtocol><ProtocolName>FastSYBR</ProtocolName><UserName>LabUser</UserName>'
+        '<CoverTemperature>105.0</CoverTemperature>'
+        '<TCStage><StageFlag>CYCLING</StageFlag><NumOfRepetitions>40</NumOfRepetitions>'
+        '<TCStep><CollectionFlag>0</CollectionFlag><Temperature>95.0</Temperature></TCStep>'
+        '<TCStep><CollectionFlag>1</CollectionFlag><Temperature>58.0</Temperature></TCStep>'
+        '</TCStage></TCProtocol>'
+    )
+    drn_1 = "\t".join(str(round(0.05 * i, 3)) for i in range(1, 41))
+    drn_2 = "\t".join(["0.01"] * 40)
+    analysis_txt = (
+        "Session Name\t\n"
+        "Well\tSample Name\tDetector\tTask\tCt\tAvg Ct\n"
+        "0\tSampleA\tGene1\tTarget\t23.45\t23.45\n"
+        f"Rn values\t{drn_1}\n"
+        f"Delta Rn values\t{drn_1}\n"
+        "DDCT Values\t0.0\n"
+        "24\tSampleB\tGene1\tTarget\tUndetermined\t\n"
+        f"Rn values\t{drn_2}\n"
+        f"Delta Rn values\t{drn_2}\n"
+        "DDCT Values\t\n"
+        "Study RQ Values\tignored\n"
+    )
+    melt_txt = (
+        "Session Name\t\n"
+        "Well\tSample Name\tDetector\tTask\tTm\n"
+        "0\tSampleA\tGene1\tTarget\t81.2\n"
+        "Sample Temperatures\t75.0\t81.2\t85.0\n"
+        "Rn values\t10.0\t8.0\t2.0\n"
+        "Delta Rn Sample Temperatures\t75.0\t81.2\t85.0\n"
+        "Delta Rn values\t1.0\t30.0\t1.5\n"
+        "24\tSampleB\tGene1\tTarget\t\n"
+        "Sample Temperatures\t75.0\t81.2\t85.0\n"
+        "Rn values\t1.0\t1.0\t1.0\n"
+        "Delta Rn Sample Temperatures\t75.0\t81.2\t85.0\n"
+        "Delta Rn values\t0.2\t0.3\t0.1\n"
+    )
+    with zipfile.ZipFile(path, "w") as zf:
+        zf.writestr("apldbio/sds/Manifest.mf", manifest)
+        zf.writestr("apldbio/sds/experiment.xml", experiment_xml)
+        zf.writestr("apldbio/sds/plate_setup.xml", plate_setup_xml)
+        zf.writestr("apldbio/sds/analysis_result.txt", analysis_txt)
+        if include_tc:
+            zf.writestr("apldbio/sds/tcprotocol.xml", tc_xml)
+        if include_melt:
+            zf.writestr("apldbio/sds/meltcuve_result.txt", melt_txt)
+    return path
+
+
+def test_parse_eds_v2_json(tmp_path):
+    eds = _write_synthetic_eds_v2(tmp_path / "10-01-2026 - V2 Run.eds")
+    meta, wells = parse_eds(eds, thresholds=QCThresholds(undetermined_cq=42.0))
+
+    assert meta["eds_spec_version"] == "2.0.0"
+    assert meta["n_cycles"] == 40
+    assert len(wells) == 2
+    assert wells[0]["Well"] == "A1" and wells[0]["Amplified"] is True and wells[0]["Cq"] == pytest.approx(21.5)
+    assert wells[1]["Well"] == "A2" and wells[1]["Amplified"] is False and wells[1]["Cq_Adj"] == pytest.approx(42.0)
+
+
+def test_parse_eds_v1_xml_and_cli_pptx(tmp_path, monkeypatch):
+    eds = _write_synthetic_eds_v1(tmp_path / "10-01-2026 - V1 Run.eds")
+    meta, wells = parse_eds(eds)
+
+    assert meta["eds_spec_version"] == "1.3.0"
+    assert meta["n_cycles"] == 40
+    assert meta["experimenter_id"] == "LabUser"
+    assert meta["plate_format"] == "16x24 (384-well)"
+    assert "QuantStudio 6 and 7 Software 1.2" == meta["software"]
+    assert len(wells) == 2
+
+    w0, w1 = wells[0], wells[1]
+    assert w0["Well"] == "A1" and w0["Annealing_Temp_C"] == pytest.approx(58.0)
+    assert w0["Amplified"] is True and w0["Cq"] == pytest.approx(23.45) and w0["Tm_C"] == pytest.approx(81.2)
+    assert w1["Well"] == "B1" and w1["Amplified"] is False and np.isnan(w1["Cq"])
+
+    monkeypatch.setattr("sys.argv", ["qpcr-analyze", str(eds), "--stage", "pptx"])
+    cli.main()
+    prov = json.loads((tmp_path / "10-01-2026 - V1 Run" / "provenance.json").read_text(encoding="utf-8"))
+    assert prov["status"] == "complete"
+    assert prov["run"]["operator"] == {"value": "LabUser", "source": "eds"}
+    assert prov["derived"] == {"n_cycles": 40, "delta_cq_bound_basis": "n_cycles"}
+
+
+def test_parse_eds_v1_missing_optional_files_warns(tmp_path, caplog):
+    eds = _write_synthetic_eds_v1(tmp_path / "10-01-2026 - V1 Partial.eds", include_melt=False, include_tc=False)
+    with caplog.at_level(logging.WARNING, logger="qpcr_pipeline"):
+        meta, wells = parse_eds(eds)
+    assert len(wells) == 2
+    assert any("tcprotocol.xml" in w for w in meta["warnings"])
+    assert any("meltcuve_result.txt" in w for w in meta["warnings"])
+
+
+def test_parse_eds_unsupported_raises_value_error(tmp_path):
+    bad = tmp_path / "bad.eds"
+    with zipfile.ZipFile(bad, "w") as zf:
+        zf.writestr("unknown.txt", "data")
+    with pytest.raises(ValueError, match="Unsupported .eds version"):
+        parse_eds(bad)
