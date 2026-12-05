@@ -8,3 +8,7 @@ build/
 *.aux
 *.log
 *.out
+Example data/
+example data/
+*.eds
+*.rdml

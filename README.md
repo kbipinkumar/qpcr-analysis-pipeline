@@ -32,9 +32,16 @@ Each run writes `<output_dir>/provenance.json` as its final step, recording the 
 
 ## Tests
 
-Install the optional test dependency and run the offline test suite (uses synthetic fixtures, requires neither `pdflatex` nor network access):
+Install the optional test dependency and run the offline test suite (uses synthetic fixtures generated in `tmp_path`, requires neither `pdflatex` nor network access; example run files are intentionally kept out of the repository):
 
 ```powershell
 pip install -e ".[test]"
 python -m pytest -v
+```
+
+To also run the opt-in structural real-data tests against a local directory containing `.eds` files, set `QPCR_EXAMPLE_DATA_DIR`:
+
+```powershell
+$env:QPCR_EXAMPLE_DATA_DIR = "C:\path\to\local\eds-dir"
+python -m pytest -v tests/test_real_data_optin.py
 ```
