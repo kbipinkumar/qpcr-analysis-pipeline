@@ -61,6 +61,24 @@ def parse_md_design(md_path: Optional[Path]) -> Dict:
     if re.search(r"specificity\s+assessment", text, re.IGNORECASE):
         info["request_specificity"] = True
 
+    # Parse embedded markdown setup recipe table if present
+    tbl_lines = [ln.strip() for ln in text.splitlines() if ln.strip().startswith("|") and ln.strip().endswith("|")]
+    md_cols, md_rows, md_vol = [], [], ""
+    if len(tbl_lines) >= 3:
+        for idx_l, ln in enumerate(tbl_lines):
+            cells = [re.sub(r"<[^>]+>", "", c).strip() for c in ln.strip("|").split("|")]
+            if all(set(c) <= set("-: ") for c in cells):
+                continue
+            if not md_cols:
+                md_cols = cells
+            else:
+                md_rows.append(cells)
+                if "total" in cells[0].lower() and len(cells) > 1:
+                    md_vol = cells[1]
+    info["md_recipe_cols"] = md_cols
+    info["md_recipe_rows"] = md_rows
+    info["md_total_vol"] = md_vol
+
     return info
 
 

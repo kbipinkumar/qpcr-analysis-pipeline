@@ -201,9 +201,14 @@ def _run(args: argparse.Namespace) -> None:
             try:
                 design_info = parse_md_design(md_path)
                 recipe_cols, recipe_rows, total_vol = parse_xlsx_recipe(xlsx_path)
+                if not recipe_cols and design_info.get("md_recipe_cols"):
+                    recipe_cols = design_info["md_recipe_cols"]
+                    recipe_rows = design_info["md_recipe_rows"]
+                    total_vol = design_info["md_total_vol"]
 
                 if in_path.suffix.lower() == ".eds":
-                    meta, wells_raw = parse_eds(in_path, thresholds=DEFAULT_THRESHOLDS)
+                    temps = design_info.get("temps_mentioned") or [62]
+                    meta, wells_raw = parse_eds(in_path, default_temp=float(temps[0]), thresholds=DEFAULT_THRESHOLDS)
                 else:
                     meta, wells_raw = parse_rdml(in_path, md_temps=design_info.get("temps_mentioned"), thresholds=DEFAULT_THRESHOLDS)
 

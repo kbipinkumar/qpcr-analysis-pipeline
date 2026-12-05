@@ -317,7 +317,8 @@ def build_pptx(
                 w_pad = f"{r['Row']}{int(r['Column']):02d}"
                 cq_str = "N/A" if pd.isna(r["Cq"]) else f"{r['Cq']:.2f}"
                 tm_str = "N/A" if pd.isna(r["Tm_C"]) else f"{float(r['Tm_C']):.2f}"
-                for j, val in enumerate([w_pad, "FAM", r["Oligo_Combination"], "Unkn", r["Template"], cq_str, tm_str]):
+                fluor_str = str(r.get("Fluor", "") or "FAM")
+                for j, val in enumerate([w_pad, fluor_str, r["Oligo_Combination"], "Unkn", r["Template"], cq_str, tm_str]):
                     c = tbl.cell(i, j); c.fill.solid(); c.fill.fore_color.rgb = RGB_ALT_ROW if i % 2 == 0 else RGB_WHITE
                     c.vertical_anchor = MSO_ANCHOR.MIDDLE
                     p = c.text_frame.paragraphs[0]; p.text = val; p.font.size = Pt(9.5); p.font.color.rgb = RGB_DARK
@@ -351,7 +352,7 @@ def build_pptx(
         p_ok.text = "All technical replicate sets passed QC without wide Cq spread or Tm shifts."
         p_ok.font.size = Pt(14); p_ok.font.color.rgb = RGB_DARK
 
-    if provenance_footer:
+    if provenance_footer and s_qc.notes_slide.notes_text_frame is not None:
         s_qc.notes_slide.notes_text_frame.text = provenance_footer
 
     out_pptx = pptx_dir / f"{base_name}.pptx"

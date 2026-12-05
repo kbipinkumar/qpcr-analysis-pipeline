@@ -118,11 +118,15 @@ def plot_single_panel(
     """Generate individual Amplification & Melt Peak plots for one (Oligo, Temp) condition."""
     fig_a, ax_a = plt.subplots(figsize=(5.1, 3.35))
     max_cyc = 38
+    seen_a = set()
     for _, r in sub_df.iterrows():
         w = wells_lookup[r["Well"]]
-        col = color_map[r["Template"]]
+        tmpl = r["Template"]
+        col = color_map[tmpl]
         if len(w["cycs"]):
-            ax_a.plot(w["cycs"], w["fls"], color=col, linewidth=1.4, alpha=0.9)
+            lbl = tmpl if tmpl not in seen_a else None
+            seen_a.add(tmpl)
+            ax_a.plot(w["cycs"], w["fls"], color=col, linewidth=1.4, alpha=0.9, label=lbl)
             max_cyc = max(max_cyc, int(np.max(w["cycs"])) + 2)
     ax_a.set_title("Amplification", fontsize=11, fontweight="bold", pad=6)
     ax_a.set_xlabel("Cycles", fontsize=9, fontweight="bold")
@@ -131,16 +135,22 @@ def plot_single_panel(
     ax_a.minorticks_on()
     ax_a.grid(True, which="major", linestyle=":", alpha=0.55, color="#B0B0B0")
     ax_a.tick_params(labelsize=8, direction="in", top=True, right=True)
+    if seen_a:
+        ax_a.legend(fontsize=8, loc="upper left", frameon=True, framealpha=0.88)
     fig_a.tight_layout()
     t_str = f"{int(temp)}" if float(temp).is_integer() else f"{temp}"
     amp_png = save_dual(fig_a, png_dir, svg_dir, base_name, f"{oligo}_{t_str}C_Row{row_ch}_amp")
 
     fig_m, ax_m = plt.subplots(figsize=(5.1, 3.35))
+    seen_m = set()
     for _, r in sub_df.iterrows():
         w = wells_lookup[r["Well"]]
-        col = color_map[r["Template"]]
+        tmpl = r["Template"]
+        col = color_map[tmpl]
         if len(w["tmps"]):
-            ax_m.plot(w["tmps"], w["dflt"], color=col, linewidth=1.4, alpha=0.9)
+            lbl = tmpl if tmpl not in seen_m else None
+            seen_m.add(tmpl)
+            ax_m.plot(w["tmps"], w["dflt"], color=col, linewidth=1.4, alpha=0.9, label=lbl)
     ax_m.set_title("Melt Peak", fontsize=11, fontweight="bold", pad=6)
     ax_m.set_xlabel("Temperature, Celsius", fontsize=9, fontweight="bold")
     ax_m.set_ylabel("-d(RFU)/dT", fontsize=9, fontweight="bold")
@@ -148,6 +158,8 @@ def plot_single_panel(
     ax_m.minorticks_on()
     ax_m.grid(True, which="major", linestyle=":", alpha=0.55, color="#B0B0B0")
     ax_m.tick_params(labelsize=8, direction="in", top=True, right=True)
+    if seen_m:
+        ax_m.legend(fontsize=8, loc="lower right", frameon=True, framealpha=0.88)
     fig_m.tight_layout()
     melt_png = save_dual(fig_m, png_dir, svg_dir, base_name, f"{oligo}_{t_str}C_Row{row_ch}_melt")
 
