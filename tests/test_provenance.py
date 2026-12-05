@@ -29,7 +29,9 @@ def test_end_to_end_provenance_and_stale_detection(tmp_path, monkeypatch):
     assert prov_path.exists()
     prov = json.loads(prov_path.read_text(encoding="utf-8"))
 
-    assert prov["schema_version"] == 1
+    assert prov["schema_version"] == 2
+    assert prov["status"] == "complete"
+    assert prov["error"] is None
     assert prov["pipeline"]["name"] == "qpcr-analysis-pipeline"
     assert prov["pipeline"]["version"]
     assert prov["environment"]["pdflatex"] is None
@@ -125,7 +127,8 @@ def test_git_ceiling_directories_prevents_parent_repo_leak(monkeypatch):
     assert "GIT_CEILING_DIRECTORIES" in seen_envs[0]
 
 
-def test_old_provenance_removed_on_midrun_failure(tmp_path, monkeypatch):
+def test_old_provenance_replaced_and_marked_failed_on_midrun_error(tmp_path, monkeypatch):
+    import pytest
     rdml = write_minimal_rdml(tmp_path / "15-01-2026 - Fail Midrun.rdml")
     out_root = tmp_path / "15-01-2026 - Fail Midrun"
     prov_path = out_root / "provenance.json"
@@ -137,11 +140,17 @@ def test_old_provenance_removed_on_midrun_failure(tmp_path, monkeypatch):
 
     monkeypatch.setattr(cli, "plot_cq_comparison", boom)
     monkeypatch.setattr("sys.argv", ["qpcr-analyze", str(rdml), "--stage", "plots"])
-    try:
+    with pytest.raises(RuntimeError, match="plot failure"):
         cli.main()
-    except RuntimeError:
-        pass
-    assert not prov_path.exists()
+
+    prov = json.loads(prov_path.read_text(encoding="utf-8"))
+    assert "stale" not in prov
+    assert prov["schema_version"] == 2
+    assert prov["status"] == "failed"
+    assert prov["error"] == {"type": "RuntimeError", "message": "plot failure"}
+    # CSVs written before plot failure are recorded
+    out_paths = [e["path"] for e in prov["outputs"]]
+    assert "csv/15-01-2026 - Fail Midrun.csv" in out_paths
 
 
 def test_build_provenance_records_missing_output(tmp_path, caplog):

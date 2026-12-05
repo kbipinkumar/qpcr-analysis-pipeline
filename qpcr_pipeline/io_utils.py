@@ -1,0 +1,74 @@
+"""Atomic file writing and preflight writability checks."""
+
+import os
+from pathlib import Path
+import stat
+import tempfile
+from typing import Dict, List, Optional, Tuple
+
+from qpcr_pipeline.errors import InputError
+
+STAGE_CHECK_DIRS: Dict[str, Tuple[str, ...]] = {
+    "analyze": ("csv",),
+    "plots": ("csv", "png", "svg"),
+    "pptx": ("csv", "png", "svg", "pptx"),
+    "reports": ("csv", "markdown", "latex", "pdf", "png", "svg", "pptx"),
+    "all": ("csv", "markdown", "latex", "pdf", "png", "svg", "pptx"),
+}
+
+
+def _default_file_mode() -> int:
+    """Return standard 0o666 file mode masked by the process umask."""
+    umask = os.umask(0o022)
+    os.umask(umask)
+    return 0o666 & ~umask
+
+
+def atomic_write_text(target: Path, content: str) -> None:
+    """Write UTF-8 text atomically via a temporary file in the same directory."""
+    tmp_path: Optional[Path] = None
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target_mode = stat.S_IMODE(target.stat().st_mode) if target.exists() else _default_file_mode()
+        tmp_fd, tmp_name = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=target.parent)
+        tmp_path = Path(tmp_name)
+    except PermissionError as exc:
+        if tmp_path is not None:
+            tmp_path.unlink(missing_ok=True)
+        raise InputError(f"Cannot write to output directory '{target.parent}': {exc}") from exc
+
+    try:
+        with os.fdopen(tmp_fd, "w", encoding="utf-8", newline="") as fh:
+            fh.write(content)
+        os.chmod(tmp_path, target_mode)
+        os.replace(tmp_path, target)
+    except PermissionError as exc:
+        tmp_path.unlink(missing_ok=True)
+        raise InputError(f"Cannot overwrite locked file '{target}': {exc}; close it in Excel and rerun.") from exc
+    except OSError:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
+def preflight_output_dirs(dirs: Dict[str, Path], stage: str) -> None:
+    """Probe existing files in stage output directories for write locks before generating anything."""
+    dir_keys = STAGE_CHECK_DIRS.get(stage, tuple(dirs.keys()))
+    locked: List[str] = []
+    for key in dir_keys:
+        d = dirs.get(key)
+        if d is None or not d.exists():
+            continue
+        for p in sorted(d.rglob("*")):
+            if not p.is_file() or p.name == "provenance.json":
+                continue
+            try:
+                with open(p, "ab"):
+                    pass
+            except PermissionError:
+                locked.append(str(p))
+
+    if locked:
+        raise InputError(
+            f"Cannot overwrite locked output file(s): {', '.join(locked)}; "
+            "close the program holding them and rerun."
+        )

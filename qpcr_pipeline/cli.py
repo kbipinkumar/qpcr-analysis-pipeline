@@ -1,12 +1,11 @@
 """Command-line entry point (`qpcr-analyze`) for unified qPCR analysis."""
 
 import argparse
+from datetime import datetime, timezone
 import json
 import logging
 import os
-import stat
 import sys
-import tempfile
 from pathlib import Path
 from typing import List, Optional, Tuple
 
@@ -15,6 +14,7 @@ import pandas as pd
 from qpcr_pipeline.design_parser import parse_md_design, parse_run_name, parse_xlsx_recipe
 from qpcr_pipeline.eds_parser import parse_eds
 from qpcr_pipeline.errors import InputError
+from qpcr_pipeline.io_utils import atomic_write_text, preflight_output_dirs
 from qpcr_pipeline.plotting import get_sample_color_map, plot_cq_comparison, plot_oligo_combined
 from qpcr_pipeline.pptx_builder import build_pptx
 from qpcr_pipeline.provenance import (
@@ -42,39 +42,6 @@ class _WarningCollector(logging.Handler):
 
     def emit(self, record: logging.LogRecord) -> None:
         self.target.append(self.format(record))
-
-
-def _default_file_mode() -> int:
-    """Return standard 0o666 file mode masked by the process umask."""
-    umask = os.umask(0o022)
-    os.umask(umask)
-    return 0o666 & ~umask
-
-
-def atomic_write_text(target: Path, content: str) -> None:
-    """Write UTF-8 text atomically via a temporary file in the same directory."""
-    tmp_path: Optional[Path] = None
-    try:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target_mode = stat.S_IMODE(target.stat().st_mode) if target.exists() else _default_file_mode()
-        tmp_fd, tmp_name = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=target.parent)
-        tmp_path = Path(tmp_name)
-    except PermissionError as exc:
-        if tmp_path is not None:
-            tmp_path.unlink(missing_ok=True)
-        raise InputError(f"Cannot write to output directory '{target.parent}': {exc}") from exc
-
-    try:
-        with os.fdopen(tmp_fd, "w", encoding="utf-8", newline="") as fh:
-            fh.write(content)
-        os.chmod(tmp_path, target_mode)
-        os.replace(tmp_path, target)
-    except PermissionError as exc:
-        tmp_path.unlink(missing_ok=True)
-        raise InputError(f"Cannot overwrite locked file '{target}': {exc}; close it in Excel and rerun.") from exc
-    except OSError:
-        tmp_path.unlink(missing_ok=True)
-        raise
 
 
 def auto_discover(input_path: Path, ext: str) -> Optional[Path]:
@@ -172,74 +139,9 @@ def _run(args: argparse.Namespace) -> None:
         except PermissionError as exc:
             raise InputError(f"Cannot create output directory under '{out_root}': {exc}") from exc
         prov_path = Path(os.path.abspath(out_root / "provenance.json"))
-        prov_path.unlink(missing_ok=True)
-
-        df_wells = pd.DataFrame([{k: v for k, v in w.items() if k not in ("cycs", "fls", "tmps", "dflt")} for w in wells_raw])
-        df_wells["Cq_Rounded"] = df_wells["Cq"].round(2)
         n_cycles = meta.get("n_cycles")
-        summary_df, qc_flags = build_summary_and_qc(df_wells, thresholds=DEFAULT_THRESHOLDS, n_cycles=n_cycles)
-
-        written_files: List[Path] = []
-        wells_csv = dirs["csv"] / f"{base_name}.csv"
-        summary_csv = dirs["csv"] / f"{base_name}_summary.csv"
-        meta_json = dirs["csv"] / f"{base_name}_metadata.json"
-        qc_json = dirs["csv"] / f"{base_name}_qc_flags.json"
-
-        atomic_write_text(wells_csv, df_wells.to_csv(index=False))
-        atomic_write_text(summary_csv, summary_df.to_csv(index=False))
-        atomic_write_text(meta_json, json.dumps(meta, indent=2))
-        atomic_write_text(qc_json, json.dumps(qc_flags, indent=2))
-        written_files.extend([wells_csv, summary_csv, meta_json, qc_json])
-
-        samples = list(dict.fromkeys(df_wells["Template"]))
-        color_map = get_sample_color_map(samples)
-
-        if args.stage in ("all", "plots", "reports", "pptx"):
-            cq_png = plot_cq_comparison(summary_df, dirs["png"], dirs["svg"], base_name, color_map, thresholds=DEFAULT_THRESHOLDS)
-            written_files.extend([cq_png, dirs["svg"] / f"{cq_png.stem}.svg"])
-            for oligo in list(dict.fromkeys(df_wells["Oligo_Combination"])):
-                ol_png = plot_oligo_combined(oligo, wells_raw, dirs["png"], dirs["svg"], base_name, color_map)
-                written_files.extend([ol_png, dirs["svg"] / f"{ol_png.stem}.svg"])
-
-        if args.stage in ("all", "pptx", "reports"):
-            out_pptx = build_pptx(
-                base_name, run_date, exp_title, operator, meta, design_info,
-                recipe_cols, recipe_rows, total_vol, summary_df, df_wells, wells_raw,
-                qc_flags, include_spec, color_map, dirs["png"], dirs["svg"], dirs["pptx"],
-                pptx_tmpl, thresholds=DEFAULT_THRESHOLDS, written_files=written_files,
-                provenance_footer=provenance_footer,
-            )
-            written_files.append(out_pptx)
-            print("PPTX:", out_pptx)
-
-        if args.stage in ("all", "reports"):
-            md_text = build_markdown(
-                base_name, run_date, exp_title, operator, meta, design_info,
-                recipe_cols, recipe_rows, total_vol, summary_df, df_wells,
-                qc_flags, include_spec, dirs["png"], thresholds=DEFAULT_THRESHOLDS,
-                provenance_footer=provenance_footer,
-            )
-            md_out = dirs["markdown"] / f"{base_name}.md"
-            atomic_write_text(md_out, md_text)
-            written_files.append(md_out)
-            pdf_out = build_latex_and_pdf(
-                base_name, run_date, exp_title, operator, meta, design_info,
-                recipe_cols, recipe_rows, total_vol, summary_df, df_wells,
-                qc_flags, include_spec, dirs["png"], dirs["latex"], dirs["pdf"],
-                thresholds=DEFAULT_THRESHOLDS, provenance_footer=provenance_footer,
-                written_files=written_files,
-            )
-            print("Markdown:", md_out)
-            if pdf_out is not None:
-                print("PDF:", pdf_out)
-
-        written_abs = {Path(os.path.abspath(p)) for p in written_files}
-        stale_paths = sorted(p for p in pre_existing if p not in written_abs and p != prov_path)
-        stale_files = [p.relative_to(out_root_abs).as_posix() for p in stale_paths]
-        if stale_files:
-            logger.warning("Stale file(s) from earlier run in %s: %s", out_root, ", ".join(stale_files))
-
         env_info = get_environment_info(include_pdflatex=args.stage in ("all", "reports"))
+        start_ts = datetime.now(timezone.utc).isoformat()
         resolved_args = {
             "input_file": str(in_path),
             "md": str(md_path) if md_path else None,
@@ -249,23 +151,118 @@ def _run(args: argparse.Namespace) -> None:
             "specificity": include_spec,
             "stage": args.stage,
         }
-        prov_data = build_provenance(
-            pipeline_info=pipeline_info,
-            environment_info=env_info,
-            argv=list(sys.argv),
-            resolved_args=resolved_args,
-            stage=args.stage,
-            operator=operator,
-            operator_source=operator_source,
-            inputs=inputs_info,
-            warnings=warnings_collected,
-            stale_files=stale_files,
-            out_root=out_root,
-            written_files=written_files,
-            thresholds=DEFAULT_THRESHOLDS,
-            n_cycles=n_cycles,
-        )
-        atomic_write_text(prov_path, serialize_provenance(prov_data))
+
+        def _make_prov(status: str, files: List[Path], stale: List[str], err: Optional[dict] = None) -> dict:
+            return build_provenance(
+                pipeline_info=pipeline_info,
+                environment_info=env_info,
+                argv=list(sys.argv),
+                resolved_args=resolved_args,
+                stage=args.stage,
+                operator=operator,
+                operator_source=operator_source,
+                inputs=inputs_info,
+                warnings=warnings_collected,
+                stale_files=stale,
+                out_root=out_root,
+                written_files=files,
+                thresholds=DEFAULT_THRESHOLDS,
+                n_cycles=n_cycles,
+                status=status,
+                error=err,
+                timestamp_utc=start_ts,
+            )
+
+        written_files: List[Path] = []
+        atomic_write_text(prov_path, serialize_provenance(_make_prov("incomplete", [], [])))
+
+        current_target: Optional[Path] = None
+        try:
+            try:
+                preflight_output_dirs(dirs, args.stage)
+
+                df_wells = pd.DataFrame([{k: v for k, v in w.items() if k not in ("cycs", "fls", "tmps", "dflt")} for w in wells_raw])
+                df_wells["Cq_Rounded"] = df_wells["Cq"].round(2)
+                summary_df, qc_flags = build_summary_and_qc(df_wells, thresholds=DEFAULT_THRESHOLDS, n_cycles=n_cycles)
+
+                wells_csv = dirs["csv"] / f"{base_name}.csv"
+                summary_csv = dirs["csv"] / f"{base_name}_summary.csv"
+                meta_json = dirs["csv"] / f"{base_name}_metadata.json"
+                qc_json = dirs["csv"] / f"{base_name}_qc_flags.json"
+
+                atomic_write_text(wells_csv, df_wells.to_csv(index=False))
+                atomic_write_text(summary_csv, summary_df.to_csv(index=False))
+                atomic_write_text(meta_json, json.dumps(meta, indent=2))
+                atomic_write_text(qc_json, json.dumps(qc_flags, indent=2))
+                written_files.extend([wells_csv, summary_csv, meta_json, qc_json])
+
+                samples = list(dict.fromkeys(df_wells["Template"]))
+                color_map = get_sample_color_map(samples)
+
+                if args.stage in ("all", "plots", "reports", "pptx"):
+                    current_target = dirs["png"] / f"{base_name} - Cq_Comparison.png"
+                    cq_png = plot_cq_comparison(summary_df, dirs["png"], dirs["svg"], base_name, color_map, thresholds=DEFAULT_THRESHOLDS)
+                    written_files.extend([cq_png, dirs["svg"] / f"{cq_png.stem}.svg"])
+                    for oligo in list(dict.fromkeys(df_wells["Oligo_Combination"])):
+                        current_target = dirs["png"] / f"{base_name} - {oligo}.png"
+                        ol_png = plot_oligo_combined(oligo, wells_raw, dirs["png"], dirs["svg"], base_name, color_map)
+                        written_files.extend([ol_png, dirs["svg"] / f"{ol_png.stem}.svg"])
+
+                if args.stage in ("all", "pptx", "reports"):
+                    current_target = dirs["pptx"] / f"{base_name}.pptx"
+                    out_pptx = build_pptx(
+                        base_name, run_date, exp_title, operator, meta, design_info,
+                        recipe_cols, recipe_rows, total_vol, summary_df, df_wells, wells_raw,
+                        qc_flags, include_spec, color_map, dirs["png"], dirs["svg"], dirs["pptx"],
+                        pptx_tmpl, thresholds=DEFAULT_THRESHOLDS, written_files=written_files,
+                        provenance_footer=provenance_footer,
+                    )
+                    written_files.append(out_pptx)
+                    print("PPTX:", out_pptx)
+
+                if args.stage in ("all", "reports"):
+                    md_text = build_markdown(
+                        base_name, run_date, exp_title, operator, meta, design_info,
+                        recipe_cols, recipe_rows, total_vol, summary_df, df_wells,
+                        qc_flags, include_spec, dirs["png"], thresholds=DEFAULT_THRESHOLDS,
+                        provenance_footer=provenance_footer,
+                    )
+                    md_out = dirs["markdown"] / f"{base_name}.md"
+                    current_target = md_out
+                    atomic_write_text(md_out, md_text)
+                    written_files.append(md_out)
+                    current_target = dirs["pdf"] / f"{base_name}.pdf"
+                    pdf_out = build_latex_and_pdf(
+                        base_name, run_date, exp_title, operator, meta, design_info,
+                        recipe_cols, recipe_rows, total_vol, summary_df, df_wells,
+                        qc_flags, include_spec, dirs["png"], dirs["latex"], dirs["pdf"],
+                        thresholds=DEFAULT_THRESHOLDS, provenance_footer=provenance_footer,
+                        written_files=written_files,
+                    )
+                    print("Markdown:", md_out)
+                    if pdf_out is not None:
+                        print("PDF:", pdf_out)
+            except PermissionError as exc:
+                offending = exc.filename or (str(current_target) if current_target else str(out_root))
+                raise InputError(
+                    f"Cannot write locked file '{offending}': {exc}; close the program holding it and rerun."
+                ) from exc
+        except BaseException as exc:
+            existing_written = [p for p in written_files if p.exists()]
+            err_info = {"type": type(exc).__name__, "message": str(exc)}
+            try:
+                atomic_write_text(prov_path, serialize_provenance(_make_prov("failed", existing_written, [], err_info)))
+            except Exception as prov_exc:
+                print(f"note: could not write failed provenance.json: {prov_exc}", file=sys.stderr)
+            raise
+
+        written_abs = {Path(os.path.abspath(p)) for p in written_files}
+        stale_paths = sorted(p for p in pre_existing if p not in written_abs and p != prov_path)
+        stale_files = [p.relative_to(out_root_abs).as_posix() for p in stale_paths]
+        if stale_files:
+            logger.warning("Stale file(s) from earlier run in %s: %s", out_root, ", ".join(stale_files))
+
+        atomic_write_text(prov_path, serialize_provenance(_make_prov("complete", written_files, stale_files)))
 
         print(f"Done: {len(df_wells)} wells, {len(summary_df)} summary rows, {len(qc_flags)} QC flags.")
     finally:

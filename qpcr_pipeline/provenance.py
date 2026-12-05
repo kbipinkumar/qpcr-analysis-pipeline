@@ -144,8 +144,11 @@ def build_provenance(
     written_files: List[Path],
     thresholds: QCThresholds = DEFAULT_THRESHOLDS,
     n_cycles: Optional[int] = None,
+    status: str = "complete",
+    error: Optional[Dict[str, str]] = None,
+    timestamp_utc: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Assemble the full schema_version=1 provenance dictionary."""
+    """Assemble the schema_version=2 provenance dictionary."""
     out_resolved = out_root.resolve()
     prov_resolved = (out_resolved / "provenance.json").resolve()
     warnings_out = list(warnings)
@@ -177,11 +180,13 @@ def build_provenance(
     output_entries.sort(key=lambda e: e["path"])
 
     return {
-        "schema_version": 1,
+        "schema_version": 2,
+        "status": status,
+        "error": error,
         "pipeline": pipeline_info,
         "environment": environment_info,
         "run": {
-            "timestamp_utc": datetime.now(timezone.utc).isoformat(),
+            "timestamp_utc": timestamp_utc or datetime.now(timezone.utc).isoformat(),
             "argv": argv,
             "args": resolved_args,
             "stage": stage,
