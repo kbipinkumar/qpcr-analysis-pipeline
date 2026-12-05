@@ -131,6 +131,8 @@ def _run(args: argparse.Namespace) -> None:
         pptx_tmpl, _ = _resolve_companion(args.pptx, in_path, ".pptx")
 
         pipeline_info = get_pipeline_info()
+        if pipeline_info.get("git_dirty"):
+            logger.warning("Running from a dirty git working tree; provenance records git_diff_sha256 for reproducibility.")
         inputs_info = {
             "run_file": describe_input(in_path),
             "md": describe_input(md_path),
@@ -301,8 +303,19 @@ def _run(args: argparse.Namespace) -> None:
         logger.setLevel(prev_level)
 
 
+class _VersionAction(argparse.Action):
+    """Print resolved version and git describe tag, then exit."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        info = get_pipeline_info()
+        desc = info.get("git_describe") or "no-git"
+        print(f"{parser.prog} {info['version']} ({desc})")
+        parser.exit()
+
+
 def main():
     parser = argparse.ArgumentParser(description="Unified qPCR analysis pipeline (.rdml / .eds)")
+    parser.add_argument("--version", action=_VersionAction, nargs=0, help="Show pipeline version and git tag, then exit")
     parser.add_argument("input_file", help="Path to .rdml or .eds run file")
     parser.add_argument("--md", help="Optional path to experiment design .md file")
     parser.add_argument("--xlsx", help="Optional path to setup recipe .xlsx file")

@@ -1,10 +1,10 @@
 [build-system]
-requires = ["setuptools>=68.0"]
+requires = ["setuptools>=68.0", "setuptools-scm>=8.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "qpcr-analysis-pipeline"
-version = "0.1.0"
+dynamic = ["version"]
 description = "Unified qPCR analysis pipeline for Bio-Rad CFX384 gradient (.rdml) and QuantStudio (.eds) runs"
 readme = "README.md"
 license = {file = "LICENSE"}
@@ -27,3 +27,7 @@ qpcr-analyze = "qpcr_pipeline.cli:main"
 
 [tool.setuptools.packages.find]
 include = ["qpcr_pipeline*"]
+
+[tool.setuptools_scm]
+write_to = "qpcr_pipeline/_version.py"
+fallback_version = "0.0.0.dev0"

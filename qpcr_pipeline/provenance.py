@@ -9,6 +9,7 @@ import logging
 import os
 from pathlib import Path
 import platform
+import re
 import subprocess
 from typing import Any, Dict, List, Optional
 
@@ -47,7 +48,7 @@ def compute_source_hash(root: Path) -> Dict[str, Any]:
     candidates = []
     for p in root_abs.rglob("*.py"):
         rel = p.relative_to(root_abs)
-        if "__pycache__" in rel.parts or not p.is_file():
+        if "__pycache__" in rel.parts or rel.as_posix() == "_version.py" or not p.is_file():
             continue
         candidates.append((rel.as_posix(), p))
 
@@ -61,13 +62,30 @@ def compute_source_hash(root: Path) -> Dict[str, Any]:
     return {"files": files, "tree_sha256": tree_hasher.hexdigest()}
 
 
+def _parse_git_describe_version(desc: Optional[str]) -> Optional[str]:
+    """Convert `git describe --tags --long --dirty` output into a PEP 440 version string."""
+    if not desc:
+        return None
+    m = re.match(r"^v?(.+?)-(\d+)-g([0-9a-f]+)(-dirty)?$", desc.strip())
+    if not m:
+        return None
+    base, dist_s, sha, dirty = m.groups()
+    dist = int(dist_s)
+    if dist == 0:
+        return f"{base}+dirty" if dirty else base
+    suffix = f"g{sha}.dirty" if dirty else f"g{sha}"
+    return f"{base}.post{dist}+{suffix}"
+
+
 def get_pipeline_info() -> Dict[str, Any]:
     """Return pipeline package name, version, source hash, and git state (never raises)."""
-    version = _pkg_version(PACKAGE_NAME, fallback=getattr(qpcr_pipeline, "__version__", "unknown"))
+    fallback_version = _pkg_version(PACKAGE_NAME, fallback=getattr(qpcr_pipeline, "__version__", "0.0.0.dev0"))
     pkg_dir = Path(qpcr_pipeline.__file__).resolve().parent
     repo_root = Path(__file__).resolve().parent.parent
     git_commit: Optional[str] = None
     git_dirty: Optional[bool] = None
+    git_tag: Optional[str] = None
+    git_describe: Optional[str] = None
     git_diff_sha256: Optional[str] = None
     git_reason: Optional[str] = None
 
@@ -97,14 +115,31 @@ def get_pipeline_info() -> Dict[str, Any]:
                         git_diff_sha256 = hashlib.sha256(diff_res.stdout).hexdigest()
             else:
                 git_reason = (st.stderr or "git status failed").strip()
+
+            desc_res = subprocess.run(
+                ["git", "describe", "--tags", "--always", "--dirty", "--long"],
+                cwd=repo_root, env=git_env, capture_output=True, text=True, check=False,
+            )
+            if desc_res.returncode == 0:
+                git_describe = desc_res.stdout.strip() or None
+
+            tag_res = subprocess.run(
+                ["git", "describe", "--tags", "--exact-match"],
+                cwd=repo_root, env=git_env, capture_output=True, text=True, check=False,
+            )
+            if tag_res.returncode == 0:
+                git_tag = tag_res.stdout.strip() or None
     except (OSError, subprocess.SubprocessError) as exc:
         git_reason = f"git unavailable: {exc}"
 
+    version = _parse_git_describe_version(git_describe) or fallback_version
     return {
         "name": PACKAGE_NAME,
         "version": version,
         "source": compute_source_hash(pkg_dir),
         "git_commit": git_commit,
+        "git_tag": git_tag,
+        "git_describe": git_describe,
         "git_dirty": git_dirty,
         "git_diff_sha256": git_diff_sha256,
         "git_reason": git_reason,

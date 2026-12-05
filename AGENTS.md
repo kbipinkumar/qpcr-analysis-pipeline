@@ -50,7 +50,8 @@ qpcr_pipeline/
 
 ## Development & Verification (Windows)
 
-- Editable install: `pip install -e . --no-deps`
+- Editable install: `pip install -e . --no-build-isolation --no-deps`
+- Versioning: Git tags (`vX.Y.Z`) via `setuptools-scm` (`_version.py`, gitignored) + live `git describe` in `provenance.py`.
 - Test CLI: `python -m qpcr_pipeline.cli "<path-to-run>.rdml"`
 - Visually verify generated PDF pages with `pypdfium2` + image inspection after layout changes.
 - Keep modules focused and under ~350 lines each.

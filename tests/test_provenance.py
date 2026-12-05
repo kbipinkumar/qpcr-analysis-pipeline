@@ -241,6 +241,7 @@ def test_compute_source_hash_properties(tmp_path):
         (d / "sub").mkdir(parents=True)
         (d / "__pycache__").mkdir()
         (d / "__pycache__" / "cached.py").write_text("x = 999\n", encoding="utf-8")
+        (d / "_version.py").write_text('__version__ = "0.2.0"\n', encoding="utf-8")
         (d / "notes.txt").write_text("ignored\n", encoding="utf-8")
 
     (d1 / "a.py").write_text("x = 1\n", encoding="utf-8")
@@ -272,9 +273,41 @@ def test_dirty_git_records_diff_sha256(monkeypatch):
             return subprocess.CompletedProcess(cmd, 0, stdout=" M qpcr_pipeline/cli.py\n", stderr="")
         if cmd[:2] == ["git", "diff"]:
             return subprocess.CompletedProcess(cmd, 0, stdout=b"diff --git a/x b/x\n", stderr=b"")
+        if cmd[:2] == ["git", "describe"] and "--exact-match" in cmd:
+            return subprocess.CompletedProcess(cmd, 128, stdout="", stderr="no tag")
+        if cmd[:2] == ["git", "describe"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout="v0.2.0-2-gdeadbee-dirty\n", stderr="")
         raise AssertionError(cmd)
 
     monkeypatch.setattr(subprocess, "run", fake_run)
     info = get_pipeline_info()
     assert info["git_dirty"] is True
+    assert info["git_tag"] is None
+    assert info["git_describe"] == "v0.2.0-2-gdeadbee-dirty"
+    assert info["version"] == "0.2.0.post2+gdeadbee.dirty"
     assert info["git_diff_sha256"] == hashlib.sha256(b"diff --git a/x b/x\n").hexdigest()
+
+
+def test_parse_git_describe_version_variants():
+    from qpcr_pipeline.provenance import _parse_git_describe_version
+    assert _parse_git_describe_version("v0.2.0-0-g6fca774") == "0.2.0"
+    assert _parse_git_describe_version("v0.2.0-0-g6fca774-dirty") == "0.2.0+dirty"
+    assert _parse_git_describe_version("v0.2.0-3-g6fca774") == "0.2.0.post3+g6fca774"
+    assert _parse_git_describe_version("v0.2.0-3-g6fca774-dirty") == "0.2.0.post3+g6fca774.dirty"
+    assert _parse_git_describe_version("6fca774") is None
+
+
+def test_dirty_tree_emits_provenance_warning(tmp_path, monkeypatch):
+    rdml = write_minimal_rdml(tmp_path / "15-01-2026 - Dirty Warn.rdml")
+    orig_info = cli.get_pipeline_info
+
+    def dirty_info():
+        info = orig_info()
+        info["git_dirty"] = True
+        return info
+
+    monkeypatch.setattr(cli, "get_pipeline_info", dirty_info)
+    monkeypatch.setattr("sys.argv", ["qpcr-analyze", str(rdml), "--stage", "analyze"])
+    cli.main()
+    prov = json.loads((tmp_path / "15-01-2026 - Dirty Warn" / "provenance.json").read_text(encoding="utf-8"))
+    assert any("dirty git working tree" in w for w in prov["warnings"])

@@ -12,3 +12,4 @@ Example data/
 example data/
 *.eds
 *.rdml
+qpcr_pipeline/_version.py

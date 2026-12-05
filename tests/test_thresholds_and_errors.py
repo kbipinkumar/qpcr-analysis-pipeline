@@ -72,3 +72,12 @@ def test_plot_cq_comparison_scales_ylim_with_threshold(tmp_path, monkeypatch):
         thresholds=QCThresholds(undetermined_cq=60.0),
     )
     assert captured_ylims and captured_ylims[0][1] == pytest.approx(67.0)
+
+
+def test_cli_version_flag(monkeypatch, capsys):
+    monkeypatch.setattr("sys.argv", ["qpcr-analyze", "--version"])
+    with pytest.raises(SystemExit) as excinfo:
+        cli.main()
+    assert excinfo.value.code == 0
+    out = capsys.readouterr().out.strip()
+    assert out.startswith("qpcr-analyze ")
