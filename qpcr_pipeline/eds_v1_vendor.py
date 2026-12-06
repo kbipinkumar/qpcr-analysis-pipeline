@@ -274,7 +274,7 @@ def _build_v1_meta(
         "bg_method": bg_method_src,
         "cq_method": cq_method_src,
         "cq_source": cq_source_src,
-        "cq_source_requested": "cli",
+        "cq_source_requested": "recorded:cli_arg",
         "thermal_protocol": "file:apldbio/sds/tcprotocol.xml#ProtocolName+TCStage",
         "lid_temp_c": "file:apldbio/sds/tcprotocol.xml#CoverTemperature",
         "sample_volume": "file:apldbio/sds/tcprotocol.xml#SampleVolume",

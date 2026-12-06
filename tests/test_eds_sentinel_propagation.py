@@ -98,6 +98,13 @@ def test_eds_v2_sentinel_propagation(tmp_path, monkeypatch):
         "runStatus": "SENTINEL-STATE",
         "instrumentType": "SENTINEL-INSTRUMENT",
         "blockType": "BLOCK_384W",
+        "regulatoryLabel": "SENTINEL-RUO",
+        "analysis": {
+            "primary": {
+                "version": "SENTINEL-AV",
+                "algorithms": [{"name": "cq", "version": "1.0"}, {"name": "melt", "version": "2.0"}],
+            }
+        },
     }
     run_sum = {
         "instrumentSerialNumber": "SENTINEL-SN",
@@ -145,11 +152,19 @@ def test_eds_v2_sentinel_propagation(tmp_path, monkeypatch):
 
     meta, wells = parse_eds(eds)
     assert meta["eds_spec_version"] == "2.0.0"
-    assert meta["software"] == "SENTINEL-SW 2.1"
+    assert meta["software"] is None
+    assert meta["_sources"]["software"] == "not_recorded"
+    assert meta["file_api"] == "SENTINEL-SW 2.1"
+    assert meta["analysis_version"] == "SENTINEL-AV"
+    assert meta["analysis_algorithms"] == ["cq 1.0", "melt 2.0"]
+    assert meta["regulatory_label"] == "SENTINEL-RUO"
     assert meta["experiment_id"] == "SENTINEL-EXP"
     assert meta["run_id"] == "SENTINEL-STATE"
     assert meta["instrument"] == "SENTINEL-INSTRUMENT (BLOCK_384W)"
-    assert meta["plate_format"] == "BLOCK_384W"
+    assert meta["plate_format"] == "16x24 (384-well)"
+    assert meta["block_type"] == "BLOCK_384W"
+    assert meta["_sources"]["experimenter_id"] == "not_recorded"
+    assert meta["_sources"]["annealing_temp_c"] == "derived:run_method.json stages"
     assert meta["date_made"] == "2023-11-14T22:13:20Z"
     assert meta["date_updated"] == "2023-11-14T23:13:20Z"
     assert meta["lid_temp_c"] == "99"

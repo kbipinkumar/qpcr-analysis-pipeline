@@ -168,7 +168,8 @@ def test_parse_eds_v1_xml_and_cli_pptx(tmp_path, monkeypatch):
     assert "run_file_metadata_sources" in prov["inputs"]
     assert prov["inputs"]["run_file_metadata_sources"]["experiment_id"] == "file:apldbio/sds/experiment.xml#Name"
     assert isinstance(prov["assumptions"], list)
-    assert "cq_source_requested" in prov["assumptions"]
+    assert "cq_source_requested" not in prov["assumptions"]
+    assert prov["run"]["args"]["cq_source"] == "auto"
     assert "cq_method" in prov["derived_fields"]
     assert "experiment_id" not in prov["assumptions"]
 
@@ -366,7 +367,8 @@ def test_eds_v2_block_384w_epoch_ts_and_peak_selection(tmp_path):
         }))
     meta, wells = parse_eds(eds)
     assert meta["experiment_id"] == "RealV2"
-    assert meta["plate_format"] == "BLOCK_384W"
+    assert meta["plate_format"] == "16x24 (384-well)"
+    assert meta["block_type"] == "BLOCK_384W"
     assert len(wells) == 1
     assert wells[0]["Well"] == "B2"  # 25 // 24 = 1 (B), 25 % 24 + 1 = 2
     assert wells[0]["Fluor"] == "FAM"
@@ -386,6 +388,42 @@ def test_eds_and_eds_rdml_coexist_without_output_dir_collision(tmp_path, monkeyp
 
     assert (tmp_path / "10-01-2026 - Coexist_eds" / "provenance.json").is_file()
     assert (tmp_path / "10-01-2026 - Coexist.eds_rdml" / "provenance.json").is_file()
+
+
+def test_v2_annealing_temp_sources_match_well_values(tmp_path):
+    # 1) Derived from run_method.json stages
+    eds_stage = tmp_path / "10-01-2026 - StageTemp.eds"
+    with zipfile.ZipFile(eds_stage, "w") as zf:
+        zf.writestr("summary.json", json.dumps({"name": "Stage", "blockType": "BLOCK_96W"}))
+        zf.writestr("setup/run_method.json", json.dumps({
+            "stages": [{"repeat": 40, "steps": [{"ramp": {"temperature": 62.0}, "hold": {"collectionProfile": {"processing": "QUANT"}}}]}]
+        }))
+        zf.writestr("setup/plate_setup.json", json.dumps({"wells": [{"index": 0, "sampleName": "S1"}]}))
+        zf.writestr("primary/analysis_result.json", json.dumps({
+            "wellResults": [{"wellIndex": 0, "reactionResults": [{"targetName": "T1", "amplificationResult": {"cq": 20.0, "deltaRn": [0.1] * 40}, "meltResult": {}}]}]
+        }))
+
+    m1, w1 = parse_eds(eds_stage)
+    assert w1[0]["Annealing_Temp_C"] == pytest.approx(62.0)
+    assert m1["_sources"]["annealing_temp_c"] == "derived:run_method.json stages"
+
+    # 2) Overridden by CLI default_temp
+    m2, w2 = parse_eds(eds_stage, default_temp=58.0)
+    assert w2[0]["Annealing_Temp_C"] == pytest.approx(58.0)
+    assert m2["_sources"]["annealing_temp_c"] == "cli"
+
+    # 3) Absent from run_method.json and no override -> NaN and not_recorded
+    eds_none = tmp_path / "10-01-2026 - NoTemp.eds"
+    with zipfile.ZipFile(eds_none, "w") as zf:
+        zf.writestr("summary.json", json.dumps({"name": "NoTemp", "blockType": "BLOCK_96W"}))
+        zf.writestr("setup/plate_setup.json", json.dumps({"wells": [{"index": 0, "sampleName": "S1"}]}))
+        zf.writestr("primary/analysis_result.json", json.dumps({
+            "wellResults": [{"wellIndex": 0, "reactionResults": [{"targetName": "T1", "amplificationResult": {"cq": 20.0, "deltaRn": [0.1] * 40}, "meltResult": {}}]}]
+        }))
+
+    m3, w3 = parse_eds(eds_none)
+    assert np.isnan(w3[0]["Annealing_Temp_C"])
+    assert m3["_sources"]["annealing_temp_c"] == "not_recorded"
 
 
 def test_eds_v2_null_arrays_negative_cq_and_mismatched_melt(tmp_path):

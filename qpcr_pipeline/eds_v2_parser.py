@@ -147,11 +147,21 @@ def _parse_eds_v2(
     sample_volume = str(vol_raw).strip() if vol_raw is not None and str(vol_raw).strip() else None
     thermal_protocol, anneal_from_stages = _summarize_v2_stages(run_method.get("stages"), warnings)
 
-    sw_str = f"{manifest.get('Implementation-Title', '').strip()} {manifest.get('Implementation-Version', '').strip()}".strip() or None
+    file_api_str = f"{manifest.get('Implementation-Title', '').strip()} {manifest.get('Implementation-Version', '').strip()}".strip() or None
     spec_ver = (manifest.get("Specification-Version") or "").strip() or str(summary.get("specVersion") or "").strip() or None
     exp_name = str(summary.get("name") or summary.get("experimentName") or "").strip() or None
     start_raw = run_sum.get("startTime") if run_sum.get("startTime") is not None else summary.get("createdTime")
     end_raw = run_sum.get("endTime") if run_sum.get("endTime") is not None else summary.get("modifiedTime")
+    primary_an = (summary.get("analysis") or {}).get("primary") if isinstance(summary.get("analysis"), dict) else {}
+    primary_an = primary_an if isinstance(primary_an, dict) else {}
+    an_ver = str(primary_an.get("version") or "").strip() or None
+    raw_algos = primary_an.get("algorithms")
+    an_algos = [
+        f"{str(a.get('name') or '').strip()} {str(a.get('version') or '').strip()}".strip()
+        for a in raw_algos
+        if isinstance(a, dict) and (a.get("name") or a.get("version"))
+    ] if isinstance(raw_algos, list) else []
+    reg_label = str(summary.get("regulatoryLabel") or "").strip() or None
 
     meta: Dict[str, Any] = {
         "source_type": "eds",
@@ -162,8 +172,13 @@ def _parse_eds_v2(
         "instrument": instrument,
         "date_made": _parse_v2_timestamp(start_raw),
         "date_updated": _parse_v2_timestamp(end_raw),
-        "plate_format": block_type or f"{n_rows}x{n_cols} ({n_rows * n_cols}-well)",
-        "software": sw_str,
+        "plate_format": f"{n_rows}x{n_cols} ({n_rows * n_cols}-well)",
+        "block_type": block_type or None,
+        "software": None,
+        "file_api": file_api_str,
+        "analysis_version": an_ver,
+        "analysis_algorithms": an_algos or None,
+        "regulatory_label": reg_label,
         "bg_method": None,
         "cq_method": "Cq reported by instrument software",
         "cq_source": "vendor",
@@ -183,16 +198,21 @@ def _parse_eds_v2(
         "eds_spec_version": "file:Manifest.mf#Specification-Version" if manifest.get("Specification-Version") else "file:summary.json#specVersion",
         "experiment_id": "file:summary.json#name" if summary.get("name") else "file:summary.json#experimentName",
         "run_id": "file:summary.json#runStatus",
-        "experimenter_id": "not_parsed",
+        "experimenter_id": "not_recorded",
         "instrument": "file:summary.json#instrumentType+blockType" if (inst_type and block_type) else "file:summary.json#instrumentType",
         "date_made": "file:run/run_summary.json#startTime" if run_sum.get("startTime") is not None else "file:summary.json#createdTime",
         "date_updated": "file:run/run_summary.json#endTime" if run_sum.get("endTime") is not None else "file:summary.json#modifiedTime",
-        "plate_format": "file:summary.json#blockType" if block_type else "derived:rows*columns",
-        "software": "file:Manifest.mf#Implementation-Title+Implementation-Version",
+        "plate_format": "derived:blockType" if block_type else "derived:rows*columns",
+        "block_type": "file:summary.json#blockType" if summary.get("blockType") else "file:setup/plate_setup.json#blockType",
+        "software": "not_recorded",
+        "file_api": "file:Manifest.mf#Implementation-Title+Implementation-Version",
+        "analysis_version": "file:summary.json#analysis.primary.version",
+        "analysis_algorithms": "file:summary.json#analysis.primary.algorithms",
+        "regulatory_label": "file:summary.json#regulatoryLabel",
         "bg_method": "not_parsed",
         "cq_method": "derived:v2_analysis_result_json_cq",
         "cq_source": "file:primary/analysis_result.json#cq",
-        "cq_source_requested": "cli",
+        "cq_source_requested": "recorded:cli_arg",
         "thermal_protocol": "file:setup/run_method.json#stages",
         "lid_temp_c": "file:setup/run_method.json#coverTemperature",
         "sample_volume": "file:setup/run_method.json#sampleVolume",
@@ -201,7 +221,7 @@ def _parse_eds_v2(
         "firmware": "file:run/run_summary.json#firmwareVersion",
         "n_cycles": "derived:max(len(deltaRn))",
         "annealing_temp_c": "cli" if default_temp is not None else (
-            "file:setup/run_method.json#stages" if anneal_from_stages is not None else "not_recorded"
+            "derived:run_method.json stages" if anneal_from_stages is not None else "not_recorded"
         ),
     }
     meta["_sources"] = _finalize_sources(meta, sources)

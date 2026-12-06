@@ -276,7 +276,7 @@ def build_provenance(
         derived_out["omitted_wells_excluded"] = int(omitted_wells_excluded)
 
     prov = {
-        "schema_version": 4,
+        "schema_version": 5,
         "status": status,
         "error": error,
         "pipeline": pipeline_info,

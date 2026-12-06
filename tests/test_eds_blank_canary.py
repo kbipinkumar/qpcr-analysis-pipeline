@@ -102,14 +102,15 @@ def test_blank_eds_v2_canary(tmp_path, caplog):
         meta, wells = parse_eds(eds)
 
     for key in (
-        "eds_spec_version", "experiment_id", "run_id", "instrument",
-        "date_made", "date_updated", "software", "thermal_protocol",
-        "lid_temp_c", "sample_volume", "passive_reference",
+        "eds_spec_version", "experiment_id", "run_id", "experimenter_id", "instrument",
+        "date_made", "date_updated", "software", "file_api", "block_type",
+        "analysis_version", "analysis_algorithms", "regulatory_label",
+        "thermal_protocol", "lid_temp_c", "sample_volume", "passive_reference",
         "instrument_serial", "firmware",
     ):
         assert meta[key] is None, f"Expected meta[{key!r}] to be None"
         assert meta["_sources"][key] == "not_recorded"
-    for key in ("experimenter_id", "bg_method"):
+    for key in ("bg_method",):
         assert meta[key] is None, f"Expected meta[{key!r}] to be None"
         assert meta["_sources"][key] == "not_parsed"
 
