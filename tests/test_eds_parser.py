@@ -158,7 +158,7 @@ def test_parse_eds_v1_xml_and_cli_pptx(tmp_path, monkeypatch):
 
     monkeypatch.setattr("sys.argv", ["qpcr-analyze", str(eds), "--stage", "pptx"])
     cli.main()
-    prov = json.loads((tmp_path / "10-01-2026 - V1 Run" / "provenance.json").read_text(encoding="utf-8"))
+    prov = json.loads((tmp_path / "10-01-2026 - V1 Run_eds" / "provenance.json").read_text(encoding="utf-8"))
     assert prov["status"] == "complete"
     assert prov["run"]["operator"] == {"value": "LabUser", "source": "eds"}
     assert prov["derived"] == {"n_cycles": 40, "delta_cq_bound_basis": "n_cycles", "cq_source_counts": {"vendor": 2}}
@@ -228,7 +228,7 @@ def test_eds_nan_temp_and_none_metadata_end_to_end(tmp_path, monkeypatch):
     monkeypatch.setattr("sys.argv", ["qpcr-analyze", str(eds), "--stage", "reports"])
     cli.main()
 
-    out_dir = tmp_path / "10-01-2026 - NaN Temp Run"
+    out_dir = tmp_path / "10-01-2026 - NaN Temp Run_eds"
     summary_csv = (out_dir / "csv" / "10-01-2026 - NaN Temp Run_summary.csv").read_text(encoding="utf-8")
     assert "TargetA" in summary_csv
     md_text = (out_dir / "markdown" / "10-01-2026 - NaN Temp Run.md").read_text(encoding="utf-8")
@@ -371,3 +371,18 @@ def test_eds_v2_block_384w_epoch_ts_and_peak_selection(tmp_path):
     assert wells[0]["Well"] == "B2"  # 25 // 24 = 1 (B), 25 % 24 + 1 = 2
     assert wells[0]["Fluor"] == "FAM"
     assert wells[0]["Tm_C"] == pytest.approx(88.0)
+
+
+def test_eds_and_eds_rdml_coexist_without_output_dir_collision(tmp_path, monkeypatch):
+    from tests.conftest import write_minimal_rdml, write_synthetic_eds_v1_mc
+
+    eds = write_synthetic_eds_v1_mc(tmp_path / "10-01-2026 - Coexist.eds")
+    rdml = write_minimal_rdml(tmp_path / "10-01-2026 - Coexist.eds.rdml")
+
+    monkeypatch.setattr("sys.argv", ["qpcr-analyze", str(eds), "--stage", "analyze"])
+    cli.main()
+    monkeypatch.setattr("sys.argv", ["qpcr-analyze", str(rdml), "--stage", "analyze"])
+    cli.main()
+
+    assert (tmp_path / "10-01-2026 - Coexist_eds" / "provenance.json").is_file()
+    assert (tmp_path / "10-01-2026 - Coexist.eds_rdml" / "provenance.json").is_file()

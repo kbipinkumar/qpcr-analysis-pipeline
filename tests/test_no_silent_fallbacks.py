@@ -146,7 +146,7 @@ def test_rdml_melt_window_aggregates_many_wells(tmp_path, monkeypatch):
     )
     monkeypatch.setattr("sys.argv", ["qpcr-analyze", str(rdml), "--stage", "analyze"])
     cli.main()
-    prov = json.loads((tmp_path / "15-01-2026 - Melt Fallback" / "provenance.json").read_text(encoding="utf-8"))
+    prov = json.loads((tmp_path / "15-01-2026 - Melt Fallback_rdml" / "provenance.json").read_text(encoding="utf-8"))
     melt_msgs = [w for w in prov["warnings"] if "no melt points" in w]
     assert len(melt_msgs) == 1
     assert "12 well(s)" in melt_msgs[0]
@@ -171,7 +171,7 @@ def test_cli_logging_deduplicates_stderr_and_counts_provenance_warnings(tmp_path
 
     err = capsys.readouterr().err
     assert err.count("repeated synthetic warning") == 1
-    prov = json.loads((tmp_path / "15-01-2026 - Dedupe" / "provenance.json").read_text(encoding="utf-8"))
+    prov = json.loads((tmp_path / "15-01-2026 - Dedupe_rdml" / "provenance.json").read_text(encoding="utf-8"))
     assert "repeated synthetic warning (×3)" in prov["warnings"]
 
 
@@ -196,7 +196,7 @@ def test_default_operator_fallback_logs_warning(tmp_path, monkeypatch):
 
     monkeypatch.setattr("sys.argv", ["qpcr-analyze", str(rdml_path), "--stage", "analyze"])
     cli.main()
-    prov = json.loads((tmp_path / "15-01-2026 - No Operator" / "provenance.json").read_text(encoding="utf-8"))
+    prov = json.loads((tmp_path / "15-01-2026 - No Operator_rdml" / "provenance.json").read_text(encoding="utf-8"))
     assert prov["run"]["operator"] == {"value": "—", "source": "default"}
     assert any("default placeholder" in w for w in prov["warnings"])
 
@@ -217,7 +217,7 @@ def test_locked_csv_permission_error_aborts_before_downstream(tmp_path, monkeypa
     assert "error:" in err
     assert "close it in excel" in err.lower()
 
-    out_root = tmp_path / "15-01-2026 - Locked Run"
+    out_root = tmp_path / "15-01-2026 - Locked Run_rdml"
     assert not list((out_root / "png").glob("*"))
     assert not list((out_root / "svg").glob("*"))
     assert not list((out_root / "pptx").glob("*"))

@@ -15,7 +15,7 @@ from tests.conftest import write_minimal_rdml
 
 def test_preflight_locked_pptx_aborts_before_generation(tmp_path, monkeypatch, capsys):
     rdml = write_minimal_rdml(tmp_path / "15-01-2026 - Locked Pptx.rdml")
-    out_root = tmp_path / "15-01-2026 - Locked Pptx"
+    out_root = tmp_path / "15-01-2026 - Locked Pptx_rdml"
     pptx_dir = out_root / "pptx"
     pptx_dir.mkdir(parents=True)
     locked_pptx = pptx_dir / "15-01-2026 - Locked Pptx.pptx"
@@ -50,7 +50,7 @@ def test_preflight_locked_pptx_aborts_before_generation(tmp_path, monkeypatch, c
 
 def test_midrun_pptx_save_permission_error_produces_input_error_and_failed_provenance(tmp_path, monkeypatch, capsys):
     rdml = write_minimal_rdml(tmp_path / "15-01-2026 - Midrun Lock.rdml")
-    out_root = tmp_path / "15-01-2026 - Midrun Lock"
+    out_root = tmp_path / "15-01-2026 - Midrun Lock_rdml"
 
     def fail_save(self, *args, **kwargs):
         raise PermissionError("locked mid-run")
@@ -75,7 +75,7 @@ def test_midrun_pptx_save_permission_error_produces_input_error_and_failed_prove
 
 def test_provisional_incomplete_provenance_written_before_preflight(tmp_path, monkeypatch):
     rdml = write_minimal_rdml(tmp_path / "15-01-2026 - Provisional.rdml")
-    out_root = tmp_path / "15-01-2026 - Provisional"
+    out_root = tmp_path / "15-01-2026 - Provisional_rdml"
     observed = {}
 
     def spy_preflight(dirs, stage):
@@ -121,7 +121,7 @@ def test_early_parse_failure_replaces_old_provenance_with_failed(tmp_path, monke
     rdml = write_minimal_rdml(tmp_path / "15-01-2026 - Early Fail.rdml")
     bad_xlsx = tmp_path / "15-01-2026 - Early Fail.xlsx"
     bad_xlsx.write_bytes(b"corrupt xlsx bytes")
-    out_root = tmp_path / "15-01-2026 - Early Fail"
+    out_root = tmp_path / "15-01-2026 - Early Fail_rdml"
     out_root.mkdir()
     (out_root / "provenance.json").write_text('{"status": "complete", "stale": true}', encoding="utf-8")
 

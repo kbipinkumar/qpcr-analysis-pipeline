@@ -80,7 +80,7 @@ def test_v1_crosscheck_tolerance_and_cli_provenance(tmp_path, monkeypatch, caplo
 
     monkeypatch.setattr("sys.argv", ["qpcr-analyze", str(eds), "--stage", "analyze", "--cq-source", "vendor"])
     cli.main()
-    out_dir = tmp_path / "10-01-2026 - CrossCheck"
+    out_dir = tmp_path / "10-01-2026 - CrossCheck_eds"
     prov = json.loads((out_dir / "provenance.json").read_text(encoding="utf-8"))
     assert prov["run"]["args"]["cq_source"] == "vendor"
 
@@ -181,5 +181,5 @@ def test_v1_vendor_ct_located_by_header_and_missing_header_handled(tmp_path, cap
     # End-to-end CLI provenance records derived.cq_source_counts
     monkeypatch.setattr("sys.argv", ["qpcr-analyze", str(eds), "--stage", "analyze"])
     cli.main()
-    prov = json.loads((tmp_path / "10-01-2026 - HeaderCt" / "provenance.json").read_text(encoding="utf-8"))
+    prov = json.loads((tmp_path / "10-01-2026 - HeaderCt_eds" / "provenance.json").read_text(encoding="utf-8"))
     assert prov["derived"]["cq_source_counts"] == {"heuristic": 3}

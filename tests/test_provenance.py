@@ -18,7 +18,7 @@ from tests.conftest import make_wells_df, write_minimal_rdml
 
 def test_end_to_end_provenance_and_stale_detection(tmp_path, monkeypatch):
     rdml = write_minimal_rdml(tmp_path / "15-01-2026 - Prov Run.rdml")
-    out_root = tmp_path / "15-01-2026 - Prov Run"
+    out_root = tmp_path / "15-01-2026 - Prov Run_rdml"
     stale_file = out_root / "csv" / "old_stale.csv"
     stale_file.parent.mkdir(parents=True)
     stale_file.write_text("old,data\n", encoding="utf-8")
@@ -134,7 +134,7 @@ def test_git_ceiling_directories_prevents_parent_repo_leak(monkeypatch):
 def test_old_provenance_replaced_and_marked_failed_on_midrun_error(tmp_path, monkeypatch):
     import pytest
     rdml = write_minimal_rdml(tmp_path / "15-01-2026 - Fail Midrun.rdml")
-    out_root = tmp_path / "15-01-2026 - Fail Midrun"
+    out_root = tmp_path / "15-01-2026 - Fail Midrun_rdml"
     prov_path = out_root / "provenance.json"
     out_root.mkdir(parents=True)
     prov_path.write_text('{"stale": true}', encoding="utf-8")
@@ -184,7 +184,7 @@ def test_build_provenance_records_missing_output(tmp_path, caplog):
 
 def test_failed_pdflatex_marks_preexisting_pdf_stale(tmp_path, monkeypatch, capsys):
     rdml = write_minimal_rdml(tmp_path / "15-01-2026 - Pdf Fail.rdml")
-    out_root = tmp_path / "15-01-2026 - Pdf Fail"
+    out_root = tmp_path / "15-01-2026 - Pdf Fail_rdml"
     old_pdf = out_root / "pdf" / "15-01-2026 - Pdf Fail.pdf"
     old_pdf.parent.mkdir(parents=True)
     old_pdf.write_bytes(b"%PDF-old")
@@ -214,7 +214,7 @@ def test_stale_external_symlink_does_not_crash(tmp_path, monkeypatch):
     rdml = write_minimal_rdml(tmp_path / "15-01-2026 - Symlink Run.rdml")
     external = tmp_path / "outside.txt"
     external.write_text("external", encoding="utf-8")
-    out_root = tmp_path / "15-01-2026 - Symlink Run"
+    out_root = tmp_path / "15-01-2026 - Symlink Run_rdml"
     out_root.mkdir()
     link_path = out_root / "ext_link.txt"
     link_path.write_text("placeholder", encoding="utf-8")
@@ -309,7 +309,7 @@ def test_dirty_tree_emits_provenance_warning(tmp_path, monkeypatch):
     monkeypatch.setattr(cli, "get_pipeline_info", dirty_info)
     monkeypatch.setattr("sys.argv", ["qpcr-analyze", str(rdml), "--stage", "analyze"])
     cli.main()
-    prov = json.loads((tmp_path / "15-01-2026 - Dirty Warn" / "provenance.json").read_text(encoding="utf-8"))
+    prov = json.loads((tmp_path / "15-01-2026 - Dirty Warn_rdml" / "provenance.json").read_text(encoding="utf-8"))
     assert any("dirty git working tree" in w for w in prov["warnings"])
 
 

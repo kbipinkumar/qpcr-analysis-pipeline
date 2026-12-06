@@ -77,7 +77,7 @@ def test_eds_v1_sentinel_propagation(tmp_path, monkeypatch):
     monkeypatch.setattr("sys.argv", ["qpcr-analyze", str(eds), "--stage", "analyze"])
     cli.main()
     meta_json = json.loads(
-        (tmp_path / "10-01-2026 - Sentinel V1" / "csv" / "10-01-2026 - Sentinel V1_metadata.json").read_text(encoding="utf-8")
+        (tmp_path / "10-01-2026 - Sentinel V1_eds" / "csv" / "10-01-2026 - Sentinel V1_metadata.json").read_text(encoding="utf-8")
     )
     assert meta_json["instrument"] == "SENTINEL-INSTRUMENT"
     assert meta_json["lid_temp_c"] == "99"
@@ -170,7 +170,7 @@ def test_eds_v2_sentinel_propagation(tmp_path, monkeypatch):
     monkeypatch.setattr("sys.argv", ["qpcr-analyze", str(eds), "--stage", "analyze"])
     cli.main()
     meta_json = json.loads(
-        (tmp_path / "10-01-2026 - Sentinel V2" / "csv" / "10-01-2026 - Sentinel V2_metadata.json").read_text(encoding="utf-8")
+        (tmp_path / "10-01-2026 - Sentinel V2_eds" / "csv" / "10-01-2026 - Sentinel V2_metadata.json").read_text(encoding="utf-8")
     )
     assert meta_json["lid_temp_c"] == "99"
     assert meta_json["sample_volume"] == "25"
