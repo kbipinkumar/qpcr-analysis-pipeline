@@ -28,6 +28,12 @@ jobs:
       - name: Run pytest
         run: python -m pytest -q
 
+      - name: Lint agent skills
+        run: python .agents/skills/qpcr-analysis/scripts/lint_skills.py
+
+      - name: Run skill verification unit tests
+        run: python -m unittest discover -s .agents/skills/qpcr-analysis/scripts -p "test_*.py" -v
+
       - name: Enforce test delta on parser/threshold/QC changes
         if: github.event_name == 'pull_request'
         run: python scripts/check_test_delta.py --base origin/${{ github.base_ref }}

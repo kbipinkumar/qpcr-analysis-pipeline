@@ -1,0 +1,56 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install package non-editably
+        run: pip install .
+
+      - name: Generate expected_release.json and release notes
+        run: |
+          python - <<'EOF'
+          import importlib.metadata
+          import json
+          from pathlib import Path
+          import qpcr_pipeline
+          from qpcr_pipeline.provenance import compute_source_hash
+
+          pkg_dir = Path(qpcr_pipeline.__file__).resolve().parent
+          tree_sha = compute_source_hash(pkg_dir)["tree_sha256"]
+          version = importlib.metadata.version("qpcr-analysis-pipeline")
+          payload = {"version": version, "tree_sha256": tree_sha, "allow_editable": False}
+          Path("expected_release.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+
+          notes = (
+              f"Release `{version}`\n\n"
+              f"- `tree_sha256`: `{tree_sha}`\n"
+              f"- Attach/copy `expected_release.json` into your `qpcr-analysis` skill folder "
+              f"(see `.agents/skills/qpcr-analysis/SETUP_NOTES.md`).\n"
+          )
+          Path("release_notes.md").write_text(notes, encoding="utf-8")
+          EOF
+
+      - name: Create GitHub Release with expected_release.json
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" expected_release.json \
+            --title "${GITHUB_REF_NAME}" \
+            --notes-file release_notes.md

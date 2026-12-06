@@ -13,3 +13,5 @@ example data/
 *.eds
 *.rdml
 qpcr_pipeline/_version.py
+.agents/skills/*/LOCAL_CONFIG.md
+.agents/skills/*/expected_release.json

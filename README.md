@@ -62,4 +62,15 @@ $env:QPCR_EXAMPLE_DATA_DIR = "C:\path\to\local\eds-dir"
 python -m pytest -v tests/test_real_data_optin.py
 ```
 
-Guard tests (`test_eds_characterisation.py`, `test_eds_blank_canary.py`, `test_eds_sentinel_propagation.py`, `test_eds_parameters_wired.py`, `test_no_fabricated_literals.py`, `test_eds_vendor_cq.py`, `test_docs_match_code.py`, `test_check_test_delta.py`) enforce anti-fabrication invariants, parameter wiring, and documentation consistency. GitHub Actions CI (`.github/workflows/tests.yml`) runs `pytest` and `scripts/check_test_delta.py` on pull requests, and `.github/CODEOWNERS` assigns review on core parser/QC/test files. Note: `CODEOWNERS` only takes effect when branch protection requiring code-owner review is enabled in GitHub repository settings (alongside CI checks; it cannot be enforced from the repo alone).
+Guard tests (`test_eds_characterisation.py`, `test_eds_blank_canary.py`, `test_eds_sentinel_propagation.py`, `test_eds_parameters_wired.py`, `test_no_fabricated_literals.py`, `test_eds_vendor_cq.py`, `test_docs_match_code.py`, `test_check_test_delta.py`) enforce anti-fabrication invariants, parameter wiring, and documentation consistency. GitHub Actions CI (`.github/workflows/tests.yml`) runs `pytest`, skill lint/unit tests, and `scripts/check_test_delta.py` on pull requests, and `.github/CODEOWNERS` assigns review on core parser/QC/test/skill files. Note: `CODEOWNERS` only takes effect when branch protection requiring code-owner review is enabled in GitHub repository settings (alongside CI checks; it cannot be enforced from the repo alone).
+
+## Agent Skills
+
+Two companion agent skills are shipped under `.agents/skills/`:
+- **`.agents/skills/qpcr-analysis/` (operator):** Runs the installed `qpcr_pipeline.cli` on `.eds`/`.rdml` files, verifies package integrity via `scripts/verify_unmodified.py`, and reports outputs without modifying code.
+- **`.agents/skills/qpcr-pipeline-dev/` (developer):** Guides code/test changes in the repository using `AGENTS.md` and `docs/formats.md`.
+
+### Using the Skills
+- **Repo-local discovery:** Cloning the repository exposes `.agents/skills/` automatically to Agents-spec tools.
+- **Pure-operator global install:** Copy `.agents/skills/qpcr-analysis/` into your global skills directory (e.g. `~/.agents/skills/qpcr-analysis/` or `~/.gemini/config/skills/qpcr-analysis/`) so you can run analyses from data folders without opening the dev repository.
+- **Local configuration (gitignored):** Copy `LOCAL_CONFIG.example.md` to `LOCAL_CONFIG.md` (and `expected_release.example.json` to `expected_release.json` in `qpcr-analysis/`) and fill in your venv Python path and release hash (or download `expected_release.json` from the corresponding GitHub Release). See `.agents/skills/qpcr-analysis/SETUP_NOTES.md` for full instructions.
