@@ -10,7 +10,15 @@ import zipfile
 import numpy as np
 
 from qpcr_pipeline.eds_params import DEFAULT_EDS_PARAMS, EdsAnalysisParams
-from qpcr_pipeline.eds_v1_parser import _epoch_ms_to_iso, _finalize_sources, _parse_eds_v1, _parse_num_series
+from qpcr_pipeline.eds_v1_heuristic import _compute_well_heuristic_cq, _compute_well_melt
+from qpcr_pipeline.eds_v1_parser import _epoch_ms_to_iso, _finalize_sources, _parse_eds_v1
+from qpcr_pipeline.eds_v1_vendor import (
+    _parse_float,
+    _parse_num_series,
+    _parse_v1_analysis_txt,
+    _parse_v1_melt_txt,
+    _summarize_cq_crosscheck,
+)
 from qpcr_pipeline.errors import InputError
 from qpcr_pipeline.thresholds import DEFAULT_THRESHOLDS, QCThresholds
 
@@ -57,6 +65,7 @@ def _parse_eds_v2(
     eds_path: Path,
     default_temp: Optional[float],
     thresholds: QCThresholds,
+    cq_source: str = "auto",
 ) -> Tuple[Dict, List[Dict]]:
     summary = json.loads(zf.read("summary.json"))
     run_sum = json.loads(zf.read("run/run_summary.json")) if "run/run_summary.json" in names else {}
@@ -112,6 +121,7 @@ def _parse_eds_v2(
         "bg_method": None,
         "cq_method": "Cq reported by instrument software",
         "cq_source": "vendor",
+        "cq_source_requested": cq_source,
         "thermal_protocol": thermal_protocol,
         "lid_temp_c": lid_temp_c,
         "sample_volume": sample_volume,
@@ -136,6 +146,7 @@ def _parse_eds_v2(
         "bg_method": "not_parsed",
         "cq_method": "derived:v2_analysis_result_json_cq",
         "cq_source": "file:primary/analysis_result.json#cq",
+        "cq_source_requested": "cli",
         "thermal_protocol": "file:setup/run_method.json#stages",
         "lid_temp_c": "file:setup/run_method.json#coverTemperature",
         "sample_volume": "file:setup/run_method.json#sampleVolume",
@@ -233,7 +244,7 @@ def parse_eds(
             )
         if "summary.json" not in names:
             raise ValueError(f"Unsupported .eds version in {eds_path.name}")
-        return _parse_eds_v2(zf, names, eds_path, default_temp=default_temp, thresholds=thresholds)
+        return _parse_eds_v2(zf, names, eds_path, default_temp=default_temp, thresholds=thresholds, cq_source=cq_source)
 
 
 __all__ = [
@@ -241,7 +252,13 @@ __all__ = [
     "EdsAnalysisParams",
     "derive_eds_n_cycles",
     "parse_eds",
+    "_compute_well_heuristic_cq",
+    "_compute_well_melt",
     "_epoch_ms_to_iso",
     "_parse_eds_v1",
+    "_parse_float",
     "_parse_num_series",
+    "_parse_v1_analysis_txt",
+    "_parse_v1_melt_txt",
+    "_summarize_cq_crosscheck",
 ]

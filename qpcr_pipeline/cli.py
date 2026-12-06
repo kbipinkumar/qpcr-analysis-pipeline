@@ -175,6 +175,7 @@ def _run(args: argparse.Namespace) -> None:
         }
 
         run_meta: Optional[dict] = None
+        cq_source_counts: Optional[Dict[str, int]] = None
 
         def _make_prov(status: str, files: List[Path], stale: List[str], err: Optional[dict] = None) -> dict:
             resolved_args["specificity"] = include_spec
@@ -198,6 +199,7 @@ def _run(args: argparse.Namespace) -> None:
                 timestamp_utc=start_ts,
                 analysis_params=asdict(DEFAULT_EDS_PARAMS) if in_path.suffix.lower() == ".eds" else None,
                 run_file_metadata_sources=run_meta.get("_sources") if run_meta else None,
+                cq_source_counts=cq_source_counts,
             )
 
         written_files: List[Path] = []
@@ -243,6 +245,11 @@ def _run(args: argparse.Namespace) -> None:
                 preflight_output_dirs(dirs, args.stage)
 
                 df_wells = pd.DataFrame([{k: v for k, v in w.items() if k not in ("cycs", "fls", "tmps", "dflt")} for w in wells_raw])
+                if wells_raw and "Cq_Source" in wells_raw[0]:
+                    cq_source_counts = {
+                        k: sum(1 for w in wells_raw if w.get("Cq_Source") == k)
+                        for k in sorted({w.get("Cq_Source") for w in wells_raw if w.get("Cq_Source")})
+                    }
                 df_wells["Cq_Rounded"] = df_wells["Cq"].round(2)
                 summary_df, qc_flags = build_summary_and_qc(df_wells, thresholds=DEFAULT_THRESHOLDS, n_cycles=n_cycles)
 

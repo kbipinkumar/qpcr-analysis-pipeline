@@ -161,14 +161,15 @@ def test_parse_eds_v1_xml_and_cli_pptx(tmp_path, monkeypatch):
     prov = json.loads((tmp_path / "10-01-2026 - V1 Run" / "provenance.json").read_text(encoding="utf-8"))
     assert prov["status"] == "complete"
     assert prov["run"]["operator"] == {"value": "LabUser", "source": "eds"}
-    assert prov["derived"] == {"n_cycles": 40, "delta_cq_bound_basis": "n_cycles"}
+    assert prov["derived"] == {"n_cycles": 40, "delta_cq_bound_basis": "n_cycles", "cq_source_counts": {"vendor": 2}}
     from dataclasses import asdict
     from qpcr_pipeline.eds_params import DEFAULT_EDS_PARAMS
     assert prov["analysis_params"] == asdict(DEFAULT_EDS_PARAMS)
     assert "run_file_metadata_sources" in prov["inputs"]
     assert prov["inputs"]["run_file_metadata_sources"]["experiment_id"] == "file:apldbio/sds/experiment.xml#Name"
     assert isinstance(prov["assumptions"], list)
-    assert "cq_method" in prov["assumptions"]
+    assert "cq_source_requested" in prov["assumptions"]
+    assert "cq_method" in prov["derived_fields"]
     assert "experiment_id" not in prov["assumptions"]
 
 

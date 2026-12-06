@@ -217,6 +217,7 @@ def build_provenance(
     timestamp_utc: Optional[str] = None,
     analysis_params: Optional[Dict[str, Any]] = None,
     run_file_metadata_sources: Optional[Dict[str, str]] = None,
+    cq_source_counts: Optional[Dict[str, int]] = None,
 ) -> Dict[str, Any]:
     """Assemble the schema_version=3 provenance dictionary."""
     out_resolved = out_root.resolve()
@@ -254,13 +255,25 @@ def build_provenance(
         inputs_out["run_file_metadata_sources"] = dict(run_file_metadata_sources)
         assumptions = sorted(
             k for k, src in run_file_metadata_sources.items()
-            if not str(src).startswith("file:") and src not in ("not_recorded", "not_parsed")
+            if src in ("cli", "design_doc")
+        )
+        derived_fields = sorted(
+            k for k, src in run_file_metadata_sources.items()
+            if str(src).startswith("derived:")
         )
     else:
         assumptions = []
+        derived_fields = []
+
+    derived_out: Dict[str, Any] = {
+        "n_cycles": n_cycles,
+        "delta_cq_bound_basis": "n_cycles" if n_cycles is not None else "undetermined_cq_default",
+    }
+    if cq_source_counts is not None:
+        derived_out["cq_source_counts"] = dict(cq_source_counts)
 
     prov = {
-        "schema_version": 3,
+        "schema_version": 4,
         "status": status,
         "error": error,
         "pipeline": pipeline_info,
@@ -274,10 +287,8 @@ def build_provenance(
         },
         "inputs": inputs_out,
         "assumptions": assumptions,
-        "derived": {
-            "n_cycles": n_cycles,
-            "delta_cq_bound_basis": "n_cycles" if n_cycles is not None else "undetermined_cq_default",
-        },
+        "derived_fields": derived_fields,
+        "derived": derived_out,
         "thresholds": asdict(thresholds),
         "warnings": warnings_out,
         "stale_files": list(stale_files),

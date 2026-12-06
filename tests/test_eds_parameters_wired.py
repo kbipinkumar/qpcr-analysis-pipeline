@@ -37,16 +37,21 @@ def test_v1_melt_window_wired(tmp_path):
 
 
 def test_all_eds_analysis_params_referenced_in_v1_parser():
-    src = Path("qpcr_pipeline/eds_v1_parser.py").read_text(encoding="utf-8")
-    tree = ast.parse(src)
-    attr_refs = {
-        node.attr
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "params"
-    }
+    attr_refs = set()
+    for p in (
+        Path("qpcr_pipeline/eds_v1_parser.py"),
+        Path("qpcr_pipeline/eds_v1_vendor.py"),
+        Path("qpcr_pipeline/eds_v1_heuristic.py"),
+    ):
+        tree = ast.parse(p.read_text(encoding="utf-8"))
+        attr_refs.update(
+            node.attr
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "params"
+        )
     expected = {f.name for f in fields(EdsAnalysisParams)}
     missing = expected - attr_refs
-    assert not missing, f"Dead EdsAnalysisParams fields not read in eds_v1_parser.py: {missing}"
+    assert not missing, f"Dead EdsAnalysisParams fields not read in v1 parser modules: {missing}"
 
 
 def test_eds_analysis_params_affect_outputs(tmp_path):

@@ -129,3 +129,57 @@ def test_v1_vendor_exact_match_only_and_mismatch_handling(tmp_path, caplog):
     # In vendor mode, missing exact match must raise InputError
     with pytest.raises(InputError, match="A1"):
         parse_eds(eds, cq_source="vendor")
+
+    # Effective cq_source is "mixed" when some wells use vendor and some use heuristic
+    assert meta["cq_source"] == "mixed"
+    assert meta["cq_source_requested"] == "auto"
+
+
+def test_v1_vendor_ct_located_by_header_and_missing_header_handled(tmp_path, caplog, monkeypatch):
+    eds = write_synthetic_eds_v1_mc(tmp_path / "10-01-2026 - HeaderCt.eds")
+    _add_v1_vendor_analysis(eds, final_flag="true", vendor_cqs=(21.11, 22.22, 23.33))
+
+    # Move Ct column from position 4 to position 5 by inserting an extra column before Ct
+    with zipfile.ZipFile(eds, "r") as zin:
+        items = {n: zin.read(n) for n in zin.namelist()}
+    lines = items["apldbio/sds/analysis_result.txt"].decode("utf-8").splitlines()
+    shifted = []
+    for ln in lines:
+        parts = ln.split("\t")
+        if parts[0].strip() == "Well":
+            parts.insert(4, "ExtraCol")
+        elif parts[0].strip().isdigit():
+            parts.insert(4, "ignored")
+        shifted.append("\t".join(parts))
+    items["apldbio/sds/analysis_result.txt"] = ("\n".join(shifted) + "\n").encode("utf-8")
+    with zipfile.ZipFile(eds, "w") as zout:
+        for k, v in items.items():
+            zout.writestr(k, v)
+
+    meta_ok, wells_ok = parse_eds(eds, cq_source="vendor")
+    assert meta_ok["cq_source"] == "vendor"
+    assert meta_ok["cq_source_requested"] == "vendor"
+    assert wells_ok[0]["Cq"] == pytest.approx(21.11)
+
+    # Now remove the header row completely -> warning + heuristic in auto, InputError in vendor
+    no_hdr_lines = [ln for ln in shifted if not ln.startswith("Well\t")]
+    items["apldbio/sds/analysis_result.txt"] = ("\n".join(no_hdr_lines) + "\n").encode("utf-8")
+    with zipfile.ZipFile(eds, "w") as zout:
+        for k, v in items.items():
+            zout.writestr(k, v)
+
+    with caplog.at_level(logging.WARNING, logger="qpcr_pipeline"):
+        meta_nh, wells_nh = parse_eds(eds, cq_source="auto")
+    assert meta_nh["cq_source"] == "heuristic"
+    assert meta_nh["cq_source_requested"] == "auto"
+    assert all(w["Cq_Source"] == "heuristic" for w in wells_nh)
+    assert any("Header row with 'Ct' column missing" in m for m in caplog.messages)
+
+    with pytest.raises(InputError):
+        parse_eds(eds, cq_source="vendor")
+
+    # End-to-end CLI provenance records derived.cq_source_counts
+    monkeypatch.setattr("sys.argv", ["qpcr-analyze", str(eds), "--stage", "analyze"])
+    cli.main()
+    prov = json.loads((tmp_path / "10-01-2026 - HeaderCt" / "provenance.json").read_text(encoding="utf-8"))
+    assert prov["derived"]["cq_source_counts"] == {"heuristic": 3}

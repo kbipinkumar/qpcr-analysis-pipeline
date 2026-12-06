@@ -7,6 +7,8 @@ import re
 PARSER_FILES = [
     Path("qpcr_pipeline/eds_parser.py"),
     Path("qpcr_pipeline/eds_v1_parser.py"),
+    Path("qpcr_pipeline/eds_v1_vendor.py"),
+    Path("qpcr_pipeline/eds_v1_heuristic.py"),
 ]
 ALL_EDS_FILES = PARSER_FILES + [Path("qpcr_pipeline/eds_params.py")]
 
@@ -56,7 +58,7 @@ def test_r1_no_unreviewed_numeric_constants():
 
 
 def test_r2_no_bare_constants_in_meta_dict():
-    allowed_meta_keys = {"source_type", "eds_spec_version", "cq_method"}
+    allowed_meta_keys = {"source_type", "eds_spec_version", "cq_method", "cq_source"}
     for path in PARSER_FILES:
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         for node in ast.walk(tree):

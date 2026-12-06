@@ -30,7 +30,7 @@ def test_end_to_end_provenance_and_stale_detection(tmp_path, monkeypatch):
     assert prov_path.exists()
     prov = json.loads(prov_path.read_text(encoding="utf-8"))
 
-    assert prov["schema_version"] == 3
+    assert prov["schema_version"] == 4
     assert prov["status"] == "complete"
     assert prov["error"] is None
     assert prov["pipeline"]["name"] == "qpcr-analysis-pipeline"
@@ -149,7 +149,7 @@ def test_old_provenance_replaced_and_marked_failed_on_midrun_error(tmp_path, mon
 
     prov = json.loads(prov_path.read_text(encoding="utf-8"))
     assert "stale" not in prov
-    assert prov["schema_version"] == 3
+    assert prov["schema_version"] == 4
     assert prov["status"] == "failed"
     assert prov["error"] == {"type": "RuntimeError", "message": "plot failure"}
     # CSVs written before plot failure are recorded
@@ -311,3 +311,36 @@ def test_dirty_tree_emits_provenance_warning(tmp_path, monkeypatch):
     cli.main()
     prov = json.loads((tmp_path / "15-01-2026 - Dirty Warn" / "provenance.json").read_text(encoding="utf-8"))
     assert any("dirty git working tree" in w for w in prov["warnings"])
+
+
+def test_provenance_assumptions_vs_derived_fields_and_cq_source_counts(tmp_path):
+    from qpcr_pipeline.provenance import build_provenance, get_environment_info
+
+    prov = build_provenance(
+        pipeline_info={"name": "qpcr-analysis-pipeline", "version": "0.1.0", "git_commit": None, "git_dirty": None, "git_reason": "test"},
+        environment_info=get_environment_info(False),
+        argv=["qpcr-analyze"],
+        resolved_args={},
+        stage="analyze",
+        operator="Tester",
+        operator_source="cli",
+        inputs={},
+        warnings=[],
+        stale_files=[],
+        out_root=tmp_path,
+        written_files=[],
+        run_file_metadata_sources={
+            "experiment_id": "file:summary.json#experimentName",
+            "annealing_temp_c": "cli",
+            "cq_source_requested": "cli",
+            "plate_format": "derived:Rows*Columns",
+            "cq_source": "derived:well_cq_sources",
+            "instrument_serial": "not_parsed",
+            "lid_temp_c": "not_recorded",
+        },
+        cq_source_counts={"vendor": 2, "heuristic": 1},
+    )
+    assert prov["schema_version"] == 4
+    assert prov["assumptions"] == ["annealing_temp_c", "cq_source_requested"]
+    assert prov["derived_fields"] == ["cq_source", "plate_format"]
+    assert prov["derived"]["cq_source_counts"] == {"vendor": 2, "heuristic": 1}
