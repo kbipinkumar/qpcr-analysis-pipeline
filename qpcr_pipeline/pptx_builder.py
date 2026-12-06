@@ -78,7 +78,8 @@ def build_pptx(
             for sldId in list(prs.slides._sldIdLst):
                 prs.part.drop_rel(sldId.rId)
                 prs.slides._sldIdLst.remove(sldId)
-            layout = prs.slide_layouts[0]
+            blank_candidates = [l for l in prs.slide_layouts if "blank" in l.name.lower()]
+            layout = blank_candidates[0] if blank_candidates else prs.slide_layouts[0]
         except (PackageNotFoundError, zipfile.BadZipFile, KeyError, IndexError, OSError, ValueError) as exc:
             logger.warning("Could not load PowerPoint template '%s' (%s); using blank 16:9 deck.", template_pptx, exc)
             prs = Presentation()
