@@ -260,6 +260,20 @@ def _parse_eds_v2(
             else:
                 tm_peak = np.nan
 
+            raw_flags = amp.get("flags")
+            flag_parts: List[str] = []
+            if isinstance(raw_flags, list):
+                flag_parts.extend(str(f) for f in raw_flags if f is not None and str(f).strip())
+            elif raw_flags is not None and str(raw_flags).strip():
+                flag_parts.append(str(raw_flags).strip())
+            if rr.get("curveQCFailed"):
+                flag_parts.append("curveQCFailed")
+            qc_issues = rr.get("resultQCIssues")
+            if isinstance(qc_issues, list):
+                flag_parts.extend(str(x) for x in qc_issues if x is not None and str(x).strip())
+            elif qc_issues is not None and str(qc_issues).strip():
+                flag_parts.append(str(qc_issues).strip())
+
             wells.append({
                 "Reaction_ID": idx + 1,
                 "Well": well,
@@ -273,6 +287,10 @@ def _parse_eds_v2(
                 "Cq_Adj": thresholds.undetermined_cq if np.isnan(cq) else cq,
                 "Cq_Source": "vendor",
                 "Amplified": not np.isnan(cq),
+                "Vendor_Amp_Status": str(amp.get("ampStatus") or "").strip() or None,
+                "Vendor_Omitted": bool(rr.get("omitted")),
+                "Vendor_Flags": ", ".join(flag_parts) if flag_parts else None,
+                "Vendor_Task": str(rr.get("task") or "").strip() or None,
                 "Max_RFU": float(np.max(drn)) if len(drn) else np.nan,
                 "End_RFU": float(drn[-1]) if len(drn) else np.nan,
                 "Min_RFU": float(np.min(drn)) if len(drn) else np.nan,

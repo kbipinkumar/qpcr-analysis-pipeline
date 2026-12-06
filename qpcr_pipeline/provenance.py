@@ -218,6 +218,7 @@ def build_provenance(
     analysis_params: Optional[Dict[str, Any]] = None,
     run_file_metadata_sources: Optional[Dict[str, str]] = None,
     cq_source_counts: Optional[Dict[str, int]] = None,
+    omitted_wells_excluded: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Assemble the schema_version=3 provenance dictionary."""
     out_resolved = out_root.resolve()
@@ -271,6 +272,8 @@ def build_provenance(
     }
     if cq_source_counts is not None:
         derived_out["cq_source_counts"] = dict(cq_source_counts)
+    if omitted_wells_excluded is not None:
+        derived_out["omitted_wells_excluded"] = int(omitted_wells_excluded)
 
     prov = {
         "schema_version": 4,

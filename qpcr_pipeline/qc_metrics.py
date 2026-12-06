@@ -88,11 +88,15 @@ def build_summary_and_qc(
     rows = []
     qc_flags = []
 
-    oligos = list(dict.fromkeys(df["Oligo_Combination"]))
-    samples = list(dict.fromkeys(df["Template"]))
+    omitted_mask = df["Vendor_Omitted"].fillna(False).astype(bool) if "Vendor_Omitted" in df.columns else pd.Series(False, index=df.index)
+    omitted_wells = df.loc[omitted_mask, "Well"].tolist()
+    stats_df = df.loc[~omitted_mask]
+
+    oligos = list(dict.fromkeys(stats_df["Oligo_Combination"]))
+    samples = list(dict.fromkeys(stats_df["Template"]))
 
     for oligo in oligos:
-        sub_o = df[df["Oligo_Combination"] == oligo]
+        sub_o = stats_df[stats_df["Oligo_Combination"] == oligo]
         for temp in unique_temps_sorted(sub_o["Annealing_Temp_C"]):
             if pd.isna(temp):
                 sub_t = sub_o[sub_o["Annealing_Temp_C"].isna()]
@@ -199,5 +203,49 @@ def build_summary_and_qc(
                     "Delta_Cq_Reference": dcq_ref,
                     "Specificity_Assessment": spec,
                 })
+
+    if omitted_wells:
+        qc_flags.append({
+            "Oligo": "Run-level",
+            "Temp": "—",
+            "Template": "All",
+            "Flag": f"Omitted in instrument software (excluded from summary stats): {', '.join(omitted_wells)}",
+        })
+    if "Vendor_Amp_Status" in df.columns:
+        amp_no_cq = df.loc[
+            (df["Vendor_Amp_Status"].fillna("").astype(str).str.upper() == "AMP") & (df["Cq"].isna()),
+            "Well",
+        ].tolist()
+        if amp_no_cq:
+            qc_flags.append({
+                "Oligo": "Run-level", "Temp": "—", "Template": "All",
+                "Flag": f"Vendor ampStatus=AMP with no Cq: {', '.join(amp_no_cq)}",
+            })
+        inc_with_cq = df.loc[
+            (df["Vendor_Amp_Status"].fillna("").astype(str).str.upper() == "INCONCLUSIVE") & (df["Cq"].notna()),
+            "Well",
+        ].tolist()
+        if inc_with_cq:
+            qc_flags.append({
+                "Oligo": "Run-level", "Temp": "—", "Template": "All",
+                "Flag": f"Vendor ampStatus=INCONCLUSIVE with Cq: {', '.join(inc_with_cq)}",
+            })
+    if "Bubble_Found" in df.columns:
+        bubble_wells = df.loc[df["Bubble_Found"].fillna(False).astype(bool), "Well"].tolist()
+        if bubble_wells:
+            qc_flags.append({
+                "Oligo": "Run-level", "Temp": "—", "Template": "All",
+                "Flag": f"Bubble detected (bubbleFound=true): {', '.join(bubble_wells)}",
+            })
+    if "Vendor_Task" in df.columns:
+        ntc_cq = df.loc[
+            (df["Vendor_Task"].fillna("").astype(str).str.upper() == "NTC") & (df["Cq"].notna()),
+            "Well",
+        ].tolist()
+        if ntc_cq:
+            qc_flags.append({
+                "Oligo": "Run-level", "Temp": "—", "Template": "NTC",
+                "Flag": f"NTC well with Cq (contamination candidate): {', '.join(ntc_cq)}",
+            })
 
     return pd.DataFrame(rows), qc_flags

@@ -351,7 +351,8 @@ def build_pptx(
             c = qtbl.cell(0, j); c.fill.solid(); c.fill.fore_color.rgb = RGB_HDR; c.vertical_anchor = MSO_ANCHOR.MIDDLE
             p = c.text_frame.paragraphs[0]; p.text = h; p.font.bold = True; p.font.size = Pt(9.5); p.font.color.rgb = RGB_WHITE
         for i, q in enumerate(show_flags, start=1):
-            for j, val in enumerate([q["Oligo"], f"{q['Temp']} °C", q["Template"], q["Flag"]]):
+            t_disp = "—" if q["Temp"] in (None, "—") else f"{q['Temp']} °C"
+            for j, val in enumerate([q["Oligo"], t_disp, q["Template"], q["Flag"]]):
                 c = qtbl.cell(i, j); c.fill.solid(); c.fill.fore_color.rgb = AMBER_BG if j == 3 else (RGB_ALT_ROW if i % 2 == 0 else RGB_WHITE)
                 c.vertical_anchor = MSO_ANCHOR.MIDDLE
                 p = c.text_frame.paragraphs[0]; p.text = str(val); p.font.size = Pt(8.0); p.font.color.rgb = RGB_DARK

@@ -221,3 +221,95 @@ def test_rdml_derives_n_cycles_from_fixture(tmp_path):
     rdml = write_minimal_rdml(tmp_path / "15-01-2026 - Cycles.rdml")
     meta, _ = parse_rdml(rdml)
     assert meta["n_cycles"] == 5
+
+
+def test_v2_vendor_qc_flags_and_omitted_exclusion(tmp_path, monkeypatch):
+    import json
+    import zipfile
+    import pandas as pd
+    from qpcr_pipeline import cli
+    from qpcr_pipeline.eds_parser import parse_eds
+
+    eds = tmp_path / "10-01-2026 - VendorQC.eds"
+    with zipfile.ZipFile(eds, "w") as zf:
+        zf.writestr("summary.json", json.dumps({"name": "VQC", "blockType": "BLOCK_96W"}))
+        zf.writestr("setup/plate_setup.json", json.dumps({
+            "blockType": "BLOCK_96W",
+            "wells": [
+                {"index": 0, "sampleName": "SampleA"},
+                {"index": 1, "sampleName": "SampleA"},
+                {"index": 2, "sampleName": "SampleB"},
+                {"index": 3, "sampleName": "SampleC"},
+                {"index": 4, "sampleName": "NTC_Sample"},
+            ],
+        }))
+        zf.writestr("primary/multicomponent_data.json", json.dumps({
+            "wellData": [
+                {"wellIndex": 0, "bubbleFound": False},
+                {"wellIndex": 1, "bubbleFound": True},
+            ]
+        }))
+        zf.writestr("primary/analysis_result.json", json.dumps({
+            "wellResults": [
+                # Well 0 (A1): normal amplified SampleA, Cq=20.0
+                {"wellIndex": 0, "reactionResults": [{
+                    "targetName": "T1", "task": "UNKNOWN", "omitted": False,
+                    "amplificationResult": {"cq": 20.0, "ampStatus": "AMP", "flags": [], "deltaRn": [0.1] * 40},
+                    "meltResult": {"derivativeRnTemperatures": [80.0], "derivativeRn": [10.0], "peaks": [{"temperature": 80.0, "percentage": 100.0}]},
+                }]},
+                # Well 1 (A2): omitted=true SampleA, Cq=30.0 (must stay in CSV, excluded from summary stats) + bubbleFound=true
+                {"wellIndex": 1, "reactionResults": [{
+                    "targetName": "T1", "task": "UNKNOWN", "omitted": True,
+                    "amplificationResult": {"cq": 30.0, "ampStatus": "AMP", "flags": ["EXP_FLAG"], "deltaRn": [0.1] * 40},
+                    "meltResult": {"derivativeRnTemperatures": [85.0], "derivativeRn": [10.0], "peaks": [{"temperature": 85.0, "percentage": 100.0}]},
+                }]},
+                # Well 2 (A3): AMP with no Cq (cq=-1.0)
+                {"wellIndex": 2, "reactionResults": [{
+                    "targetName": "T1", "task": "UNKNOWN", "omitted": False,
+                    "amplificationResult": {"cq": -1.0, "ampStatus": "AMP", "flags": [], "deltaRn": [0.01] * 40},
+                    "meltResult": {},
+                }]},
+                # Well 3 (A4): INCONCLUSIVE with Cq (cq=33.0)
+                {"wellIndex": 3, "reactionResults": [{
+                    "targetName": "T1", "task": "UNKNOWN", "omitted": False,
+                    "amplificationResult": {"cq": 33.0, "ampStatus": "INCONCLUSIVE", "flags": [], "deltaRn": [0.1] * 40},
+                    "meltResult": {"derivativeRnTemperatures": [81.0], "derivativeRn": [10.0], "peaks": [{"temperature": 81.0, "percentage": 100.0}]},
+                }]},
+                # Well 4 (A5): NTC with Cq (cq=34.0)
+                {"wellIndex": 4, "reactionResults": [{
+                    "targetName": "T1", "task": "NTC", "omitted": False,
+                    "amplificationResult": {"cq": 34.0, "ampStatus": "AMP", "flags": [], "deltaRn": [0.1] * 40},
+                    "meltResult": {"derivativeRnTemperatures": [81.0], "derivativeRn": [10.0], "peaks": [{"temperature": 81.0, "percentage": 100.0}]},
+                }]},
+            ]
+        }))
+
+    _, wells = parse_eds(eds)
+    # Amplified values are unchanged by vendor QC flags
+    assert [w["Amplified"] for w in wells] == [True, True, False, True, True]
+    assert wells[1]["Vendor_Omitted"] is True
+    assert wells[1]["Vendor_Flags"] == "EXP_FLAG"
+
+    monkeypatch.setattr("sys.argv", ["qpcr-analyze", str(eds), "--stage", "reports"])
+    cli.main()
+    out_dir = tmp_path / "10-01-2026 - VendorQC_eds"
+    wells_csv = pd.read_csv(out_dir / "csv" / "10-01-2026 - VendorQC.csv")
+    assert {"Vendor_Amp_Status", "Vendor_Omitted", "Vendor_Flags", "Vendor_Task"}.issubset(wells_csv.columns)
+    assert len(wells_csv) == 5  # omitted well A2 remains in CSV
+
+    summary_csv = pd.read_csv(out_dir / "csv" / "10-01-2026 - VendorQC_summary.csv")
+    row_a = summary_csv[summary_csv["Template"] == "SampleA"].iloc[0]
+    assert row_a["Replicates_Amplified"] == "1/1"  # A2 omitted -> only A1 counted
+    assert row_a["Mean_Cq"] == pytest.approx(20.0)
+    assert row_a["Mean_Tm_C"] == pytest.approx(80.0)
+
+    flags_json = json.loads((out_dir / "csv" / "10-01-2026 - VendorQC_qc_flags.json").read_text(encoding="utf-8"))
+    flag_texts = "\n".join(f["Flag"] for f in flags_json)
+    assert "Omitted in instrument software" in flag_texts and "A2" in flag_texts
+    assert "ampStatus=AMP with no Cq" in flag_texts and "A3" in flag_texts
+    assert "ampStatus=INCONCLUSIVE with Cq" in flag_texts and "A4" in flag_texts
+    assert "bubbleFound=true" in flag_texts and "A2" in flag_texts
+    assert "NTC well with Cq" in flag_texts and "A5" in flag_texts
+
+    prov = json.loads((out_dir / "provenance.json").read_text(encoding="utf-8"))
+    assert prov["derived"]["omitted_wells_excluded"] == 1

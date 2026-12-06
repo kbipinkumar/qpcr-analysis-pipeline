@@ -190,7 +190,8 @@ def build_markdown(
             "| :--- | :---: | :--- | :--- |",
         ])
         for q in qc_flags:
-            lines.append(f"| {q['Oligo']} | {q['Temp']} °C | {q['Template']} | {q['Flag']} |")
+            t_disp = "—" if q["Temp"] in (None, "—") else f"{q['Temp']} °C"
+            lines.append(f"| {q['Oligo']} | {t_disp} | {q['Template']} | {q['Flag']} |")
 
     if provenance_footer:
         lines.extend(["", "---", "", f"*{provenance_footer}*"])
@@ -286,7 +287,7 @@ def build_latex_and_pdf(
     qc_table = ""
     if qc_flags:
         qc_rows = [
-            f"{tex_escape(q['Oligo'])} & {q['Temp']} $^\\circ$C & {tex_escape(q['Template'])} & {tex_escape(q['Flag'])} \\\\"
+            f"{tex_escape(q['Oligo'])} & {('---' if q['Temp'] in (None, '—') else str(q['Temp']) + r' $^\circ$C')} & {tex_escape(q['Template'])} & {tex_escape(q['Flag'])} \\\\"
             for q in qc_flags
         ]
         qc_table = (

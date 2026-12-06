@@ -178,6 +178,7 @@ def _run(args: argparse.Namespace) -> None:
 
         run_meta: Optional[dict] = None
         cq_source_counts: Optional[Dict[str, int]] = None
+        omitted_wells_excluded: Optional[int] = None
 
         def _make_prov(status: str, files: List[Path], stale: List[str], err: Optional[dict] = None) -> dict:
             resolved_args["specificity"] = include_spec
@@ -202,6 +203,7 @@ def _run(args: argparse.Namespace) -> None:
                 analysis_params=asdict(DEFAULT_EDS_PARAMS) if in_path.suffix.lower() == ".eds" else None,
                 run_file_metadata_sources=run_meta.get("_sources") if run_meta else None,
                 cq_source_counts=cq_source_counts,
+                omitted_wells_excluded=omitted_wells_excluded,
             )
 
         written_files: List[Path] = []
@@ -252,6 +254,8 @@ def _run(args: argparse.Namespace) -> None:
                         k: sum(1 for w in wells_raw if w.get("Cq_Source") == k)
                         for k in sorted({w.get("Cq_Source") for w in wells_raw if w.get("Cq_Source")})
                     }
+                if "Vendor_Omitted" in df_wells.columns:
+                    omitted_wells_excluded = int(df_wells["Vendor_Omitted"].fillna(False).astype(bool).sum())
                 df_wells["Cq_Rounded"] = df_wells["Cq"].round(2)
                 summary_df, qc_flags = build_summary_and_qc(df_wells, thresholds=DEFAULT_THRESHOLDS, n_cycles=n_cycles)
 
