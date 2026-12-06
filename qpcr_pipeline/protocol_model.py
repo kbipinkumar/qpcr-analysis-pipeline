@@ -1,0 +1,184 @@
+"""Normalized thermal cycling protocol model across EDS v2, EDS v1, and RDML."""
+
+from dataclasses import dataclass, field
+import json
+import logging
+from pathlib import Path
+from typing import List, Optional, Tuple
+import xml.etree.ElementTree as ET
+import zipfile
+
+import numpy as np
+
+logger = logging.getLogger("qpcr_pipeline")
+
+
+@dataclass
+class ProtocolStep:
+    temperature: Optional[float] = None
+    duration_s: Optional[float] = None
+    ramp_rate: Optional[float] = None
+    collects: bool = False
+    melt: bool = False
+    gradient: Optional[Tuple[float, float]] = None
+
+
+@dataclass
+class ProtocolStage:
+    name: str
+    repeat: int = 1
+    steps: List[ProtocolStep] = field(default_factory=list)
+
+
+@dataclass
+class ProtocolModel:
+    lid_temp_c: Optional[str] = None
+    stages: List[ProtocolStage] = field(default_factory=list)
+
+
+def _opt_float(val) -> Optional[float]:
+    if val is None or isinstance(val, bool):
+        return None
+    try:
+        num = float(str(val).strip())
+        return num if np.isfinite(num) else None
+    except ValueError:
+        return None
+
+
+def _extract_v2_protocol(zf: zipfile.ZipFile, names: set[str]) -> ProtocolModel:
+    if "setup/run_method.json" not in names:
+        return ProtocolModel()
+    rm = json.loads(zf.read("setup/run_method.json"))
+    lid = str(rm.get("coverTemperature")).strip() if rm.get("coverTemperature") is not None else None
+    stages: List[ProtocolStage] = []
+    for st in rm.get("stages") or []:
+        if not isinstance(st, dict):
+            continue
+        rep_raw = st.get("repeat")
+        rep = int(rep_raw) if isinstance(rep_raw, int) and rep_raw > 0 else 1
+        steps: List[ProtocolStep] = []
+        has_melt = False
+        has_quant = False
+        for step in st.get("steps") or []:
+            if not isinstance(step, dict):
+                continue
+            ramp = step.get("ramp") if isinstance(step.get("ramp"), dict) else {}
+            hold = step.get("hold") if isinstance(step.get("hold"), dict) else {}
+            h_cp = hold.get("collectionProfile") if isinstance(hold.get("collectionProfile"), dict) else {}
+            r_cp = ramp.get("collectionProfile") if isinstance(ramp.get("collectionProfile"), dict) else {}
+            is_quant = str(h_cp.get("processing") or "").strip().upper() == "QUANT"
+            is_melt = str(r_cp.get("collectionMode") or "").strip().upper() == "CONTINUOUS"
+            has_quant = has_quant or is_quant
+            has_melt = has_melt or is_melt
+            steps.append(ProtocolStep(
+                temperature=_opt_float(ramp.get("temperature")),
+                duration_s=_opt_float(hold.get("duration")),
+                ramp_rate=_opt_float(ramp.get("rate")),
+                collects=is_quant or is_melt,
+                melt=is_melt,
+            ))
+        stype = str(st.get("type") or "").strip() or ("MELT" if has_melt else ("PCR" if has_quant else "STAGE"))
+        stages.append(ProtocolStage(name=stype, repeat=rep, steps=steps))
+    return ProtocolModel(lid_temp_c=lid, stages=stages)
+
+
+def _extract_v1_protocol(zf: zipfile.ZipFile, names: set[str]) -> ProtocolModel:
+    if "apldbio/sds/tcprotocol.xml" not in names:
+        return ProtocolModel()
+    tc = ET.fromstring(zf.read("apldbio/sds/tcprotocol.xml"))
+    lid = (tc.findtext("CoverTemperature") or "").strip() or None
+    stages: List[ProtocolStage] = []
+    for st in tc.findall("TCStage"):
+        flag = (st.findtext("StageFlag") or "").strip() or "STAGE"
+        reps_raw = (st.findtext("NumOfRepetitions") or "").strip()
+        rep = int(reps_raw) if reps_raw.isdigit() and int(reps_raw) > 0 else 1
+        steps: List[ProtocolStep] = []
+        for sp in st.findall("TCStep"):
+            steps.append(ProtocolStep(
+                temperature=_opt_float(sp.findtext("Temperature")),
+                duration_s=_opt_float(sp.findtext("HoldTime")),
+                ramp_rate=_opt_float(sp.findtext("RampRate")),
+                collects=(sp.findtext("CollectionFlag") or "").strip() == "1",
+                melt=False,
+            ))
+        stages.append(ProtocolStage(name=flag, repeat=rep, steps=steps))
+    return ProtocolModel(lid_temp_c=lid, stages=stages)
+
+
+def _extract_rdml_protocol(zf: zipfile.ZipFile, names: set[str]) -> ProtocolModel:
+    xml_name = [n for n in names if n.endswith(".xml")][0]
+    root = ET.fromstring(zf.read(xml_name))
+    ns = "{http://www.rdml.org}"
+    tcc = root.find(f"{ns}thermalCyclingConditions")
+    if tcc is None:
+        return ProtocolModel()
+    lid_el = tcc.find(f"{ns}lidTemperature")
+    lid = (lid_el.text or "").strip() if lid_el is not None else None
+    lid = lid or None
+
+    raw_items: List[Tuple[str, object]] = []
+    for idx, st in enumerate(tcc.findall(f"{ns}step"), start=1):
+        nr_el = st.find(f"{ns}nr")
+        nr = int(nr_el.text.strip()) if (nr_el is not None and (nr_el.text or "").strip().isdigit()) else idx
+        loop_el = st.find(f"{ns}loop")
+        if loop_el is not None:
+            goto_txt = (loop_el.findtext(f"{ns}goto") or "").strip()
+            rep_txt = (loop_el.findtext(f"{ns}repeat") or "").strip()
+            goto_nr = int(goto_txt) if goto_txt.isdigit() else 1
+            rep = int(rep_txt) if rep_txt.isdigit() and int(rep_txt) > 0 else 1
+            raw_items.append(("loop", (nr, goto_nr, rep)))
+            continue
+        grad_el = st.find(f"{ns}gradient")
+        if grad_el is not None:
+            hi = _opt_float(grad_el.findtext(f"{ns}highTemperature"))
+            lo = _opt_float(grad_el.findtext(f"{ns}lowTemperature"))
+            dur = _opt_float(grad_el.findtext(f"{ns}duration"))
+            step = ProtocolStep(
+                duration_s=dur,
+                gradient=(lo, hi) if (lo is not None and hi is not None) else None,
+            )
+            raw_items.append(("step", (nr, step)))
+            continue
+        t_el = st.find(f"{ns}temperature")
+        if t_el is not None:
+            measure = (t_el.findtext(f"{ns}measure") or "").strip().lower()
+            step = ProtocolStep(
+                temperature=_opt_float(t_el.findtext(f"{ns}temperature")),
+                duration_s=_opt_float(t_el.findtext(f"{ns}duration")),
+                ramp_rate=_opt_float(t_el.findtext(f"{ns}ramp")),
+                collects=measure in ("real time", "meltcurve"),
+                melt=measure == "meltcurve",
+            )
+            raw_items.append(("step", (nr, step)))
+
+    stages: List[ProtocolStage] = []
+    pending: List[Tuple[int, ProtocolStep]] = []
+    for kind, payload in raw_items:
+        if kind == "step":
+            pending.append(payload)  # type: ignore[arg-type]
+        else:
+            _, goto_nr, rep = payload  # type: ignore[misc]
+            pre = [s for nr_s, s in pending if nr_s < goto_nr]
+            loop_steps = [s for nr_s, s in pending if nr_s >= goto_nr]
+            if pre:
+                stages.append(ProtocolStage(name="HOLD", repeat=1, steps=pre))
+            if loop_steps:
+                stages.append(ProtocolStage(name="CYCLING", repeat=rep, steps=loop_steps))
+            pending = []
+    if pending:
+        stages.append(ProtocolStage(name="STAGE", repeat=1, steps=[s for _, s in pending]))
+    return ProtocolModel(lid_temp_c=lid, stages=stages)
+
+
+def extract_protocol_model(run_file: Path) -> ProtocolModel:
+    """Extract normalized ProtocolModel from an .eds (v1/v2) or .rdml file."""
+    with zipfile.ZipFile(run_file, "r") as zf:
+        names = set(zf.namelist())
+        if run_file.suffix.lower() == ".rdml":
+            return _extract_rdml_protocol(zf, names)
+        if "apldbio/sds/experiment.xml" in names:
+            return _extract_v1_protocol(zf, names)
+        if "summary.json" in names:
+            return _extract_v2_protocol(zf, names)
+    return ProtocolModel()

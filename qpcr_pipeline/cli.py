@@ -15,12 +15,14 @@ import pandas as pd
 from qpcr_pipeline.classification import ClassificationParams, classify_summary
 from qpcr_pipeline.control_chart import plot_control_summary
 from qpcr_pipeline.control_roles import apply_cli_control_overrides
+from qpcr_pipeline.cycle_diagram import plot_cycle_diagram
 from qpcr_pipeline.design_parser import parse_md_design, parse_run_name, parse_xlsx_recipe
 from qpcr_pipeline.eds_params import DEFAULT_EDS_PARAMS
 from qpcr_pipeline.eds_parser import parse_eds
 from qpcr_pipeline.errors import InputError
 from qpcr_pipeline.io_utils import atomic_write_text, preflight_output_dirs
 from qpcr_pipeline.layout_params import DEFAULT_LAYOUT_PARAMS
+from qpcr_pipeline.protocol_model import extract_protocol_model
 from qpcr_pipeline.plotting import get_sample_color_map, plot_cq_comparison, plot_oligo_combined
 from qpcr_pipeline.pptx_builder import build_pptx
 from qpcr_pipeline.provenance import (
@@ -189,6 +191,7 @@ def _run(args: argparse.Namespace) -> None:
             "classify": bool(getattr(args, "classify", False)),
             "low_rox_fraction": getattr(args, "low_rox_fraction", None),
             "control_chart": bool(getattr(args, "control_chart", False)),
+            "cycle_diagram": bool(getattr(args, "cycle_diagram", False)),
         }
 
         run_meta: Optional[dict] = None
@@ -303,6 +306,7 @@ def _run(args: argparse.Namespace) -> None:
                 color_map = get_sample_color_map(samples)
 
                 control_chart_pngs: List[Path] = []
+                cycle_diagram_png: Optional[Path] = None
                 if args.stage in ("all", "plots", "reports", "pptx"):
                     current_target = dirs["png"] / f"{base_name} - Cq_Comparison.png"
                     cq_png = plot_cq_comparison(summary_df, dirs["png"], dirs["svg"], base_name, color_map, thresholds=DEFAULT_THRESHOLDS)
@@ -316,6 +320,15 @@ def _run(args: argparse.Namespace) -> None:
                         )
                         for cp in control_chart_pngs:
                             written_files.extend([cp, dirs["svg"] / f"{cp.stem}.svg"])
+                    if getattr(args, "cycle_diagram", False):
+                        layout_params_out = asdict(DEFAULT_LAYOUT_PARAMS)
+                        proto_model = extract_protocol_model(in_path)
+                        cycle_diagram_png = plot_cycle_diagram(
+                            proto_model, dirs["png"], dirs["svg"], base_name,
+                            layout=DEFAULT_LAYOUT_PARAMS, warnings_out=warnings_collected,
+                        )
+                        if cycle_diagram_png is not None:
+                            written_files.extend([cycle_diagram_png, dirs["svg"] / f"{cycle_diagram_png.stem}.svg"])
                     for oligo in list(dict.fromkeys(df_wells["Oligo_Combination"])):
                         current_target = dirs["png"] / f"{base_name} - {oligo}.png"
                         ol_png = plot_oligo_combined(oligo, wells_raw, dirs["png"], dirs["svg"], base_name, color_map)
@@ -330,6 +343,7 @@ def _run(args: argparse.Namespace) -> None:
                         pptx_tmpl, thresholds=DEFAULT_THRESHOLDS, written_files=written_files,
                         provenance_footer=provenance_footer,
                         control_chart_pngs=control_chart_pngs,
+                        cycle_diagram_png=cycle_diagram_png,
                     )
                     written_files.append(out_pptx)
                     print("PPTX:", out_pptx)
@@ -341,6 +355,7 @@ def _run(args: argparse.Namespace) -> None:
                         qc_flags, include_spec, dirs["png"], thresholds=DEFAULT_THRESHOLDS,
                         provenance_footer=provenance_footer,
                         control_chart_pngs=control_chart_pngs,
+                        cycle_diagram_png=cycle_diagram_png,
                     )
                     md_out = dirs["markdown"] / f"{base_name}.md"
                     current_target = md_out
@@ -354,6 +369,7 @@ def _run(args: argparse.Namespace) -> None:
                         thresholds=DEFAULT_THRESHOLDS, provenance_footer=provenance_footer,
                         written_files=written_files,
                         control_chart_pngs=control_chart_pngs,
+                        cycle_diagram_png=cycle_diagram_png,
                     )
                     print("Markdown:", md_out)
                     if pdf_out is not None:
@@ -413,6 +429,7 @@ def main():
     parser.add_argument("--classify", action="store_true", help="Add operational target classification labels to summary outputs")
     parser.add_argument("--low-rox-fraction", type=float, default=None, help="Flag Low ROX when passive reference median < fraction * plate median")
     parser.add_argument("--control-chart", action="store_true", help="Generate positive-vs-negative-control summary chart and slide")
+    parser.add_argument("--cycle-diagram", action="store_true", help="Generate schematic PCR thermal protocol diagram and slide")
     args = parser.parse_args()
 
     try:

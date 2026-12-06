@@ -63,6 +63,7 @@ def build_pptx(
     written_files: Optional[List[Path]] = None,
     provenance_footer: str = "",
     control_chart_pngs: Optional[List[Path]] = None,
+    cycle_diagram_png: Optional[Path] = None,
 ) -> Path:
     """Build the standardized qPCR PowerPoint deck."""
     if template_pptx and template_pptx.exists():
@@ -104,6 +105,12 @@ def build_pptx(
     slide_num = build_metadata_slide(
         prs, layout, 2, run_date, operator, meta, design_info, samples, oligos, wells_df, summary_df, qc_flags,
     )
+    if cycle_diagram_png is not None:
+        slide_num = build_figure_slides(
+            prs, layout, slide_num, run_date, meta, operator,
+            "Thermal Protocol", "Schematic PCR cycle diagram (equal step widths)",
+            [cycle_diagram_png],
+        )
     if recipe_cols and recipe_rows:
         slide_num = build_recipe_slide(prs, layout, slide_num, run_date, meta, operator, recipe_cols, recipe_rows, total_vol)
     slide_num = build_summary_slides(prs, layout, slide_num, run_date, meta, operator, summary_df, include_specificity)

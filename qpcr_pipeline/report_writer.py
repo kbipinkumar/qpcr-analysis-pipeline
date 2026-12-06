@@ -38,6 +38,7 @@ def build_markdown(
     thresholds: QCThresholds = DEFAULT_THRESHOLDS,
     provenance_footer: str = "",
     control_chart_pngs: Optional[List[Path]] = None,
+    cycle_diagram_png: Optional[Path] = None,
 ) -> str:
     """Generate the Markdown summary report."""
     date_disp = run_date or format_meta_value(meta.get("date_made"), "")[:10] or "not recorded"
@@ -76,6 +77,14 @@ def build_markdown(
             lines.append(f"| **{opt_lbl}** | {meta[opt_key]} |")
     if (meta.get("_sources") or {}).get("annealing_temp_c") == "assumed":
         lines.append("| **Annealing Temp Note** | linear gradient across rows, orientation unverified |")
+
+    if cycle_diagram_png is not None:
+        lines.extend([
+            "",
+            "## Thermal protocol",
+            "",
+            f"![PCR Cycle](../png/{cycle_diagram_png.name.replace(' ', '%20')})",
+        ])
 
     if recipe_cols and recipe_rows:
         vol_lbl = f" ({total_vol} µL / reaction)" if total_vol else ""
@@ -220,6 +229,7 @@ def build_latex_and_pdf(
     provenance_footer: str = "",
     written_files: Optional[List[Path]] = None,
     control_chart_pngs: Optional[List[Path]] = None,
+    cycle_diagram_png: Optional[Path] = None,
 ) -> Optional[Path]:
     """Generate LaTeX report and compile to PDF using pdflatex."""
     recipe_section = build_tex_recipe_section(recipe_cols, recipe_rows, total_vol)
@@ -261,6 +271,12 @@ def build_latex_and_pdf(
     ctrl_figs_tex = "".join(
         f"\n\\begin{{center}}\n\\includegraphics[width=0.98\\textwidth]{{{p.as_posix()}}}\n\\end{{center}}"
         for p in (control_chart_pngs or [])
+    )
+    cycle_tex = (
+        f"\n\\section*{{Thermal protocol}}\n\\begin{{center}}\n"
+        f"\\includegraphics[width=0.98\\textwidth]{{{cycle_diagram_png.as_posix()}}}\n\\end{{center}}\n"
+        if cycle_diagram_png is not None
+        else ""
     )
     oligo_figs = []
     for oligo in list(dict.fromkeys(wells_df["Oligo_Combination"])):
@@ -349,7 +365,7 @@ Baseline / Cq Method & {tex_escape(_meta_disp(meta, 'bg_method'))} / {tex_escape
 {('Read Step Temp ($^\\circ$C) & ' + tex_escape(str(meta['read_step_temp_c'])) + r' \\' + chr(10)) if meta.get('read_step_temp_c') is not None else ''}{('Annealing Temp Note & linear gradient across rows, orientation unverified \\\\' + chr(10)) if (meta.get('_sources') or {}).get('annealing_temp_c') == 'assumed' else ''}\bottomrule
 \end{{tabular}}
 
-{recipe_section}
+{recipe_section}{cycle_tex}
 
 \clearpage
 \section*{{3. Summary of Results}}
