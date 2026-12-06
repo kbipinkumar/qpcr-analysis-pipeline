@@ -44,8 +44,7 @@ def test_all_eds_analysis_params_referenced_in_v1_parser():
         for node in ast.walk(tree)
         if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "params"
     }
-    # cq_crosscheck_tolerance is reserved for Change 6 vendor/heuristic cross-checking.
-    expected = {f.name for f in fields(EdsAnalysisParams)} - {"cq_crosscheck_tolerance"}
+    expected = {f.name for f in fields(EdsAnalysisParams)}
     missing = expected - attr_refs
     assert not missing, f"Dead EdsAnalysisParams fields not read in eds_v1_parser.py: {missing}"
 

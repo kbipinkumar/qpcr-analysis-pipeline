@@ -92,6 +92,7 @@ def build_markdown(
         ("passive_reference", "Passive Reference"),
         ("instrument_serial", "Instrument Serial"),
         ("firmware", "Firmware"),
+        ("cq_source", "Cq Source"),
     ):
         if meta.get(opt_key) is not None:
             lines.append(f"| **{opt_lbl}** | {meta[opt_key]} |")

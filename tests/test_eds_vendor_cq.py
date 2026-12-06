@@ -1,0 +1,96 @@
+"""Tests for EDS v1 vendor-Cq precedence (--cq-source auto|vendor|heuristic) and cross-checking."""
+
+import json
+import logging
+import zipfile
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from qpcr_pipeline import cli
+from qpcr_pipeline.eds_params import EdsAnalysisParams
+from qpcr_pipeline.eds_parser import parse_eds
+from qpcr_pipeline.errors import InputError
+from tests.conftest import write_synthetic_eds_v1_mc, write_synthetic_eds_v2
+
+
+def _add_v1_vendor_analysis(eds_path, final_flag: str = "true", vendor_cqs=(21.11, None, None)):
+    """Add analysis_result.txt and optional FinalAnalysisCompleted to a synthetic v1_mc .eds."""
+    with zipfile.ZipFile(eds_path, "r") as zin:
+        items = {n: zin.read(n) for n in zin.namelist()}
+
+    exp_txt = items["apldbio/sds/experiment.xml"].decode("utf-8")
+    if final_flag is not None:
+        exp_txt = exp_txt.replace("</Experiment>", f"<FinalAnalysisCompleted>{final_flag}</FinalAnalysisCompleted></Experiment>")
+        items["apldbio/sds/experiment.xml"] = exp_txt.encode("utf-8")
+
+    lines = ["Session Name\t", "Well\tSample Name\tDetector\tTask\tCt\tAvg Ct"]
+    for idx, cq_val in enumerate(vendor_cqs):
+        ct_str = f"{cq_val}" if cq_val is not None else "Undetermined"
+        lines.append(f"{idx}\tSample{idx}\tTargetA\tTarget\t{ct_str}\t{ct_str}")
+        lines.append("Rn values\t1.0\t2.0")
+        lines.append("Delta Rn values\t0.1\t0.2")
+    items["apldbio/sds/analysis_result.txt"] = ("\n".join(lines) + "\n").encode("utf-8")
+
+    with zipfile.ZipFile(eds_path, "w") as zout:
+        for k, v in items.items():
+            zout.writestr(k, v)
+
+
+def test_v1_auto_picks_vendor_when_final_and_heuristic_otherwise(tmp_path):
+    eds_final = write_synthetic_eds_v1_mc(tmp_path / "10-01-2026 - Final.eds")
+    _add_v1_vendor_analysis(eds_final, final_flag="true", vendor_cqs=(21.11, None, None))
+    meta_f, wells_f = parse_eds(eds_final, cq_source="auto")
+    assert wells_f[0]["Cq_Source"] == "vendor"
+    assert wells_f[0]["Cq"] == pytest.approx(21.11)
+    assert wells_f[0]["Cq_Vendor"] == pytest.approx(21.11)
+    assert wells_f[0]["Cq_Heuristic"] == pytest.approx(17.206252, abs=1e-6)
+    assert "analysis_result.txt" in meta_f["cq_method"]
+
+    eds_not_final = write_synthetic_eds_v1_mc(tmp_path / "10-01-2026 - NotFinal.eds")
+    _add_v1_vendor_analysis(eds_not_final, final_flag="false", vendor_cqs=(21.11, None, None))
+    _, wells_nf = parse_eds(eds_not_final, cq_source="auto")
+    assert wells_nf[0]["Cq_Source"] == "heuristic"
+    assert wells_nf[0]["Cq"] == pytest.approx(17.206252, abs=1e-6)
+
+    eds_unknown = write_synthetic_eds_v1_mc(tmp_path / "10-01-2026 - UnknownFinal.eds")
+    _add_v1_vendor_analysis(eds_unknown, final_flag=None, vendor_cqs=(21.11, None, None))
+    _, wells_u = parse_eds(eds_unknown, cq_source="auto")
+    assert wells_u[0]["Cq_Source"] == "heuristic"
+
+
+def test_v1_vendor_raises_when_missing_and_heuristic_matches_characterisation(tmp_path):
+    eds = write_synthetic_eds_v1_mc(tmp_path / "10-01-2026 - NoVendor.eds")
+    with pytest.raises(InputError, match="analysis_result.txt"):
+        parse_eds(eds, cq_source="vendor")
+
+    _, wells_h = parse_eds(eds, cq_source="heuristic")
+    assert wells_h[0]["Cq_Source"] == "heuristic"
+    assert wells_h[0]["Cq"] == pytest.approx(17.206252, abs=1e-6)
+
+
+def test_v1_crosscheck_tolerance_and_cli_provenance(tmp_path, monkeypatch, caplog):
+    eds = write_synthetic_eds_v1_mc(tmp_path / "10-01-2026 - CrossCheck.eds")
+    _add_v1_vendor_analysis(eds, final_flag="true", vendor_cqs=(21.11, None, None))
+
+    with caplog.at_level(logging.WARNING, logger="qpcr_pipeline"):
+        parse_eds(eds, cq_source="auto", params=EdsAnalysisParams(cq_crosscheck_tolerance=1.0))
+    assert any("discrepancy" in m for m in caplog.messages)
+
+    monkeypatch.setattr("sys.argv", ["qpcr-analyze", str(eds), "--stage", "analyze", "--cq-source", "vendor"])
+    cli.main()
+    out_dir = tmp_path / "10-01-2026 - CrossCheck"
+    prov = json.loads((out_dir / "provenance.json").read_text(encoding="utf-8"))
+    assert prov["run"]["args"]["cq_source"] == "vendor"
+
+    df = pd.read_csv(out_dir / "csv" / "10-01-2026 - CrossCheck.csv")
+    assert {"Cq_Source", "Cq_Vendor", "Cq_Heuristic"}.issubset(df.columns)
+    assert (df["Cq_Source"] == "vendor").all()
+
+
+def test_v2_populates_cq_source(tmp_path):
+    eds = write_synthetic_eds_v2(tmp_path / "10-01-2026 - V2 Src.eds")
+    meta, wells = parse_eds(eds)
+    assert meta["cq_source"] == "vendor"
+    assert all(w["Cq_Source"] == "vendor" for w in wells)

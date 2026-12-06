@@ -184,9 +184,44 @@ def _parse_v1_melt_txt(text: str) -> Dict[Tuple[int, str], Dict]:
     return melt_map
 
 
+def _summarize_cq_crosscheck(
+    wells: List[Dict], params: EdsAnalysisParams, warnings: List[str],
+) -> None:
+    counts = {"vendor": 0, "heuristic": 0}
+    diffs: List[float] = []
+    one_only = 0
+    discrepant: List[str] = []
+    for w in wells:
+        src = w.get("Cq_Source")
+        if src in counts:
+            counts[src] += 1
+        if "Cq_Vendor" in w and "Cq_Heuristic" in w:
+            cv, ch = w["Cq_Vendor"], w["Cq_Heuristic"]
+            v_ok, h_ok = not np.isnan(cv), not np.isnan(ch)
+            if v_ok != h_ok:
+                one_only += 1
+                if params.cq_crosscheck_tolerance is not None:
+                    discrepant.append(w["Well"])
+            elif v_ok and h_ok:
+                d = abs(float(cv) - float(ch))
+                diffs.append(d)
+                if params.cq_crosscheck_tolerance is not None and d > params.cq_crosscheck_tolerance:
+                    discrepant.append(f"{w['Well']} (|{cv:.2f}-{ch:.2f}|={d:.2f})")
+    msg = f"EDS v1 Cq source counts: vendor={counts['vendor']}, heuristic={counts['heuristic']}"
+    if diffs or one_only:
+        max_d = max(diffs) if diffs else 0.0
+        msg += f"; cross-check max_abs_diff={max_d:.4f}, single_method_only={one_only}"
+    logger.info(msg)
+    if discrepant:
+        wmsg = f"Cq vendor/heuristic discrepancy (tol={params.cq_crosscheck_tolerance}): {', '.join(discrepant)}"
+        logger.warning(wmsg)
+        warnings.append(wmsg)
+
+
 def _parse_eds_v1_mc(
     zf: zipfile.ZipFile, names: Set[str], eds_path: Path, default_temp: Optional[float],
     thresholds: QCThresholds, params: EdsAnalysisParams, manifest: Dict[str, str], warnings: List[str],
+    cq_source: str = "auto",
 ) -> Tuple[Dict, List[Dict]]:
     """Parse QuantStudio / SDS v1.3.2 .eds via multicomponentdata.xml."""
     exp_xml = ET.fromstring(zf.read("apldbio/sds/experiment.xml"))
@@ -197,6 +232,25 @@ def _parse_eds_v1_mc(
     sw_str = f"{manifest.get('Implementation-Title', '').strip()} {manifest.get('Implementation-Version', '').strip()}".strip() or None
     plate_kind = (ps_xml.findtext("PlateKind/Name") or "").strip() or f"{n_rows}x{n_cols} ({n_rows * n_cols}-well)"
     flags = np.array(json.loads(mc_xml.findtext("TCStageFlags") or "[]"), dtype=int)
+
+    final_raw = (exp_xml.findtext("FinalAnalysisCompleted") or "").strip().lower()
+    is_final = True if final_raw == "true" else (False if final_raw == "false" else None)
+    vendor_by_key: Dict[Tuple[int, str], float] = {}
+    vendor_by_idx: Dict[int, float] = {}
+    has_vendor_file = "apldbio/sds/analysis_result.txt" in names
+    if has_vendor_file:
+        for rec in _parse_v1_analysis_txt(zf.read("apldbio/sds/analysis_result.txt").decode("utf-8", errors="replace")):
+            vendor_by_key[(rec["well_idx"], rec["target"])] = rec["cq"]
+            vendor_by_idx.setdefault(rec["well_idx"], rec["cq"])
+    use_vendor = (cq_source == "vendor") or (cq_source == "auto" and has_vendor_file and is_final is True)
+    effective_cq_method = (
+        "Ct reported by instrument software (analysis_result.txt)"
+        if use_vendor
+        else (
+            f"Threshold crossing: max({params.threshold_floor}, {params.threshold_sd_mult}*residual_SD), "
+            f"final dRn >= thr, max(dRn) >= {params.min_peak_drn}, search-back {params.cq_search_back_cycles} cycles"
+        )
+    )
 
     meta = {
         "source_type": "eds",
@@ -217,10 +271,8 @@ def _parse_eds_v1_mc(
             f"{params.baseline_step_sd_mult}*SD) with SD >= {params.baseline_min_res_sd}, "
             f"end rise > {params.baseline_end_rise_min}, fallback SD {params.baseline_fallback_res_sd})"
         ),
-        "cq_method": (
-            f"Threshold crossing: max({params.threshold_floor}, {params.threshold_sd_mult}*residual_SD), "
-            f"final dRn >= thr, max(dRn) >= {params.min_peak_drn}, search-back {params.cq_search_back_cycles} cycles"
-        ),
+        "cq_method": effective_cq_method,
+        "cq_source": cq_source,
         "thermal_protocol": tc_info["protocol"],
         "lid_temp_c": tc_info["lid_temp_c"],
         "sample_volume": tc_info["sample_volume"],
@@ -246,8 +298,9 @@ def _parse_eds_v1_mc(
         "date_updated": "file:apldbio/sds/experiment.xml#RunEndTime" if end_raw else "file:apldbio/sds/experiment.xml#ModifiedTime",
         "plate_format": "file:apldbio/sds/plate_setup.xml#PlateKind/Name" if plate_kind_raw else "derived:Rows*Columns",
         "software": "file:apldbio/sds/Manifest.mf#Implementation-Title+Implementation-Version",
-        "bg_method": "derived:EdsAnalysisParams",
-        "cq_method": "derived:EdsAnalysisParams",
+        "bg_method": "not_recorded" if use_vendor else "derived:EdsAnalysisParams",
+        "cq_method": "file:apldbio/sds/analysis_result.txt#Ct" if use_vendor else "derived:EdsAnalysisParams",
+        "cq_source": "cli",
         "thermal_protocol": "file:apldbio/sds/tcprotocol.xml#ProtocolName+TCStage",
         "lid_temp_c": "file:apldbio/sds/tcprotocol.xml#CoverTemperature",
         "sample_volume": "file:apldbio/sds/tcprotocol.xml#SampleVolume",
@@ -339,14 +392,29 @@ def _parse_eds_v1_mc(
         drn = rn_amp - (m_fit * cycs + b_fit)
         res_sd = float(np.std(drn[b_start:b_end], ddof=1)) if b_end > b_start + 1 else params.baseline_fallback_res_sd
         thr = max(params.threshold_floor, params.threshold_sd_mult * res_sd)
-        cq = np.nan
+        cq_heur = np.nan
         if len(drn) and drn[-1] >= thr and float(np.max(drn)) >= params.min_peak_drn:
             search_start = max(b_start, b_end - params.cq_search_back_cycles)
             above = np.where(drn[search_start:] >= thr)[0]
             if len(above):
                 i = int(above[0]) + search_start
                 if i > 0 and drn[i] > drn[i - 1]:
-                    cq = float(cycs[i - 1] + (thr - drn[i - 1]) / (drn[i] - drn[i - 1]))
+                    cq_heur = float(cycs[i - 1] + (thr - drn[i - 1]) / (drn[i] - drn[i - 1]))
+
+        target_name = targets.get(idx, "") or "Target"
+        has_v_well = (idx, target_name) in vendor_by_key or idx in vendor_by_idx
+        if (idx, target_name) in vendor_by_key:
+            cq_vendor = vendor_by_key[(idx, target_name)]
+        elif idx in vendor_by_idx:
+            cq_vendor = vendor_by_idx[idx]
+        else:
+            cq_vendor = np.nan
+        if use_vendor and has_v_well:
+            cq, well_cq_src = cq_vendor, "vendor"
+        elif cq_source == "vendor":
+            raise InputError(f"cq_source='vendor' requested but well {well} is missing from analysis_result.txt")
+        else:
+            cq, well_cq_src = cq_heur, "heuristic"
 
         if np.any(melt_mask) and len(temps_all) >= (idx + 1) * n_pts:
             tmps = temps_all[idx * n_pts:(idx + 1) * n_pts][melt_mask]
@@ -368,11 +436,12 @@ def _parse_eds_v1_mc(
             if np.any(melt_mask):
                 missing_melt_wells.append(well)
 
-        wells.append({
+        well_rec = {
             "Reaction_ID": idx + 1, "Well": well, "Row": row_ch, "Column": col_idx,
-            "Fluor": rep_name, "Oligo_Combination": targets.get(idx, "") or "Target",
+            "Fluor": rep_name, "Oligo_Combination": target_name,
             "Annealing_Temp_C": anneal_temp, "Template": samples[idx],
             "Cq": cq, "Cq_Adj": thresholds.undetermined_cq if np.isnan(cq) else cq,
+            "Cq_Source": well_cq_src,
             "Amplified": not np.isnan(cq),
             "Max_RFU": float(np.max(drn)) if len(drn) else np.nan,
             "End_RFU": float(drn[-1]) if len(drn) else np.nan,
@@ -380,7 +449,11 @@ def _parse_eds_v1_mc(
             "ROX_Normalised": rox_norm, "ROX_Median": rox_med,
             "Tm_C": tm_peak, "Melt_Peak_dFdT": melt_h,
             "cycs": cycs, "fls": drn, "tmps": tmps, "dflt": dflt,
-        })
+        }
+        if has_v_well:
+            well_rec["Cq_Vendor"] = cq_vendor
+            well_rec["Cq_Heuristic"] = cq_heur
+        wells.append(well_rec)
 
     for lst, desc in (
         (skipped_rep_wells, "Skipped wells with missing/unmatched reporter dye"),
@@ -391,12 +464,14 @@ def _parse_eds_v1_mc(
             msg = f"{desc}: {', '.join(lst)}"
             logger.warning(msg)
             warnings.append(msg)
+    _summarize_cq_crosscheck(wells, params, warnings)
     return meta, wells
 
 
 def _parse_eds_v1_txt(
     zf: zipfile.ZipFile, names: Set[str], eds_path: Path, default_temp: Optional[float],
     thresholds: QCThresholds, manifest: Dict[str, str], warnings: List[str],
+    cq_source: str = "auto",
 ) -> Tuple[Dict, List[Dict]]:
     """Parse QuantStudio / SDS v1.3.x .eds via analysis_result.txt / meltcuve_result.txt."""
     exp = ET.fromstring(zf.read("apldbio/sds/experiment.xml"))
@@ -433,6 +508,7 @@ def _parse_eds_v1_txt(
             "Reaction_ID": idx + 1, "Well": f"{row_ch}{col_idx}", "Row": row_ch, "Column": col_idx,
             "Oligo_Combination": rec["target"], "Annealing_Temp_C": anneal_temp, "Template": rec["sample"],
             "Cq": cq, "Cq_Adj": thresholds.undetermined_cq if np.isnan(cq) else cq,
+            "Cq_Source": "vendor",
             "Amplified": not np.isnan(cq),
             "Max_RFU": float(np.nanmax(drn)) if len(drn) and np.any(~np.isnan(drn)) else np.nan,
             "End_RFU": float(drn[-1]) if len(drn) else np.nan,
@@ -456,6 +532,7 @@ def _parse_eds_v1_txt(
         "software": sw_str,
         "bg_method": None,
         "cq_method": "Ct reported by instrument software",
+        "cq_source": cq_source,
         "thermal_protocol": tc_info["protocol"],
         "lid_temp_c": tc_info["lid_temp_c"],
         "sample_volume": tc_info["sample_volume"],
@@ -482,6 +559,7 @@ def _parse_eds_v1_txt(
         "software": "file:apldbio/sds/Manifest.mf#Implementation-Title+Implementation-Version",
         "bg_method": "not_recorded",
         "cq_method": "derived:v1_analysis_result_txt_ct",
+        "cq_source": "cli",
         "thermal_protocol": "file:apldbio/sds/tcprotocol.xml#ProtocolName+TCStage",
         "lid_temp_c": "file:apldbio/sds/tcprotocol.xml#CoverTemperature",
         "sample_volume": "file:apldbio/sds/tcprotocol.xml#SampleVolume",
@@ -502,12 +580,15 @@ def _parse_eds_v1_txt(
 def _parse_eds_v1(
     zf: zipfile.ZipFile, eds_path: Path, default_temp: Optional[float] = None,
     thresholds: Optional[QCThresholds] = None, params: Optional[EdsAnalysisParams] = None,
+    cq_source: str = "auto",
 ) -> Tuple[Dict, List[Dict]]:
     """Parse QuantStudio / SDS v1.3.x .eds (multicomponentdata.xml or analysis_result.txt)."""
     if thresholds is None:
         thresholds = DEFAULT_THRESHOLDS
     if params is None:
         params = DEFAULT_EDS_PARAMS
+    if cq_source not in ("auto", "vendor", "heuristic"):
+        raise ValueError(f"Invalid cq_source {cq_source!r}; expected 'auto', 'vendor', or 'heuristic'")
     names = set(zf.namelist())
     warnings: List[str] = []
     manifest = (
@@ -515,10 +596,14 @@ def _parse_eds_v1(
         if "apldbio/sds/Manifest.mf" in names
         else {}
     )
+    if cq_source == "vendor" and "apldbio/sds/analysis_result.txt" not in names:
+        raise InputError(f"cq_source='vendor' requested for {eds_path.name} but apldbio/sds/analysis_result.txt is missing")
+    if cq_source == "heuristic" and "apldbio/sds/multicomponentdata.xml" not in names:
+        raise InputError(f"cq_source='heuristic' requested for {eds_path.name} but apldbio/sds/multicomponentdata.xml is missing")
     if "apldbio/sds/multicomponentdata.xml" in names:
-        return _parse_eds_v1_mc(zf, names, eds_path, default_temp, thresholds, params, manifest, warnings)
+        return _parse_eds_v1_mc(zf, names, eds_path, default_temp, thresholds, params, manifest, warnings, cq_source=cq_source)
     if "apldbio/sds/analysis_result.txt" in names:
-        return _parse_eds_v1_txt(zf, names, eds_path, default_temp, thresholds, manifest, warnings)
+        return _parse_eds_v1_txt(zf, names, eds_path, default_temp, thresholds, manifest, warnings, cq_source=cq_source)
     raise ValueError(
         f"Unsupported or unanalyzed v1.x .eds in {eds_path.name} "
         "(missing apldbio/sds/multicomponentdata.xml and apldbio/sds/analysis_result.txt)"

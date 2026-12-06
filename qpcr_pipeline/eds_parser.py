@@ -99,6 +99,7 @@ def _parse_eds_v2(
         "software": str(summary.get("softwareVersion") or summary.get("software") or "").strip() or None,
         "bg_method": str(analysis.get("baselineMethod") or analysis.get("bgMethod") or "").strip() or None,
         "cq_method": str(analysis.get("cqMethod") or "").strip() or "Cq reported by instrument software",
+        "cq_source": "vendor",
         "thermal_protocol": str(summary.get("thermalProtocol") or "").strip() or None,
         "lid_temp_c": lid_temp_c,
         "sample_volume": None,
@@ -122,6 +123,7 @@ def _parse_eds_v2(
         "software": "file:summary.json#softwareVersion" if summary.get("softwareVersion") else "file:summary.json#software",
         "bg_method": "file:primary/analysis_result.json#baselineMethod" if analysis.get("baselineMethod") else "file:primary/analysis_result.json#bgMethod",
         "cq_method": "file:primary/analysis_result.json#cqMethod" if analysis.get("cqMethod") else "derived:v2_analysis_result_json_cq",
+        "cq_source": "file:primary/analysis_result.json#cq",
         "thermal_protocol": "file:summary.json#thermalProtocol",
         "lid_temp_c": "file:summary.json#coverTemperature" if summary.get("coverTemperature") is not None else "file:run/run_summary.json#coverTemperature",
         "sample_volume": "not_recorded",
@@ -178,6 +180,7 @@ def _parse_eds_v2(
                 "Template": sample,
                 "Cq": cq,
                 "Cq_Adj": thresholds.undetermined_cq if np.isnan(cq) else cq,
+                "Cq_Source": "vendor",
                 "Amplified": not np.isnan(cq),
                 "Max_RFU": float(np.max(drn)) if len(drn) else np.nan,
                 "End_RFU": float(drn[-1]) if len(drn) else np.nan,
@@ -199,6 +202,7 @@ def parse_eds(
     default_temp: Optional[float] = None,
     thresholds: Optional[QCThresholds] = None,
     params: Optional[EdsAnalysisParams] = None,
+    cq_source: str = "auto",
 ) -> Tuple[Dict, List[Dict]]:
     """Extract metadata and per-well amplification/melt data from QuantStudio .eds (v1 or v2)."""
     if thresholds is None:
@@ -208,7 +212,10 @@ def parse_eds(
     with zipfile.ZipFile(eds_path, "r") as zf:
         names = set(zf.namelist())
         if "apldbio/sds/experiment.xml" in names:
-            return _parse_eds_v1(zf, eds_path, default_temp=default_temp, thresholds=thresholds, params=params)
+            return _parse_eds_v1(
+                zf, eds_path, default_temp=default_temp, thresholds=thresholds,
+                params=params, cq_source=cq_source,
+            )
         if "summary.json" not in names:
             raise ValueError(f"Unsupported .eds version in {eds_path.name}")
         return _parse_eds_v2(zf, names, eds_path, default_temp=default_temp, thresholds=thresholds)

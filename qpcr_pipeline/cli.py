@@ -171,6 +171,7 @@ def _run(args: argparse.Namespace) -> None:
             "operator": args.operator,
             "specificity": include_spec,
             "stage": args.stage,
+            "cq_source": args.cq_source,
         }
 
         run_meta: Optional[dict] = None
@@ -227,6 +228,7 @@ def _run(args: argparse.Namespace) -> None:
                         default_temp=eds_temp,
                         thresholds=DEFAULT_THRESHOLDS,
                         params=DEFAULT_EDS_PARAMS,
+                        cq_source=args.cq_source,
                     )
                     if eds_temp is not None and "_sources" in meta:
                         meta["_sources"]["annealing_temp_c"] = "design_doc"
@@ -350,6 +352,7 @@ def main():
     parser.add_argument("--operator", help="Operator name override")
     parser.add_argument("--specificity", action="store_true", help="Include Specificity Assessment column in summary tables")
     parser.add_argument("--stage", default="all", choices=["all", "analyze", "plots", "reports", "pptx"], help="Pipeline stage")
+    parser.add_argument("--cq-source", default="auto", choices=["auto", "vendor", "heuristic"], help="EDS v1 Cq source selection")
     args = parser.parse_args()
 
     try:

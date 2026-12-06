@@ -193,11 +193,14 @@ def build_pptx(
     ttbl.columns[0].width = Inches(2.05); ttbl.columns[1].width = Inches(4.08)
     lid_val = format_meta_value(meta.get("lid_temp_c"), "")
     lid_str = f"Lid {lid_val} °C" if lid_val else "Lid not recorded"
+    cq_m_val = format_meta_value(meta.get("cq_method"))
+    if meta.get("cq_source") is not None:
+        cq_m_val = f"{cq_m_val} (source: {meta['cq_source']})"
     for i, (st, val) in enumerate([
         ("Protocol", format_meta_value(meta.get("thermal_protocol"))),
         ("Lid / Gradient", f"{lid_str} | Gradient {format_meta_value(meta.get('gradient_range'), 'n/a')}"),
         ("Baseline Method", format_meta_value(meta.get("bg_method"))),
-        ("Cq Method", format_meta_value(meta.get("cq_method"))),
+        ("Cq Method", cq_m_val),
     ]):
         bg = RGB_ALT_ROW if i % 2 == 0 else RGB_WHITE
         for j, tv in enumerate((st, val)):
