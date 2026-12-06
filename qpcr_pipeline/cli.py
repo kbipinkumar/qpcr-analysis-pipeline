@@ -173,6 +173,8 @@ def _run(args: argparse.Namespace) -> None:
             "stage": args.stage,
         }
 
+        run_meta: Optional[dict] = None
+
         def _make_prov(status: str, files: List[Path], stale: List[str], err: Optional[dict] = None) -> dict:
             resolved_args["specificity"] = include_spec
             return build_provenance(
@@ -194,6 +196,7 @@ def _run(args: argparse.Namespace) -> None:
                 error=err,
                 timestamp_utc=start_ts,
                 analysis_params=asdict(DEFAULT_EDS_PARAMS) if in_path.suffix.lower() == ".eds" else None,
+                run_file_metadata_sources=run_meta.get("_sources") if run_meta else None,
             )
 
         written_files: List[Path] = []
@@ -225,8 +228,11 @@ def _run(args: argparse.Namespace) -> None:
                         thresholds=DEFAULT_THRESHOLDS,
                         params=DEFAULT_EDS_PARAMS,
                     )
+                    if eds_temp is not None and "_sources" in meta:
+                        meta["_sources"]["annealing_temp_c"] = "design_doc"
                 else:
                     meta, wells_raw = parse_rdml(in_path, md_temps=design_info.get("temps_mentioned"), thresholds=DEFAULT_THRESHOLDS)
+                run_meta = meta
 
                 operator, operator_source = _resolve_operator(args.operator, meta, design_info, meta.get("source_type", "rdml"))
                 include_spec = args.specificity or design_info.get("request_specificity", False)

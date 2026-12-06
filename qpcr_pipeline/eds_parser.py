@@ -10,7 +10,7 @@ import zipfile
 import numpy as np
 
 from qpcr_pipeline.eds_params import DEFAULT_EDS_PARAMS, EdsAnalysisParams
-from qpcr_pipeline.eds_v1_parser import _epoch_ms_to_iso, _parse_eds_v1, _parse_num_series
+from qpcr_pipeline.eds_v1_parser import _epoch_ms_to_iso, _finalize_sources, _parse_eds_v1, _parse_num_series
 from qpcr_pipeline.errors import InputError
 from qpcr_pipeline.thresholds import DEFAULT_THRESHOLDS, QCThresholds
 
@@ -109,6 +109,29 @@ def _parse_eds_v2(
         "n_cycles": n_cycles,
         "warnings": warnings,
     }
+    sources = {
+        "source_type": "derived:eds_v2_json",
+        "eds_spec_version": "file:summary.json#specVersion" if summary.get("specVersion") else "derived:v2_format_marker",
+        "experiment_id": "file:summary.json#experimentName",
+        "run_id": "file:summary.json#runStatus",
+        "experimenter_id": "file:summary.json#operator" if summary.get("operator") else "file:run/run_summary.json#operator",
+        "instrument": "file:summary.json#instrumentType+blockType" if (inst_type and block_type) else "file:summary.json#instrumentType",
+        "date_made": "file:run/run_summary.json#startTime",
+        "date_updated": "file:run/run_summary.json#endTime",
+        "plate_format": "file:summary.json#blockType" if block_type else "derived:rows*columns",
+        "software": "file:summary.json#softwareVersion" if summary.get("softwareVersion") else "file:summary.json#software",
+        "bg_method": "file:primary/analysis_result.json#baselineMethod" if analysis.get("baselineMethod") else "file:primary/analysis_result.json#bgMethod",
+        "cq_method": "file:primary/analysis_result.json#cqMethod" if analysis.get("cqMethod") else "derived:v2_analysis_result_json_cq",
+        "thermal_protocol": "file:summary.json#thermalProtocol",
+        "lid_temp_c": "file:summary.json#coverTemperature" if summary.get("coverTemperature") is not None else "file:run/run_summary.json#coverTemperature",
+        "sample_volume": "not_recorded",
+        "passive_reference": "not_recorded",
+        "instrument_serial": "not_recorded",
+        "firmware": "not_recorded",
+        "n_cycles": "derived:max(len(deltaRn))",
+        "annealing_temp_c": "cli" if default_temp is not None else "not_recorded",
+    }
+    meta["_sources"] = _finalize_sources(meta, sources)
     for key in ("experiment_id", "run_id", "experimenter_id", "instrument", "date_made", "date_updated", "software", "bg_method", "thermal_protocol", "lid_temp_c"):
         if meta.get(key) is None:
             msg = f"Metadata field '{key}' not recorded in v2 .eds archive."

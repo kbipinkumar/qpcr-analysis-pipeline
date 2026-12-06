@@ -165,6 +165,11 @@ def test_parse_eds_v1_xml_and_cli_pptx(tmp_path, monkeypatch):
     from dataclasses import asdict
     from qpcr_pipeline.eds_params import DEFAULT_EDS_PARAMS
     assert prov["analysis_params"] == asdict(DEFAULT_EDS_PARAMS)
+    assert "run_file_metadata_sources" in prov["inputs"]
+    assert prov["inputs"]["run_file_metadata_sources"]["experiment_id"] == "file:apldbio/sds/experiment.xml#Name"
+    assert isinstance(prov["assumptions"], list)
+    assert "cq_method" in prov["assumptions"]
+    assert "experiment_id" not in prov["assumptions"]
 
 
 def test_parse_eds_v1_missing_optional_files_warns(tmp_path, caplog):

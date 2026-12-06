@@ -120,6 +120,11 @@ def _parse_v1_tcprotocol(zf: zipfile.ZipFile, names: Set[str], warnings: List[st
     return info
 
 
+def _finalize_sources(meta: Dict[str, Any], sources: Dict[str, str]) -> Dict[str, str]:
+    """Ensure every metadata key with value None is marked 'not_recorded'."""
+    return {k: ("not_recorded" if meta.get(k) is None else v) for k, v in sources.items()}
+
+
 def _warn_missing_meta(meta: Dict[str, Any], warnings: List[str]) -> None:
     for key in ("eds_spec_version", "experiment_id", "run_id", "experimenter_id", "instrument", "software", "date_made", "date_updated", "thermal_protocol", "lid_temp_c"):
         if meta.get(key) is None:
@@ -226,6 +231,36 @@ def _parse_eds_v1_mc(
         "n_cycles": int(np.sum(flags == 3)) if len(flags) else None,
         "warnings": warnings,
     }
+    exp_op = (exp_xml.findtext("Operator") or "").strip()
+    start_raw = exp_xml.findtext("RunStartTime")
+    end_raw = exp_xml.findtext("RunEndTime")
+    plate_kind_raw = (ps_xml.findtext("PlateKind/Name") or "").strip()
+    sources = {
+        "source_type": "derived:eds_v1_multicomponent",
+        "eds_spec_version": "file:apldbio/sds/Manifest.mf#Specification-Version",
+        "experiment_id": "file:apldbio/sds/experiment.xml#Name",
+        "run_id": "file:apldbio/sds/experiment.xml#RunState",
+        "experimenter_id": "file:apldbio/sds/experiment.xml#Operator" if exp_op else "file:apldbio/sds/tcprotocol.xml#UserName",
+        "instrument": "file:apldbio/sds/experiment.xml#InstrumentTypeId",
+        "date_made": "file:apldbio/sds/experiment.xml#RunStartTime" if start_raw else "file:apldbio/sds/experiment.xml#CreatedTime",
+        "date_updated": "file:apldbio/sds/experiment.xml#RunEndTime" if end_raw else "file:apldbio/sds/experiment.xml#ModifiedTime",
+        "plate_format": "file:apldbio/sds/plate_setup.xml#PlateKind/Name" if plate_kind_raw else "derived:Rows*Columns",
+        "software": "file:apldbio/sds/Manifest.mf#Implementation-Title+Implementation-Version",
+        "bg_method": "derived:EdsAnalysisParams",
+        "cq_method": "derived:EdsAnalysisParams",
+        "thermal_protocol": "file:apldbio/sds/tcprotocol.xml#ProtocolName+TCStage",
+        "lid_temp_c": "file:apldbio/sds/tcprotocol.xml#CoverTemperature",
+        "sample_volume": "file:apldbio/sds/tcprotocol.xml#SampleVolume",
+        "passive_reference": "file:apldbio/sds/plate_setup.xml#PassiveReferenceDye",
+        "instrument_serial": "not_recorded",
+        "firmware": "not_recorded",
+        "n_cycles": "derived:sum(TCStageFlags==3)",
+        "annealing_temp_c": "cli" if default_temp is not None else (
+            "file:apldbio/sds/tcprotocol.xml#TCStage[CYCLING]/TCStep[CollectionFlag=1]/Temperature"
+            if tc_info["annealing_temp_c"] is not None else "not_recorded"
+        ),
+    }
+    meta["_sources"] = _finalize_sources(meta, sources)
     _warn_missing_meta(meta, warnings)
 
     samples: Dict[int, str] = {}
@@ -431,6 +466,35 @@ def _parse_eds_v1_txt(
         "n_cycles": tc_info["n_cycles"] or (max_cyc or None),
         "warnings": warnings,
     }
+    exp_op = (exp.findtext("Operator") or "").strip()
+    start_raw = exp.findtext("RunStartTime")
+    end_raw = exp.findtext("RunEndTime")
+    sources = {
+        "source_type": "derived:eds_v1_analysis_txt",
+        "eds_spec_version": "file:apldbio/sds/Manifest.mf#Specification-Version",
+        "experiment_id": "file:apldbio/sds/experiment.xml#Name",
+        "run_id": "file:apldbio/sds/experiment.xml#RunState",
+        "experimenter_id": "file:apldbio/sds/experiment.xml#Operator" if exp_op else "file:apldbio/sds/tcprotocol.xml#UserName",
+        "instrument": "file:apldbio/sds/experiment.xml#InstrumentTypeId",
+        "date_made": "file:apldbio/sds/experiment.xml#RunStartTime" if start_raw else "file:apldbio/sds/experiment.xml#CreatedTime",
+        "date_updated": "file:apldbio/sds/experiment.xml#RunEndTime" if end_raw else "file:apldbio/sds/experiment.xml#ModifiedTime",
+        "plate_format": "derived:Rows*Columns",
+        "software": "file:apldbio/sds/Manifest.mf#Implementation-Title+Implementation-Version",
+        "bg_method": "not_recorded",
+        "cq_method": "derived:v1_analysis_result_txt_ct",
+        "thermal_protocol": "file:apldbio/sds/tcprotocol.xml#ProtocolName+TCStage",
+        "lid_temp_c": "file:apldbio/sds/tcprotocol.xml#CoverTemperature",
+        "sample_volume": "file:apldbio/sds/tcprotocol.xml#SampleVolume",
+        "passive_reference": "file:apldbio/sds/plate_setup.xml#PassiveReferenceDye",
+        "instrument_serial": "not_recorded",
+        "firmware": "not_recorded",
+        "n_cycles": "file:apldbio/sds/tcprotocol.xml#TCStage[CYCLING]/NumOfRepetitions" if tc_info["n_cycles"] else "derived:max(len(cycs))",
+        "annealing_temp_c": "cli" if default_temp is not None else (
+            "file:apldbio/sds/tcprotocol.xml#TCStage[CYCLING]/TCStep[CollectionFlag=1]/Temperature"
+            if tc_info["annealing_temp_c"] is not None else "not_recorded"
+        ),
+    }
+    meta["_sources"] = _finalize_sources(meta, sources)
     _warn_missing_meta(meta, warnings)
     return meta, wells
 

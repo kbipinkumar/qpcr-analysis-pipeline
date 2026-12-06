@@ -216,6 +216,7 @@ def build_provenance(
     error: Optional[Dict[str, str]] = None,
     timestamp_utc: Optional[str] = None,
     analysis_params: Optional[Dict[str, Any]] = None,
+    run_file_metadata_sources: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Any]:
     """Assemble the schema_version=3 provenance dictionary."""
     out_resolved = out_root.resolve()
@@ -248,6 +249,16 @@ def build_provenance(
         })
     output_entries.sort(key=lambda e: e["path"])
 
+    inputs_out = dict(inputs)
+    if run_file_metadata_sources is not None:
+        inputs_out["run_file_metadata_sources"] = dict(run_file_metadata_sources)
+        assumptions = sorted(
+            k for k, src in run_file_metadata_sources.items()
+            if not str(src).startswith("file:") and src != "not_recorded"
+        )
+    else:
+        assumptions = []
+
     prov = {
         "schema_version": 3,
         "status": status,
@@ -261,7 +272,8 @@ def build_provenance(
             "stage": stage,
             "operator": {"value": operator, "source": operator_source},
         },
-        "inputs": inputs,
+        "inputs": inputs_out,
+        "assumptions": assumptions,
         "derived": {
             "n_cycles": n_cycles,
             "delta_cq_bound_basis": "n_cycles" if n_cycles is not None else "undetermined_cq_default",
