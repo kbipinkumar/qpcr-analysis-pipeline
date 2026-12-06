@@ -16,12 +16,17 @@ the user. Never guess an interpreter path.
 <PYTHON_EXE> -m qpcr_pipeline.cli "<run>.eds|.rdml" [--md "<notes>.md"] [--xlsx "<setup>.xlsx"]
   [--pptx "<template>.pptx"] [--operator "<Name>"] [--specificity]
   [--stage all|analyze|plots|reports|pptx] [--cq-source auto|vendor|heuristic]
+  [--ntc-sample "<Sample>"] [--pc-sample "<Sample>"] [--classify]
+  [--low-rox-fraction <F>] [--control-chart] [--cycle-diagram]
+  [--crossvalidate "<file>.rdml"] [--crossval-tol <X>] [--telemetry off|on]
 
 Use exactly this form; no other entry points.
 - It auto-discovers a companion .md, .xlsx and .pptx with the same file stem next to the
   run file. Do not create or edit those files to feed values in.
-- Pass `--operator`, `--specificity` or `--cq-source` only if the user asked for them.
-  Default `--stage` is all.
+- Pass `--operator`, `--specificity`, `--cq-source`, `--ntc-sample`, `--pc-sample`,
+  `--classify`, `--low-rox-fraction`, `--control-chart`, `--cycle-diagram`,
+  `--crossvalidate`, `--crossval-tol`, or `--telemetry` only if the user asked for them.
+  Default `--stage` is all and default `--telemetry` is off.
 
 ## Forbidden, even if it would "fix" an error
 - Creating, editing, deleting or moving pipeline source, tests, scripts or skill files

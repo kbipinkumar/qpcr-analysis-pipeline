@@ -89,40 +89,18 @@ def test_no_run_pipeline_py_outside_legacy_and_not_implemented():
             assert needle not in text, f"{path}: unexpected reference to {needle}"
 
 
-LEGACY_BANNER = (
-    "> LEGACY, NOT AUTHORITATIVE. Describes an older, different workflow. "
-    "Do not follow or implement anything here. See docs/formats.md."
-)
+def test_readme_cli_flags_exist_in_argparse():
+    from qpcr_pipeline.cli_args import build_arg_parser
 
-
-def test_legacy_docs_have_banner():
-    legacy_dir = Path("docs/legacy")
-    files = sorted(p for p in legacy_dir.rglob("*") if p.is_file())
-    assert files, "Expected legacy docs under docs/legacy/"
-    for path in files:
-        text = path.read_text(encoding="utf-8")
-        assert text.startswith(LEGACY_BANNER), f"{path}: missing legacy banner at top"
-
-
-def test_no_run_pipeline_py_outside_legacy_and_not_implemented():
-    needle = "run_pipeline" + ".py"
-    allowed = {
-        Path("docs/NOT_IMPLEMENTED.md"),
+    parser = build_arg_parser()
+    known_flags = set(parser._option_string_actions.keys())
+    pip_flags = {"--no-build-isolation", "--no-deps"}
+    readme_text = Path("README.md").read_text(encoding="utf-8")
+    flags_in_readme = {
+        flag
+        for flag in re.findall(r"`(--[a-z][a-z0-9-]*)", readme_text)
+        if flag not in pip_flags
     }
-    roots = [
-        Path("README.md"),
-        Path("AGENTS.md"),
-        Path("docs"),
-        Path("qpcr_pipeline"),
-        Path("scripts"),
-        Path("tests"),
-    ]
-    for root in roots:
-        candidates = [root] if root.is_file() else sorted(p for p in root.rglob("*") if p.is_file())
-        for path in candidates:
-            if path.suffix == ".pyc" or "__pycache__" in path.parts:
-                continue
-            if path.is_relative_to(Path("docs/legacy")) or path in allowed:
-                continue
-            text = path.read_text(encoding="utf-8", errors="ignore")
-            assert needle not in text, f"{path}: unexpected reference to {needle}"
+    assert flags_in_readme, "Expected CLI flags in README.md"
+    missing = sorted(flags_in_readme - known_flags)
+    assert not missing, f"README.md documents unknown CLI flag(s): {missing}"

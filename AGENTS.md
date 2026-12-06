@@ -9,12 +9,23 @@ See [docs/formats.md](docs/formats.md) for the verified `.eds` (v1.3.x XML/TSV &
 ```text
 qpcr_pipeline/
 ├── cli.py            # Entry point (`qpcr-analyze` / `python -m qpcr_pipeline.cli`), auto-discovery, stage dispatch
+├── cli_args.py       # Argument parser (`build_arg_parser`) and logging helpers
 ├── design_parser.py  # Parses `<Date> - <Experiment Title>.md` and `.xlsx` Sheet1 setup recipes
 ├── rdml_parser.py    # Bio-Rad CFX384 .rdml XML parser, dynamic row-to-temp mapping, -d(RFU)/dT melt peaks
 ├── eds_parser.py     # QuantStudio / ViiA7 .eds parser (Spec v2.0.0 JSON & v1.3.x XML/text)
+├── control_roles.py  # Control role mapping (`ntc`, `positive`, `sample`, `unknown`) & CLI overrides
 ├── qc_metrics.py     # Cq_Adj, Amp %, ΔCq, summary aggregation, replicate variation QC flags
+├── classification.py # Opt-in operational target classification (`--classify`, `--low-rox-fraction`)
 ├── plotting.py       # Dual 240-DPI PNG and Inkscape-editable SVG (`svg.fonttype = "none"`) plots
+├── control_chart.py  # Opt-in positive-vs-negative-control summary chart (`--control-chart`)
+├── protocol_model.py # Thermal protocol model extraction for `.eds` and `.rdml`
+├── cycle_diagram.py  # Opt-in schematic PCR cycle diagram (`--cycle-diagram`)
+├── crossvalidation.py# Opt-in EDS-vs-RDML cross-validation (`--crossvalidate`, `--crossval-tol`)
+├── telemetry.py      # Opt-in `qslib` instrument telemetry (`--telemetry on`)
+├── layout_params.py  # Cosmetic-only `LayoutParams` frozen dataclass
+├── report_sections.py# Markdown/LaTeX section helpers and `pdflatex` compilation
 ├── report_writer.py  # Markdown, LaTeX, and `pdflatex` PDF generation
+├── pptx_helpers.py   # PowerPoint slide helpers and well/summary table builders
 ├── pptx_builder.py   # Standardized 16:9 PowerPoint deck builder
 ├── thresholds.py     # Frozen `QCThresholds` dataclass and `DEFAULT_THRESHOLDS`
 ├── errors.py         # `InputError` exception for user-fixable input/output errors
