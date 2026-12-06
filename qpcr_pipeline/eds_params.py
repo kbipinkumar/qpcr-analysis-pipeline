@@ -1,13 +1,14 @@
 """Centralised analysis parameters for QuantStudio EDS v1.3.x raw multicomponent parsing."""
 
 from dataclasses import dataclass
+from typing import Optional
 
 
 @dataclass(frozen=True)
 class EdsAnalysisParams:
     """Heuristic re-implementation of baseline/threshold analysis for v1.3.x files.
 
-    Constants carried over from commit 70cd665 without a documented derivation;
+    Constants carried over from commit 70cd665; derivation undocumented;
     not validated against instrument software.
     """
 
@@ -28,6 +29,7 @@ class EdsAnalysisParams:
     cq_search_back_cycles: int = 3
     melt_smooth_min_points: int = 100
     melt_smooth_window: int = 11
+    cq_crosscheck_tolerance: Optional[float] = None
 
 
 DEFAULT_EDS_PARAMS = EdsAnalysisParams()

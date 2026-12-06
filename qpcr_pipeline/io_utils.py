@@ -1,11 +1,12 @@
 """Atomic file writing and preflight writability checks."""
 
+import math
 import os
 from pathlib import Path
 import stat
 import tempfile
 import threading
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from qpcr_pipeline.errors import InputError
 
@@ -52,6 +53,49 @@ def atomic_write_text(target: Path, content: str) -> None:
     except OSError:
         tmp_path.unlink(missing_ok=True)
         raise
+
+
+def format_meta_value(val: Any, default: str = "not recorded") -> str:
+    """Format a metadata value for display, returning ``default`` when None or blank."""
+    if val is None:
+        return default
+    if isinstance(val, float) and math.isnan(val):
+        return default
+    s = str(val).strip()
+    return s if s else default
+
+
+def format_temp_label(temp: Any, unit: str = "°C") -> str:
+    """Format an annealing temperature for display, returning 'n/a' when missing/NaN."""
+    if temp is None:
+        return "n/a"
+    try:
+        f = float(temp)
+    except (TypeError, ValueError):
+        return "n/a"
+    if math.isnan(f):
+        return "n/a"
+    val = int(f) if f.is_integer() else f
+    return f"{val} {unit}".strip() if unit else str(val)
+
+
+def unique_temps_sorted(values: Iterable[Any]) -> List[float]:
+    """Return sorted unique finite temperatures, with a single trailing NaN if any NaN is present."""
+    finite: List[float] = []
+    has_nan = False
+    for v in values:
+        if v is None:
+            has_nan = True
+            continue
+        f = float(v)
+        if math.isnan(f):
+            has_nan = True
+        elif f not in finite:
+            finite.append(f)
+    finite.sort()
+    if has_nan:
+        finite.append(float("nan"))
+    return finite
 
 
 def preflight_output_dirs(dirs: Dict[str, Path], stage: str) -> None:

@@ -14,6 +14,7 @@ from pptx.enum.text import PP_ALIGN, MSO_ANCHOR
 from pptx.exc import PackageNotFoundError
 from pptx.util import Inches, Pt
 
+from qpcr_pipeline.io_utils import format_meta_value, format_temp_label, unique_temps_sorted
 from qpcr_pipeline.plotting import plot_single_panel
 from qpcr_pipeline.thresholds import DEFAULT_THRESHOLDS, QCThresholds
 
@@ -97,12 +98,12 @@ def build_pptx(
     def add_footer(slide, page_num: int):
         tb_l = slide.shapes.add_textbox(Inches(0.55), Inches(7.05), Inches(3.0), Inches(0.3))
         p_l = tb_l.text_frame.paragraphs[0]
-        p_l.text = run_date or meta.get("date_made", "")[:10]
+        p_l.text = run_date or format_meta_value(meta.get("date_made"), "")[:10] or "not recorded"
         p_l.font.size = Pt(9.5); p_l.font.color.rgb = RGB_MUTED
 
         tb_c = slide.shapes.add_textbox(Inches(3.5), Inches(7.05), Inches(6.3), Inches(0.3))
         p_c = tb_c.text_frame.paragraphs[0]
-        p_c.text = f"Operator: {operator or '—'}"
+        p_c.text = f"Operator: {format_meta_value(operator)}"
         p_c.font.size = Pt(9.5); p_c.font.color.rgb = RGB_MUTED; p_c.alignment = PP_ALIGN.CENTER
 
         tb_r = slide.shapes.add_textbox(Inches(11.8), Inches(7.05), Inches(1.0), Inches(0.3))
@@ -144,26 +145,27 @@ def build_pptx(
     p2.text = f"\n{run_date}   |   Gradient qPCR Analysis" if run_date else "\nqPCR Analysis"
     p2.font.size = Pt(18); p2.font.color.rgb = RGB_DARK
     p3 = tf1.add_paragraph()
-    p3.text = f"\nInstrument: {meta.get('instrument', '').split(',')[0]}   |   Samples: {', '.join(samples)}   |   Operator: {operator or '—'}"
+    inst_short = format_meta_value(meta.get("instrument")).split(",")[0]
+    p3.text = f"\nInstrument: {inst_short}   |   Samples: {', '.join(samples)}   |   Operator: {format_meta_value(operator)}"
     p3.font.size = Pt(13); p3.font.color.rgb = RGB_MUTED
 
     slide_num = 2
 
     # Slide 2: Experiment Setup & Run Metadata (2-column cards + key finding banner)
     s2 = prs.slides.add_slide(layout)
-    add_title(s2, "Experiment Setup & Run Metadata", f"{meta.get('plate_format', '')} ({len(wells_df)} reactions populated)")
+    add_title(s2, "Experiment Setup & Run Metadata", f"{format_meta_value(meta.get('plate_format'))} ({len(wells_df)} reactions populated)")
     add_footer(s2, slide_num)
     slide_num += 1
 
     add_card_header(s2, Inches(0.55), Inches(1.18), Inches(5.85), "Run & Assay Metadata")
     meta_rows = [
         ("Objective", design_info.get("objective") or "qPCR specificity & gradient optimization"),
-        ("Operator", operator or "—"),
-        ("Instrument", meta.get("instrument", "")[:65]),
-        ("Plate Layout", f"{meta.get('plate_format', '')}; {len(wells_df)} wells populated"),
+        ("Operator", format_meta_value(operator)),
+        ("Instrument", format_meta_value(meta.get("instrument"))[:65]),
+        ("Plate Layout", f"{format_meta_value(meta.get('plate_format'))}; {len(wells_df)} wells populated"),
         ("Master Mix", design_info.get("master_mix") or "Per setup recipe"),
         ("Templates", design_info.get("template_input") or ", ".join(samples)),
-        ("Software", meta.get("software", "")[:55]),
+        ("Software", format_meta_value(meta.get("software"))[:55]),
     ]
     mtbl = s2.shapes.add_table(len(meta_rows), 2, Inches(0.55), Inches(1.56), Inches(5.85), Inches(4.15)).table
     mtbl.columns[0].width = Inches(1.55); mtbl.columns[1].width = Inches(4.30)
@@ -189,11 +191,13 @@ def build_pptx(
     add_card_header(s2, Inches(6.65), Inches(3.05), Inches(6.13), "Thermal & Detection Settings")
     ttbl = s2.shapes.add_table(4, 2, Inches(6.65), Inches(3.43), Inches(6.13), Inches(2.28)).table
     ttbl.columns[0].width = Inches(2.05); ttbl.columns[1].width = Inches(4.08)
+    lid_val = format_meta_value(meta.get("lid_temp_c"), "")
+    lid_str = f"Lid {lid_val} °C" if lid_val else "Lid not recorded"
     for i, (st, val) in enumerate([
-        ("Protocol", meta.get("thermal_protocol", "")),
-        ("Lid / Gradient", f"Lid {meta.get('lid_temp_c', '')} °C | Gradient {meta.get('gradient_range', 'N/A')}"),
-        ("Baseline Method", meta.get("bg_method", "")),
-        ("Cq Method", meta.get("cq_method", "")),
+        ("Protocol", format_meta_value(meta.get("thermal_protocol"))),
+        ("Lid / Gradient", f"{lid_str} | Gradient {format_meta_value(meta.get('gradient_range'), 'n/a')}"),
+        ("Baseline Method", format_meta_value(meta.get("bg_method"))),
+        ("Cq Method", format_meta_value(meta.get("cq_method"))),
     ]):
         bg = RGB_ALT_ROW if i % 2 == 0 else RGB_WHITE
         for j, tv in enumerate((st, val)):
@@ -262,7 +266,7 @@ def build_pptx(
         for i, (_, r) in enumerate(chunk.iterrows(), start=1):
             sd_str = "n/a" if pd.isna(r["SD_Cq"]) else f"{r['SD_Cq']:.2f}"
             cq_str = "Undetermined" if pd.isna(r["Mean_Cq"]) else f"{r['Mean_Cq']:.2f} ± {sd_str}"
-            vals = [r["Oligo_Combination"], f"{r['Annealing_Temp_C']} °C", r["Template"], f"{r['Amp_Pct']:.0f}%", cq_str, r["Melt_Curve_Analysis"]]
+            vals = [r["Oligo_Combination"], format_temp_label(r["Annealing_Temp_C"]), r["Template"], f"{r['Amp_Pct']:.0f}%", cq_str, r["Melt_Curve_Analysis"]]
             if include_specificity:
                 vals.append(r["Specificity_Assessment"])
             for j, val in enumerate(vals):
@@ -281,8 +285,8 @@ def build_pptx(
     tw = [Inches(0.95), Inches(0.95), Inches(2.05), Inches(1.35), Inches(1.95), Inches(1.45), Inches(2.10)]
     for oligo in oligos:
         sub_o = wells_df[wells_df["Oligo_Combination"] == oligo]
-        for temp in sorted(sub_o["Annealing_Temp_C"].unique()):
-            sub_t = sub_o[sub_o["Annealing_Temp_C"] == temp].copy()
+        for temp in unique_temps_sorted(sub_o["Annealing_Temp_C"]):
+            sub_t = (sub_o[sub_o["Annealing_Temp_C"].isna()] if pd.isna(temp) else sub_o[sub_o["Annealing_Temp_C"] == temp]).copy()
             sub_t = sub_t.sort_values(["Template", "Column"])
             row_ch = sub_t["Row"].iloc[0]
 
@@ -296,10 +300,10 @@ def build_pptx(
                 ])
 
             s = prs.slides.add_slide(layout)
-            t_str = f"{int(temp)}" if float(temp).is_integer() else f"{temp}"
+            t_hdr = "n/a" if pd.isna(temp) else f"{int(temp) if float(temp).is_integer() else temp}.0 °C"
             tb_t = s.shapes.add_textbox(Inches(0.55), Inches(0.28), Inches(11.5), Inches(0.55))
             p_t = tb_t.text_frame.paragraphs[0]
-            p_t.text = f"{oligo} - {t_str}.0 °C (Row {row_ch})"; p_t.font.size = Pt(24); p_t.font.bold = True; p_t.font.color.rgb = RGBColor(0x11, 0x11, 0x11)
+            p_t.text = f"{oligo} - {t_hdr} (Row {row_ch})"; p_t.font.size = Pt(24); p_t.font.bold = True; p_t.font.color.rgb = RGBColor(0x11, 0x11, 0x11)
 
             s.shapes.add_picture(str(amp_png), Inches(0.55), Inches(0.92), width=Inches(5.05))
             s.shapes.add_picture(str(melt_png), Inches(5.75), Inches(0.92), width=Inches(5.05))

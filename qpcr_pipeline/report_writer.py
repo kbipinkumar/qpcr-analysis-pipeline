@@ -7,6 +7,12 @@ from typing import Dict, List, Optional
 
 import pandas as pd
 
+from qpcr_pipeline.io_utils import (
+    atomic_write_text,
+    format_meta_value,
+    format_temp_label,
+    unique_temps_sorted,
+)
 from qpcr_pipeline.thresholds import DEFAULT_THRESHOLDS, QCThresholds
 
 logger = logging.getLogger("qpcr_pipeline")
@@ -57,27 +63,38 @@ def build_markdown(
     provenance_footer: str = "",
 ) -> str:
     """Generate the Markdown summary report."""
+    date_disp = run_date or format_meta_value(meta.get("date_made"), "")[:10] or "not recorded"
+    lid_disp = format_meta_value(meta.get("lid_temp_c"), "")
+    lid_str = f"{lid_disp} °C" if lid_disp else "not recorded"
     lines = [
         f"# {exp_title}",
-        f"**Run Date:** {run_date or meta.get('date_made', '')[:10]} | **Operator:** {operator or '—'}",
+        f"**Run Date:** {date_disp} | **Operator:** {format_meta_value(operator)}",
         "",
         "## 1. Run & Assay Metadata",
         "",
         "| Parameter | Value |",
         "| :--- | :--- |",
-        f"| **Operator** | {operator or '—'} |",
-        f"| **Experiment / Run** | {meta.get('experiment_id', '')} (`{meta.get('run_id', '')}`) |",
-        f"| **Date Made / Updated** | {meta.get('date_made', '')} / {meta.get('date_updated', '')} |",
-        f"| **Instrument** | {meta.get('instrument', '')} |",
-        f"| **Plate Format** | {meta.get('plate_format', '')} ({len(wells_df)} reactions populated) |",
-        f"| **Software** | {meta.get('software', '')} |",
-        f"| **Thermal Protocol** | `{meta.get('thermal_protocol', '')}` (Lid: {meta.get('lid_temp_c', '')} °C) |",
-        f"| **Baseline / Cq Method** | {meta.get('bg_method', '')} / {meta.get('cq_method', '')} |",
+        f"| **Operator** | {format_meta_value(operator)} |",
+        f"| **Experiment / Run** | {format_meta_value(meta.get('experiment_id'))} (`{format_meta_value(meta.get('run_id'))}`) |",
+        f"| **Date Made / Updated** | {format_meta_value(meta.get('date_made'))} / {format_meta_value(meta.get('date_updated'))} |",
+        f"| **Instrument** | {format_meta_value(meta.get('instrument'))} |",
+        f"| **Plate Format** | {format_meta_value(meta.get('plate_format'))} ({len(wells_df)} reactions populated) |",
+        f"| **Software** | {format_meta_value(meta.get('software'))} |",
+        f"| **Thermal Protocol** | `{format_meta_value(meta.get('thermal_protocol'))}` (Lid: {lid_str}) |",
+        f"| **Baseline / Cq Method** | {format_meta_value(meta.get('bg_method'))} / {format_meta_value(meta.get('cq_method'))} |",
     ]
     if design_info.get("master_mix"):
         lines.append(f"| **Master Mix** | {design_info['master_mix']} |")
     if design_info.get("template_input"):
         lines.append(f"| **Template Input** | {design_info['template_input']} |")
+    for opt_key, opt_lbl in (
+        ("sample_volume", "Sample Volume"),
+        ("passive_reference", "Passive Reference"),
+        ("instrument_serial", "Instrument Serial"),
+        ("firmware", "Firmware"),
+    ):
+        if meta.get(opt_key) is not None:
+            lines.append(f"| **{opt_lbl}** | {meta[opt_key]} |")
 
     if recipe_cols and recipe_rows:
         vol_lbl = f" ({total_vol} µL / reaction)" if total_vol else ""
@@ -106,7 +123,7 @@ def build_markdown(
         cq_str = f"Undetermined ({r['Replicates_Amplified']})" if pd.isna(r["Mean_Cq"]) else f"{r['Mean_Cq']:.2f} ± {sd_str} ({r['Replicates_Amplified']})"
         row_cells = [
             str(r["Oligo_Combination"]),
-            f"{r['Annealing_Temp_C']} °C",
+            format_temp_label(r["Annealing_Temp_C"]),
             str(r["Template"]),
             f"{r['Amp_Pct']:.0f}%",
             cq_str,
@@ -130,13 +147,15 @@ def build_markdown(
     for oligo in oligos:
         sub_o = wells_df[wells_df["Oligo_Combination"] == oligo]
         lines.extend([f"### {oligo}", ""])
-        for temp in sorted(sub_o["Annealing_Temp_C"].unique()):
-            row_ch = sub_o[sub_o["Annealing_Temp_C"] == temp]["Row"].iloc[0]
-            t_str = f"{int(temp)}" if float(temp).is_integer() else f"{temp}"
+        for temp in unique_temps_sorted(sub_o["Annealing_Temp_C"]):
+            sub_t = sub_o[sub_o["Annealing_Temp_C"].isna()] if pd.isna(temp) else sub_o[sub_o["Annealing_Temp_C"] == temp]
+            row_ch = sub_t["Row"].iloc[0]
+            t_str = "na" if pd.isna(temp) else (f"{int(temp)}" if float(temp).is_integer() else f"{temp}")
+            t_hdr = "n/a" if pd.isna(temp) else f"{t_str}.0 °C"
             amp_url = f"../png/{base_name}%20-%20{oligo}_{t_str}C_Row{row_ch}_amp.png".replace(" ", "%20")
             melt_url = f"../png/{base_name}%20-%20{oligo}_{t_str}C_Row{row_ch}_melt.png".replace(" ", "%20")
             lines.extend([
-                f"#### {oligo} — {t_str}.0 °C (Row {row_ch})",
+                f"#### {oligo} — {t_hdr} (Row {row_ch})",
                 "",
                 "| Amplification | Melt Peak |",
                 "| :---: | :---: |",
@@ -211,9 +230,10 @@ def build_latex_and_pdf(
     for _, r in summary_df.iterrows():
         sd_str = "n/a" if pd.isna(r["SD_Cq"]) else f"{r['SD_Cq']:.2f}"
         cq_str = "Undetermined" if pd.isna(r["Mean_Cq"]) else f"{r['Mean_Cq']:.2f} $\\pm$ {sd_str} ({r['Replicates_Amplified']})"
+        t_tex = "n/a" if pd.isna(r["Annealing_Temp_C"]) else f"{r['Annealing_Temp_C']} $^\\circ$C"
         cells = [
             tex_escape(r["Oligo_Combination"]),
-            f"{r['Annealing_Temp_C']} $^\\circ$C",
+            t_tex,
             tex_escape(r["Template"]),
             f"{r['Amp_Pct']:.0f}\\%",
             cq_str,
@@ -235,13 +255,15 @@ def build_latex_and_pdf(
     for oligo in list(dict.fromkeys(wells_df["Oligo_Combination"])):
         sub_o = wells_df[wells_df["Oligo_Combination"] == oligo]
         oligo_figs.append(f"\\subsection*{{{tex_escape(oligo)}}}")
-        for idx, temp in enumerate(sorted(sub_o["Annealing_Temp_C"].unique())):
-            row_ch = sub_o[sub_o["Annealing_Temp_C"] == temp]["Row"].iloc[0]
-            t_str = f"{int(temp)}" if float(temp).is_integer() else f"{temp}"
+        for idx, temp in enumerate(unique_temps_sorted(sub_o["Annealing_Temp_C"])):
+            sub_t = sub_o[sub_o["Annealing_Temp_C"].isna()] if pd.isna(temp) else sub_o[sub_o["Annealing_Temp_C"] == temp]
+            row_ch = sub_t["Row"].iloc[0]
+            t_str = "na" if pd.isna(temp) else (f"{int(temp)}" if float(temp).is_integer() else f"{temp}")
+            t_hdr = "n/a" if pd.isna(temp) else f"{t_str}.0 $^\\circ$C"
             p_amp = (png_dir / f"{base_name} - {oligo}_{t_str}C_Row{row_ch}_amp.png").as_posix()
             p_melt = (png_dir / f"{base_name} - {oligo}_{t_str}C_Row{row_ch}_melt.png").as_posix()
             oligo_figs.append(
-                f"\\subsubsection*{{{tex_escape(oligo)} --- {t_str}.0 $^\\circ$C (Row {row_ch})}}\n"
+                f"\\subsubsection*{{{tex_escape(oligo)} --- {t_hdr} (Row {row_ch})}}\n"
                 f"\\begin{{center}}\n\\includegraphics[width=0.48\\textwidth]{{{p_amp}}}\\hfill\n"
                 f"\\includegraphics[width=0.48\\textwidth]{{{p_melt}}}\n\\end{{center}}"
             )
@@ -269,6 +291,9 @@ def build_latex_and_pdf(
         if provenance_footer
         else ""
     )
+    date_tex = run_date or format_meta_value(meta.get("date_made"), "")[:10] or "not recorded"
+    lid_tex_val = format_meta_value(meta.get("lid_temp_c"), "")
+    lid_tex = f"{tex_escape(lid_tex_val)} $^\\circ$C" if lid_tex_val else "not recorded"
     tex_src = rf"""\documentclass[10pt,a4paper]{{article}}
 \usepackage[margin=0.6in]{{geometry}}
 \usepackage{{booktabs}}
@@ -278,8 +303,8 @@ def build_latex_and_pdf(
 \usepackage{{hyperref}}
 
 \title{{\textbf{{{tex_escape(exp_title)}}}\\[4pt]\large Gradient qPCR Analysis Summary}}
-\author{{Operator: {tex_escape(operator or '---')} \quad|\quad {tex_escape(meta.get('plate_format', ''))}}}
-\date{{{tex_escape(run_date or meta.get('date_made', '')[:10])}}}
+\author{{Operator: {tex_escape(format_meta_value(operator))} \quad|\quad {tex_escape(format_meta_value(meta.get('plate_format')))}}}
+\date{{{tex_escape(date_tex)}}}
 
 \begin{{document}}
 \maketitle
@@ -289,14 +314,14 @@ def build_latex_and_pdf(
 \toprule
 \textbf{{Parameter}} & \textbf{{Value}} \\
 \midrule
-Operator & {tex_escape(operator or '---')} \\
-Experiment / Run & {tex_escape(meta.get('experiment_id', ''))} ({tex_escape(meta.get('run_id', ''))}) \\
-Date Made / Updated & {tex_escape(meta.get('date_made', ''))} / {tex_escape(meta.get('date_updated', ''))} \\
-Instrument & {tex_escape(meta.get('instrument', ''))} \\
-Plate Format & {tex_escape(meta.get('plate_format', ''))} ({len(wells_df)} wells populated) \\
-Software & {tex_escape(meta.get('software', ''))} \\
-Thermal Protocol & {tex_escape(meta.get('thermal_protocol', ''))} (Lid: {tex_escape(meta.get('lid_temp_c', ''))} $^\circ$C) \\
-Baseline / Cq Method & {tex_escape(meta.get('bg_method', ''))} / {tex_escape(meta.get('cq_method', ''))} \\
+Operator & {tex_escape(format_meta_value(operator))} \\
+Experiment / Run & {tex_escape(format_meta_value(meta.get('experiment_id')))} ({tex_escape(format_meta_value(meta.get('run_id')))}) \\
+Date Made / Updated & {tex_escape(format_meta_value(meta.get('date_made')))} / {tex_escape(format_meta_value(meta.get('date_updated')))} \\
+Instrument & {tex_escape(format_meta_value(meta.get('instrument')))} \\
+Plate Format & {tex_escape(format_meta_value(meta.get('plate_format')))} ({len(wells_df)} wells populated) \\
+Software & {tex_escape(format_meta_value(meta.get('software')))} \\
+Thermal Protocol & {tex_escape(format_meta_value(meta.get('thermal_protocol')))} (Lid: {lid_tex}) \\
+Baseline / Cq Method & {tex_escape(format_meta_value(meta.get('bg_method')))} / {tex_escape(format_meta_value(meta.get('cq_method')))} \\
 \bottomrule
 \end{{tabular}}
 

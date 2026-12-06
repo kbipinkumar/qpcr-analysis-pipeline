@@ -202,7 +202,71 @@ def test_parse_eds_v1_multistage_cycling_and_interior_blank_cycle(tmp_path):
     analysis_txt = "Session Name\t\nWell\tSample Name\tDetector\tTask\tCt\n0\tSampleA\tGene1\tTarget\t20.0\n"
     with zipfile.ZipFile(eds, "w") as zf:
         zf.writestr("apldbio/sds/experiment.xml", "<Experiment><Name>MS</Name></Experiment>")
+        zf.writestr("apldbio/sds/plate_setup.xml", "<Plate><Rows>16</Rows><Columns>24</Columns></Plate>")
         zf.writestr("apldbio/sds/tcprotocol.xml", tc_xml)
         zf.writestr("apldbio/sds/analysis_result.txt", analysis_txt)
     meta, _ = parse_eds(eds)
     assert meta["n_cycles"] == 40
+
+
+def test_eds_nan_temp_and_none_metadata_end_to_end(tmp_path, monkeypatch):
+    """NaN Annealing_Temp_C and None metadata flow cleanly through reports, plots, PPTX, and CSV."""
+    from tests.conftest import write_synthetic_eds_v2
+
+    eds = write_synthetic_eds_v2(tmp_path / "10-01-2026 - NaN Temp Run.eds")
+    meta, _ = parse_eds(eds)
+    assert meta["lid_temp_c"] is None
+    assert meta["thermal_protocol"] is None
+    assert meta["bg_method"] is None
+
+    monkeypatch.setattr("sys.argv", ["qpcr-analyze", str(eds), "--stage", "reports"])
+    cli.main()
+
+    out_dir = tmp_path / "10-01-2026 - NaN Temp Run"
+    summary_csv = (out_dir / "csv" / "10-01-2026 - NaN Temp Run_summary.csv").read_text(encoding="utf-8")
+    assert "TargetA" in summary_csv
+    md_text = (out_dir / "markdown" / "10-01-2026 - NaN Temp Run.md").read_text(encoding="utf-8")
+    assert "not recorded" in md_text
+    assert "| n/a |" in md_text
+    assert (out_dir / "pptx" / "10-01-2026 - NaN Temp Run.pptx").exists()
+
+
+def test_eds_v1_missing_melt_temps_and_missing_rox(tmp_path, caplog):
+    from tests.conftest import write_synthetic_eds_v1_mc
+
+    eds = write_synthetic_eds_v1_mc(
+        tmp_path / "10-01-2026 - Missing Melt.eds",
+        include_sample_temps=False,
+    )
+    with caplog.at_level(logging.WARNING, logger="qpcr_pipeline"):
+        _, wells = parse_eds(eds)
+    assert len(wells) == 3
+    assert len(wells[0]["tmps"]) == 0
+    assert len(wells[0]["dflt"]) == 0
+    assert np.isnan(wells[0]["Tm_C"])
+    assert any("SampleTemperatures" in w for w in caplog.messages)
+
+
+def test_eds_missing_plate_geometry_raises_input_error(tmp_path):
+    from qpcr_pipeline.errors import InputError
+
+    bad_v2 = tmp_path / "bad_v2.eds"
+    with zipfile.ZipFile(bad_v2, "w") as zf:
+        zf.writestr("summary.json", json.dumps({"experimentName": "Bad"}))
+    with pytest.raises(InputError, match="plate geometry"):
+        parse_eds(bad_v2)
+
+    bad_v1 = tmp_path / "bad_v1.eds"
+    with zipfile.ZipFile(bad_v1, "w") as zf:
+        zf.writestr("apldbio/sds/experiment.xml", "<Experiment><Name>Bad</Name></Experiment>")
+        zf.writestr("apldbio/sds/analysis_result.txt", "Well\tSample Name\tDetector\tTask\tCt\n0\tS\tT\tTarget\t20\n")
+    with pytest.raises(InputError, match="plate_setup.xml"):
+        parse_eds(bad_v1)
+
+
+def test_epoch_ms_to_iso_invalid_returns_none(caplog):
+    from qpcr_pipeline.eds_parser import _epoch_ms_to_iso
+
+    with caplog.at_level(logging.WARNING, logger="qpcr_pipeline"):
+        assert _epoch_ms_to_iso("not-a-number") is None
+    assert any("Invalid epoch timestamp" in m for m in caplog.messages)

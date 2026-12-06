@@ -9,6 +9,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
+from qpcr_pipeline.io_utils import format_temp_label, unique_temps_sorted
 from qpcr_pipeline.thresholds import DEFAULT_THRESHOLDS, QCThresholds
 
 plt.rcParams["svg.fonttype"] = "none"
@@ -57,14 +58,17 @@ def plot_cq_comparison(
 
     for ax, oligo in zip(axes_1d, oligos):
         sub = summary_df[summary_df["Oligo_Combination"] == oligo].sort_values("Annealing_Temp_C")
-        temps = sorted(sub["Annealing_Temp_C"].unique())
+        temps = unique_temps_sorted(sub["Annealing_Temp_C"])
         x = np.arange(len(temps))
 
         for s_idx, tmpl in enumerate(samples):
             offset = (s_idx - (n_s - 1) / 2.0) * width
             vals, errs, raws = [], [], []
             for t in temps:
-                row = sub[(sub["Annealing_Temp_C"] == t) & (sub["Template"] == tmpl)]
+                if pd.isna(t):
+                    row = sub[sub["Annealing_Temp_C"].isna() & (sub["Template"] == tmpl)]
+                else:
+                    row = sub[(sub["Annealing_Temp_C"] == t) & (sub["Template"] == tmpl)]
                 if len(row):
                     r = row.iloc[0]
                     vals.append(r["Mean_Cq_Adj"])
@@ -89,7 +93,7 @@ def plot_cq_comparison(
         ax.axhline(thresholds.undetermined_cq, color="#666666", linestyle="--", linewidth=0.9, alpha=0.6)
         ax.set_title(oligo, fontsize=11, fontweight="bold")
         ax.set_xticks(x)
-        ax.set_xticklabels([f"{t} °C" for t in temps], fontsize=9)
+        ax.set_xticklabels([format_temp_label(t) for t in temps], fontsize=9)
         ax.set_ylim(0, max(52.0, thresholds.undetermined_cq + 7.0))
         ax.grid(axis="y", linestyle=":", alpha=0.5)
 
@@ -140,7 +144,7 @@ def plot_single_panel(
     if seen_a:
         ax_a.legend(fontsize=8, loc="upper left", frameon=True, framealpha=0.88)
     fig_a.tight_layout()
-    t_str = f"{int(temp)}" if float(temp).is_integer() else f"{temp}"
+    t_str = "na" if pd.isna(temp) else (f"{int(temp)}" if float(temp).is_integer() else f"{temp}")
     amp_png = save_dual(fig_a, png_dir, svg_dir, base_name, f"{oligo}_{t_str}C_Row{row_ch}_amp")
 
     fig_m, ax_m = plt.subplots(figsize=(5.1, 3.35))
@@ -178,7 +182,7 @@ def plot_oligo_combined(
 ) -> Path:
     """Generate multi-temperature combined Amplification & Melt curves for one oligo."""
     sub_wells = [w for w in wells if w["Oligo_Combination"] == oligo]
-    temps = sorted({w["Annealing_Temp_C"] for w in sub_wells})
+    temps = unique_temps_sorted(w["Annealing_Temp_C"] for w in sub_wells)
     samples = list(dict.fromkeys(w["Template"] for w in sub_wells))
     linestyles = ["-", "--", "-.", ":"]
 
@@ -187,7 +191,10 @@ def plot_oligo_combined(
 
     for r_idx, temp in enumerate(temps):
         ax_amp, ax_melt = axes[r_idx, 0], axes[r_idx, 1]
-        t_wells = [w for w in sub_wells if w["Annealing_Temp_C"] == temp]
+        if pd.isna(temp):
+            t_wells = [w for w in sub_wells if pd.isna(w["Annealing_Temp_C"])]
+        else:
+            t_wells = [w for w in sub_wells if w["Annealing_Temp_C"] == temp]
         for s_idx, tmpl in enumerate(samples):
             tw = [w for w in t_wells if w["Template"] == tmpl]
             col = color_map[tmpl]
@@ -199,13 +206,14 @@ def plot_oligo_combined(
                 if len(w["tmps"]):
                     ax_melt.plot(w["tmps"], w["dflt"], color=col, linestyle=ls, linewidth=1.6, alpha=0.88, label=lbl)
 
-        ax_amp.set_title(f"{temp:g} °C — Amplification", fontsize=10, fontweight="bold")
+        t_lbl = format_temp_label(temp)
+        ax_amp.set_title(f"{t_lbl} — Amplification", fontsize=10, fontweight="bold")
         ax_amp.set_xlabel("Cycle", fontsize=9)
         ax_amp.set_ylabel("RFU", fontsize=9)
         ax_amp.grid(True, linestyle=":", alpha=0.5)
         ax_amp.legend(fontsize=8, loc="upper left")
 
-        ax_melt.set_title(f"{temp:g} °C — Melt Curve (-dF/dT)", fontsize=10, fontweight="bold")
+        ax_melt.set_title(f"{t_lbl} — Melt Curve (-dF/dT)", fontsize=10, fontweight="bold")
         ax_melt.set_xlabel("Temperature (°C)", fontsize=9)
         ax_melt.set_ylabel("-dF/dT", fontsize=9)
         ax_melt.set_xlim(68, 95)

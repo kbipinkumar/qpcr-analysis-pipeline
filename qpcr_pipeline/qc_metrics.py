@@ -6,6 +6,7 @@ from typing import Dict, List, Optional, Tuple
 import numpy as np
 import pandas as pd
 
+from qpcr_pipeline.io_utils import unique_temps_sorted
 from qpcr_pipeline.thresholds import DEFAULT_THRESHOLDS, QCThresholds
 
 logger = logging.getLogger("qpcr_pipeline")
@@ -92,8 +93,11 @@ def build_summary_and_qc(
 
     for oligo in oligos:
         sub_o = df[df["Oligo_Combination"] == oligo]
-        for temp in sorted(sub_o["Annealing_Temp_C"].unique()):
-            sub_t = sub_o[sub_o["Annealing_Temp_C"] == temp]
+        for temp in unique_temps_sorted(sub_o["Annealing_Temp_C"]):
+            if pd.isna(temp):
+                sub_t = sub_o[sub_o["Annealing_Temp_C"].isna()]
+            else:
+                sub_t = sub_o[sub_o["Annealing_Temp_C"] == temp]
 
             present_samples = [s for s in samples if len(sub_t[sub_t["Template"] == s]) > 0]
             group_stats: Dict[str, Dict] = {}
@@ -171,14 +175,14 @@ def build_summary_and_qc(
                 if issues:
                     qc_flags.append({
                         "Oligo": oligo,
-                        "Temp": int(temp) if float(temp).is_integer() else temp,
+                        "Temp": None if pd.isna(temp) else (int(temp) if float(temp).is_integer() else temp),
                         "Template": tmpl,
                         "Flag": "; ".join(issues),
                     })
 
                 rows.append({
                     "Oligo_Combination": oligo,
-                    "Annealing_Temp_C": int(temp) if float(temp).is_integer() else temp,
+                    "Annealing_Temp_C": np.nan if pd.isna(temp) else (int(temp) if float(temp).is_integer() else temp),
                     "Template": tmpl,
                     "Replicates_Amplified": f"{n_amp}/{n_rep}",
                     "Amp_Pct": amp_pct,

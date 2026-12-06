@@ -3,16 +3,25 @@
 import json
 import logging
 from pathlib import Path
-from typing import Dict, List, Optional, Set, Tuple
+import re
+from typing import Any, Dict, List, Optional, Set, Tuple
 import zipfile
 
 import numpy as np
 
 from qpcr_pipeline.eds_params import DEFAULT_EDS_PARAMS, EdsAnalysisParams
 from qpcr_pipeline.eds_v1_parser import _epoch_ms_to_iso, _parse_eds_v1, _parse_num_series
+from qpcr_pipeline.errors import InputError
 from qpcr_pipeline.thresholds import DEFAULT_THRESHOLDS, QCThresholds
 
 logger = logging.getLogger("qpcr_pipeline")
+
+_BLOCK_TYPE_GEOMETRY: Dict[str, Tuple[int, int]] = {
+    "48": (6, 8),
+    "96": (8, 12),
+    "384": (16, 24),
+    "1536": (32, 48),
+}
 
 
 def derive_eds_n_cycles(analysis: Dict) -> Optional[int]:
@@ -27,11 +36,26 @@ def derive_eds_n_cycles(analysis: Dict) -> Optional[int]:
     return max_len if max_len > 0 else None
 
 
+def _derive_v2_plate_geometry(plate: Dict[str, Any], summary: Dict[str, Any], eds_path: Path) -> Tuple[int, int]:
+    rows = plate.get("rows")
+    cols = plate.get("columns")
+    if isinstance(rows, int) and isinstance(cols, int) and rows > 0 and cols > 0:
+        return rows, cols
+    block = str(summary.get("blockType") or "").strip()
+    m = re.match(r"^(\d+)-well$", block, re.IGNORECASE)
+    if m and m.group(1) in _BLOCK_TYPE_GEOMETRY:
+        return _BLOCK_TYPE_GEOMETRY[m.group(1)]
+    raise InputError(
+        f"Cannot determine plate geometry in {eds_path.name}: "
+        "missing setup/plate_setup.json rows/columns and recognised summary.json blockType."
+    )
+
+
 def _parse_eds_v2(
     zf: zipfile.ZipFile,
     names: Set[str],
     eds_path: Path,
-    default_temp: float,
+    default_temp: Optional[float],
     thresholds: QCThresholds,
 ) -> Tuple[Dict, List[Dict]]:
     summary = json.loads(zf.read("summary.json"))
@@ -40,6 +64,7 @@ def _parse_eds_v2(
     analysis = json.loads(zf.read("primary/analysis_result.json")) if "primary/analysis_result.json" in names else {}
     multi = json.loads(zf.read("primary/multicomponent_data.json")) if "primary/multicomponent_data.json" in names else {}
 
+    n_rows, n_cols = _derive_v2_plate_geometry(plate, summary, eds_path)
     warnings: List[str] = []
     n_cycles = derive_eds_n_cycles(analysis)
     if n_cycles is None:
@@ -47,26 +72,50 @@ def _parse_eds_v2(
         logger.warning(msg)
         warnings.append(msg)
 
-    meta = {
+    inst_type = str(summary.get("instrumentType") or "").strip()
+    block_type = str(summary.get("blockType") or "").strip()
+    if inst_type and block_type:
+        instrument: Optional[str] = f"{inst_type} ({block_type})"
+    elif inst_type:
+        instrument = inst_type
+    else:
+        instrument = None
+
+    lid_raw = summary.get("coverTemperature")
+    if lid_raw is None:
+        lid_raw = run_sum.get("coverTemperature")
+    lid_temp_c = str(lid_raw).strip() if lid_raw is not None and str(lid_raw).strip() else None
+
+    meta: Dict[str, Any] = {
         "source_type": "eds",
-        "eds_spec_version": "2.0.0",
-        "experiment_id": summary.get("experimentName", eds_path.stem),
-        "run_id": summary.get("runStatus", ""),
-        "instrument": f"{summary.get('instrumentType', '')} ({summary.get('blockType', '')})".strip(),
-        "date_made": str(run_sum.get("startTime", "")),
-        "date_updated": str(run_sum.get("endTime", "")),
-        "plate_format": summary.get("blockType", "384-well"),
-        "software": "QuantStudio Design & Analysis v2",
-        "bg_method": "QuantStudio Baseline",
-        "cq_method": "Relative Threshold / Ct",
-        "thermal_protocol": eds_path.name,
-        "lid_temp_c": "105",
+        "eds_spec_version": str(summary.get("specVersion") or "").strip() or "2.0.0",
+        "experiment_id": str(summary.get("experimentName") or "").strip() or None,
+        "run_id": str(summary.get("runStatus") or "").strip() or None,
+        "experimenter_id": str(summary.get("operator") or run_sum.get("operator") or "").strip() or None,
+        "instrument": instrument,
+        "date_made": str(run_sum.get("startTime") or "").strip() or None,
+        "date_updated": str(run_sum.get("endTime") or "").strip() or None,
+        "plate_format": block_type or f"{n_rows}x{n_cols} ({n_rows * n_cols}-well)",
+        "software": str(summary.get("softwareVersion") or summary.get("software") or "").strip() or None,
+        "bg_method": str(analysis.get("baselineMethod") or analysis.get("bgMethod") or "").strip() or None,
+        "cq_method": str(analysis.get("cqMethod") or "").strip() or "Cq reported by instrument software",
+        "thermal_protocol": str(summary.get("thermalProtocol") or "").strip() or None,
+        "lid_temp_c": lid_temp_c,
+        "sample_volume": None,
+        "passive_reference": None,
+        "instrument_serial": None,
+        "firmware": None,
         "row_temp_map": {},
         "n_cycles": n_cycles,
         "warnings": warnings,
     }
+    for key in ("experiment_id", "run_id", "experimenter_id", "instrument", "date_made", "date_updated", "software", "bg_method", "thermal_protocol", "lid_temp_c"):
+        if meta.get(key) is None:
+            msg = f"Metadata field '{key}' not recorded in v2 .eds archive."
+            logger.warning(msg)
+            warnings.append(msg)
 
-    n_cols = 24 if "384" in meta["plate_format"] else 12
+    anneal_temp = float(default_temp) if default_temp is not None else np.nan
     setup_by_idx = {w["index"]: w for w in plate.get("wells", [])}
     bubble_by_idx = {w["wellIndex"]: w.get("bubbleFound", False) for w in multi.get("wellData", [])}
 
@@ -77,10 +126,10 @@ def _parse_eds_v2(
         col_idx = (idx % n_cols) + 1
         well = f"{row_ch}{col_idx}"
         sw = setup_by_idx.get(idx, {})
-        sample = sw.get("sampleName", "Unknown")
+        sample = sw.get("sampleName") or "Unknown"
 
         for rr in wr.get("reactionResults", []):
-            target = rr.get("targetName", "Target")
+            target = rr.get("targetName") or "Target"
             amp = rr.get("amplificationResult", {})
             melt = rr.get("meltResult", {})
             raw_cq = amp.get("cq", -1.0)
@@ -102,7 +151,7 @@ def _parse_eds_v2(
                 "Row": row_ch,
                 "Column": col_idx,
                 "Oligo_Combination": target,
-                "Annealing_Temp_C": default_temp,
+                "Annealing_Temp_C": anneal_temp,
                 "Template": sample,
                 "Cq": cq,
                 "Cq_Adj": thresholds.undetermined_cq if np.isnan(cq) else cq,
@@ -124,7 +173,7 @@ def _parse_eds_v2(
 
 def parse_eds(
     eds_path: Path,
-    default_temp: float = 62.0,
+    default_temp: Optional[float] = None,
     thresholds: Optional[QCThresholds] = None,
     params: Optional[EdsAnalysisParams] = None,
 ) -> Tuple[Dict, List[Dict]]:

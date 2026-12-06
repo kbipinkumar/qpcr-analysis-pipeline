@@ -96,7 +96,7 @@ def _resolve_operator(cli_op: Optional[str], meta: dict, design_info: dict, sour
     """Resolve operator name and its source ('cli', 'rdml', 'eds', 'md', or 'default')."""
     if cli_op:
         return cli_op, "cli"
-    meta_op = meta.get("experimenter_id", "")
+    meta_op = meta.get("experimenter_id") or ""
     if meta_op and meta_op.lower() != "admin":
         return meta_op, (source_type or "rdml")
     md_op = design_info.get("operator", "")
@@ -210,10 +210,18 @@ def _run(args: argparse.Namespace) -> None:
                     total_vol = design_info["md_total_vol"]
 
                 if in_path.suffix.lower() == ".eds":
-                    temps = design_info.get("temps_mentioned") or [62]
+                    temps = design_info.get("temps_mentioned") or []
+                    unique_temps = sorted({float(t) for t in temps})
+                    eds_temp = unique_temps[0] if len(unique_temps) == 1 else None
+                    if len(unique_temps) > 1:
+                        logger.warning(
+                            "Multiple design temperatures (%s) found for .eds run without row mapping; "
+                            "Annealing_Temp_C will remain NaN unless defined in protocol.",
+                            unique_temps,
+                        )
                     meta, wells_raw = parse_eds(
                         in_path,
-                        default_temp=float(temps[0]),
+                        default_temp=eds_temp,
                         thresholds=DEFAULT_THRESHOLDS,
                         params=DEFAULT_EDS_PARAMS,
                     )
