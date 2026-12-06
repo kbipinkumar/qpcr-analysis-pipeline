@@ -106,6 +106,14 @@ def _resolve_operator(cli_op: Optional[str], meta: dict, design_info: dict, sour
     return "—", "default"
 
 
+def output_dir_for(input_path: Path) -> Path:
+    """Return the output root directory for an input .eds or .rdml file."""
+    p = Path(input_path)
+    ext_suffix = p.suffix.lstrip(".").lower()
+    out_dir_name = f"{p.stem}_{ext_suffix}" if ext_suffix else p.stem
+    return p.parent / out_dir_name
+
+
 def _run(args: argparse.Namespace) -> None:
     warnings_collected: List[str] = []
     stream_handler = logging.StreamHandler(sys.stderr)
@@ -143,9 +151,7 @@ def _run(args: argparse.Namespace) -> None:
         }
         provenance_footer = format_provenance_footer(pipeline_info, inputs_info["run_file"]["sha256"])
 
-        ext_suffix = in_path.suffix.lstrip(".").lower()
-        out_dir_name = f"{base_name}_{ext_suffix}" if ext_suffix else base_name
-        out_root = in_path.parent / out_dir_name
+        out_root = output_dir_for(in_path)
         out_root_abs = Path(os.path.abspath(out_root))
         pre_existing = (
             {Path(os.path.abspath(p)) for p in out_root_abs.rglob("*") if p.is_file() or p.is_symlink()}
