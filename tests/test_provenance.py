@@ -30,7 +30,7 @@ def test_end_to_end_provenance_and_stale_detection(tmp_path, monkeypatch):
     assert prov_path.exists()
     prov = json.loads(prov_path.read_text(encoding="utf-8"))
 
-    assert prov["schema_version"] == 5
+    assert prov["schema_version"] == 6
     assert prov["status"] == "complete"
     assert prov["error"] is None
     assert prov["pipeline"]["name"] == "qpcr-analysis-pipeline"
@@ -149,7 +149,7 @@ def test_old_provenance_replaced_and_marked_failed_on_midrun_error(tmp_path, mon
 
     prov = json.loads(prov_path.read_text(encoding="utf-8"))
     assert "stale" not in prov
-    assert prov["schema_version"] == 5
+    assert prov["schema_version"] == 6
     assert prov["status"] == "failed"
     assert prov["error"] == {"type": "RuntimeError", "message": "plot failure"}
     # CSVs written before plot failure are recorded
@@ -340,7 +340,7 @@ def test_provenance_assumptions_vs_derived_fields_and_cq_source_counts(tmp_path)
         },
         cq_source_counts={"vendor": 2, "heuristic": 1},
     )
-    assert prov["schema_version"] == 5
+    assert prov["schema_version"] == 6
     assert prov["assumptions"] == ["annealing_temp_c"]
     assert prov["derived_fields"] == ["cq_source", "plate_format"]
     assert prov["derived"]["cq_source_counts"] == {"vendor": 2, "heuristic": 1}

@@ -12,6 +12,7 @@ from typing import Dict, List, Optional, Tuple
 
 import pandas as pd
 
+from qpcr_pipeline.classification import ClassificationParams, classify_summary
 from qpcr_pipeline.control_roles import apply_cli_control_overrides
 from qpcr_pipeline.design_parser import parse_md_design, parse_run_name, parse_xlsx_recipe
 from qpcr_pipeline.eds_params import DEFAULT_EDS_PARAMS
@@ -183,11 +184,14 @@ def _run(args: argparse.Namespace) -> None:
             "cq_source": args.cq_source,
             "ntc_sample": list(getattr(args, "ntc_sample", None) or []),
             "pc_sample": list(getattr(args, "pc_sample", None) or []),
+            "classify": bool(getattr(args, "classify", False)),
+            "low_rox_fraction": getattr(args, "low_rox_fraction", None),
         }
 
         run_meta: Optional[dict] = None
         cq_source_counts: Optional[Dict[str, int]] = None
         omitted_wells_excluded: Optional[int] = None
+        cls_params_out: Optional[Dict[str, Any]] = None
 
         def _make_prov(status: str, files: List[Path], stale: List[str], err: Optional[dict] = None) -> dict:
             resolved_args["specificity"] = include_spec
@@ -213,6 +217,7 @@ def _run(args: argparse.Namespace) -> None:
                 run_file_metadata_sources=run_meta.get("_sources") if run_meta else None,
                 cq_source_counts=cq_source_counts,
                 omitted_wells_excluded=omitted_wells_excluded,
+                classification_params=cls_params_out,
             )
 
         written_files: List[Path] = []
@@ -273,6 +278,10 @@ def _run(args: argparse.Namespace) -> None:
                     omitted_wells_excluded = int(df_wells["Vendor_Omitted"].fillna(False).astype(bool).sum())
                 df_wells["Cq_Rounded"] = df_wells["Cq"].round(2)
                 summary_df, qc_flags = build_summary_and_qc(df_wells, thresholds=DEFAULT_THRESHOLDS, n_cycles=n_cycles)
+                if getattr(args, "classify", False):
+                    cls_params = ClassificationParams(low_rox_fraction=getattr(args, "low_rox_fraction", None))
+                    cls_params_out = asdict(cls_params)
+                    summary_df, _ = classify_summary(summary_df, df_wells, thresholds=DEFAULT_THRESHOLDS, params=cls_params)
 
                 wells_csv = dirs["csv"] / f"{base_name}.csv"
                 summary_csv = dirs["csv"] / f"{base_name}_summary.csv"
@@ -383,6 +392,8 @@ def main():
     parser.add_argument("--cq-source", default="auto", choices=["auto", "vendor", "heuristic"], help="EDS v1 Cq source selection")
     parser.add_argument("--ntc-sample", action="append", default=[], help="Sample name to treat as NTC (repeatable)")
     parser.add_argument("--pc-sample", action="append", default=[], help="Sample name to treat as positive control (repeatable)")
+    parser.add_argument("--classify", action="store_true", help="Add operational target classification labels to summary outputs")
+    parser.add_argument("--low-rox-fraction", type=float, default=None, help="Flag Low ROX when passive reference median < fraction * plate median")
     args = parser.parse_args()
 
     try:

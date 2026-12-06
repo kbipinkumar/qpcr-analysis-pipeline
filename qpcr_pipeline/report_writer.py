@@ -92,11 +92,18 @@ def build_markdown(
                 lines.append("| " + " | ".join(r) + " |")
 
     lines.extend(["", "## 3. Summary of Results", ""])
+    has_cls = "Target_Classification" in summary_df.columns
     hdr_cols = ["Oligo Combination", "Annealing Temp (°C)", "Template Type", "Amp %", "Cq Value (Mean ± SD)", "Melt Curve Analysis"]
     if include_specificity:
         hdr_cols.append("Specificity Assessment")
+    if has_cls:
+        hdr_cols.append("Classification")
     lines.append("| " + " | ".join(hdr_cols) + " |")
-    lines.append("| :--- | :---: | :--- | :---: | :---: | :--- |" + (" :--- |" if include_specificity else ""))
+    lines.append(
+        "| :--- | :---: | :--- | :---: | :---: | :--- |"
+        + (" :--- |" if include_specificity else "")
+        + (" :--- |" if has_cls else "")
+    )
 
     for _, r in summary_df.iterrows():
         sd_str = "n/a" if pd.isna(r["SD_Cq"]) else f"{r['SD_Cq']:.2f}"
@@ -111,6 +118,8 @@ def build_markdown(
         ]
         if include_specificity:
             row_cells.append(str(r["Specificity_Assessment"]))
+        if has_cls:
+            row_cells.append(str(r["Target_Classification"]))
         lines.append("| " + " | ".join(row_cells) + " |")
 
     lines.extend([
@@ -143,6 +152,19 @@ def build_markdown(
                 "",
             ])
 
+    cls_tex = ""
+    if has_cls:
+        cls_rows = [
+            f"{tex_escape(lbl)} & {int(cnt)} \\\\"
+            for lbl, cnt in summary_df["Target_Classification"].value_counts().items()
+        ]
+        cls_tex = (
+            "\n\\subsection*{Target Classification Counts}\n\\footnotesize\n"
+            "\\begin{tabular}{l c}\n\\toprule\n\\textbf{Classification} & \\textbf{Count} \\\\\n\\midrule\n"
+            + "\n".join(cls_rows)
+            + "\n\\bottomrule\n\\end{tabular}\n\\normalsize\n"
+        )
+
     n_amp_total = int(wells_df["Amplified"].sum())
     lines.extend([
         "## 6. QC & Diagnostics",
@@ -159,6 +181,12 @@ def build_markdown(
         for q in qc_flags:
             t_disp = "—" if q["Temp"] in (None, "—") else f"{q['Temp']} °C"
             lines.append(f"| {q['Oligo']} | {t_disp} | {q['Template']} | {q['Flag']} |")
+
+    if has_cls:
+        cls_counts = summary_df["Target_Classification"].value_counts()
+        lines.extend(["", "### Target Classification Counts", "", "| Classification | Count |", "| :--- | :---: |"])
+        for lbl, cnt in cls_counts.items():
+            lines.append(f"| {lbl} | {int(cnt)} |")
 
     if provenance_footer:
         lines.extend(["", "---", "", f"*{provenance_footer}*"])
@@ -190,6 +218,7 @@ def build_latex_and_pdf(
     """Generate LaTeX report and compile to PDF using pdflatex."""
     recipe_section = build_tex_recipe_section(recipe_cols, recipe_rows, total_vol)
 
+    has_cls = "Target_Classification" in summary_df.columns
     rows_tex = []
     for _, r in summary_df.iterrows():
         sd_str = "n/a" if pd.isna(r["SD_Cq"]) else f"{r['SD_Cq']:.2f}"
@@ -205,11 +234,19 @@ def build_latex_and_pdf(
         ]
         if include_specificity:
             cells.append(tex_escape(r["Specificity_Assessment"]))
+        if has_cls:
+            cells.append(tex_escape(r["Target_Classification"]))
         rows_tex.append(" & ".join(cells) + " \\\\")
 
-    if include_specificity:
+    if include_specificity and has_cls:
+        sum_spec = "p{1.8cm} c p{1.4cm} c p{2.1cm} p{3.6cm} p{2.8cm} p{2.2cm}"
+        sum_hdr = "\\textbf{Oligo} & \\textbf{Temp} & \\textbf{Template} & \\textbf{Amp \\%} & \\textbf{Cq (Mean $\\pm$ SD)} & \\textbf{Melt Curve Analysis} & \\textbf{Specificity} & \\textbf{Classification} \\\\"
+    elif include_specificity:
         sum_spec = "p{2.1cm} c p{1.5cm} c p{2.4cm} p{4.2cm} p{3.5cm}"
         sum_hdr = "\\textbf{Oligo} & \\textbf{Temp} & \\textbf{Template} & \\textbf{Amp \\%} & \\textbf{Cq (Mean $\\pm$ SD)} & \\textbf{Melt Curve Analysis} & \\textbf{Specificity} \\\\"
+    elif has_cls:
+        sum_spec = "p{2.1cm} c p{1.5cm} c p{2.4cm} p{5.2cm} p{2.6cm}"
+        sum_hdr = "\\textbf{Oligo} & \\textbf{Temp} & \\textbf{Template} & \\textbf{Amp \\%} & \\textbf{Cq (Mean $\\pm$ SD)} & \\textbf{Melt Curve Analysis} & \\textbf{Classification} \\\\"
     else:
         sum_spec = "p{2.4cm} c p{1.8cm} c p{2.6cm} p{6.8cm}"
         sum_hdr = "\\textbf{Oligo} & \\textbf{Temp} & \\textbf{Template} & \\textbf{Amp \\%} & \\textbf{Cq (Mean $\\pm$ SD)} & \\textbf{Melt Curve Analysis} \\\\"
@@ -245,6 +282,19 @@ def build_latex_and_pdf(
             "\\textbf{Oligo} & \\textbf{Temp} & \\textbf{Template} & \\textbf{QC Callout} \\\\\n\\midrule\n\\endhead\n"
             + "\n".join(qc_rows)
             + "\n\\bottomrule\n\\end{longtable}\n\\normalsize"
+        )
+
+    cls_tex = ""
+    if has_cls:
+        cls_rows = [
+            f"{tex_escape(lbl)} & {int(cnt)} \\\\"
+            for lbl, cnt in summary_df["Target_Classification"].value_counts().items()
+        ]
+        cls_tex = (
+            "\n\\subsection*{Target Classification Counts}\n\\footnotesize\n"
+            "\\begin{tabular}{l c}\n\\toprule\n\\textbf{Classification} & \\textbf{Count} \\\\\n\\midrule\n"
+            + "\n".join(cls_rows)
+            + "\n\\bottomrule\n\\end{tabular}\n\\normalsize\n"
         )
 
     n_amp_total = int(wells_df["Amplified"].sum())
@@ -320,7 +370,7 @@ Baseline / Cq Method & {tex_escape(_meta_disp(meta, 'bg_method'))} / {tex_escape
   \item \textbf{{Replicate Variation Callouts}}: {len(qc_flags)}/{len(summary_df)} conditions flagged for wide Cq spread (SD $\ge$ {thresholds.cq_sd_flag:.1f} or CV $\ge$ {thresholds.cq_cv_flag_pct:g}\%), Tm shifts (SD $>$ {thresholds.tm_sd_flag_c:.1f} $^\circ$C), or partial dropouts.
 \end{{itemize}}
 {qc_table}
-{footer_tex}
+{cls_tex}{footer_tex}
 \end{{document}}
 """
     return compile_tex_to_pdf(base_name, tex_src, latex_dir, pdf_dir, written_files=written_files)

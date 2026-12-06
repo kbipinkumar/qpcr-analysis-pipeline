@@ -191,11 +191,18 @@ def build_summary_slides(
     prs, layout, slide_num: int, run_date: str, meta: Dict, operator: str,
     summary_df: pd.DataFrame, include_specificity: bool,
 ) -> int:
+    has_cls = "Target_Classification" in summary_df.columns
     scols = ["Oligo", "Temp", "Template", "Amp %", "Cq (Mean ± SD)", "Melt Curve Analysis"]
     sw = [Inches(1.65), Inches(0.75), Inches(1.25), Inches(0.80), Inches(2.05), Inches(5.90)]
-    if include_specificity:
+    if include_specificity and has_cls:
+        scols.extend(["Specificity Assessment", "Classification"])
+        sw = [Inches(1.30), Inches(0.65), Inches(1.00), Inches(0.70), Inches(1.70), Inches(2.90), Inches(2.35), Inches(1.80)]
+    elif include_specificity:
         scols.append("Specificity Assessment")
         sw = [Inches(1.45), Inches(0.70), Inches(1.10), Inches(0.75), Inches(1.85), Inches(3.55), Inches(3.00)]
+    elif has_cls:
+        scols.append("Classification")
+        sw = [Inches(1.45), Inches(0.70), Inches(1.10), Inches(0.75), Inches(1.85), Inches(4.55), Inches(2.00)]
 
     chunk_size = 10
     chunks = [summary_df.iloc[i:i + chunk_size] for i in range(0, len(summary_df), chunk_size)]
@@ -216,6 +223,8 @@ def build_summary_slides(
             vals = [r["Oligo_Combination"], format_temp_label(r["Annealing_Temp_C"]), r["Template"], f"{r['Amp_Pct']:.0f}%", cq_str, r["Melt_Curve_Analysis"]]
             if include_specificity:
                 vals.append(r["Specificity_Assessment"])
+            if has_cls:
+                vals.append(r["Target_Classification"])
             for j, val in enumerate(vals):
                 c = tbl.cell(i, j); c.vertical_anchor = MSO_ANCHOR.MIDDLE
                 p = c.text_frame.paragraphs[0]; p.text = str(val); p.font.size = Pt(8.5); p.font.color.rgb = RGB_DARK
@@ -253,6 +262,13 @@ def build_qc_slide(
         p_ok = tb_ok.text_frame.paragraphs[0]
         p_ok.text = "All technical replicate sets passed QC without wide Cq spread or Tm shifts."
         p_ok.font.size = Pt(14); p_ok.font.color.rgb = RGB_DARK
+
+    if "Target_Classification" in summary_df.columns:
+        cls_summary = " | ".join(f"{lbl}: {int(cnt)}" for lbl, cnt in summary_df["Target_Classification"].value_counts().items())
+        tb_cls = s_qc.shapes.add_textbox(Inches(0.45), Inches(6.62), Inches(12.4), Inches(0.35))
+        p_cls = tb_cls.text_frame.paragraphs[0]
+        p_cls.text = f"Classification counts — {cls_summary}"
+        p_cls.font.size = Pt(9.5); p_cls.font.bold = True; p_cls.font.color.rgb = RGB_NAVY
 
     if provenance_footer and s_qc.notes_slide.notes_text_frame is not None:
         s_qc.notes_slide.notes_text_frame.text = provenance_footer

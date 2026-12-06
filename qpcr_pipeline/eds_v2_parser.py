@@ -250,6 +250,19 @@ def _parse_eds_v2(
         for t in plate.get("targets", [])
         if isinstance(t, dict) and t.get("name")
     }
+    passive_ref = str(plate.get("passiveReference") or "").strip() or None
+    rox_med_by_idx: Dict[int, float] = {}
+    if passive_ref:
+        for mw in multi.get("wellData", []):
+            w_idx = mw.get("wellIndex")
+            if w_idx is None:
+                continue
+            for dd in mw.get("dyeData", []):
+                if str(dd.get("dyeName") or "").strip() == passive_ref:
+                    fl_arr = np.array(dd.get("fluorescences") or [], dtype=float)
+                    if len(fl_arr) and np.any(np.isfinite(fl_arr)):
+                        rox_med_by_idx[w_idx] = float(np.nanmedian(fl_arr))
+                    break
     bubble_by_idx = {w["wellIndex"]: bool(w.get("bubbleFound")) for w in multi.get("wellData", [])}
 
     wells: List[Dict] = []
@@ -327,6 +340,7 @@ def _parse_eds_v2(
                 "Min_RFU": float(np.min(drn)) if len(drn) else np.nan,
                 "Tm_C": tm_peak,
                 "Melt_Peak_dFdT": float(np.max(dflt)) if len(dflt) else np.nan,
+                "ROX_Median": rox_med_by_idx[idx] if idx in rox_med_by_idx else np.nan,
                 "Bubble_Found": bool(bubble_by_idx.get(idx)),
                 "cycs": cycs,
                 "fls": drn,
