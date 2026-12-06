@@ -254,7 +254,7 @@ def build_provenance(
         inputs_out["run_file_metadata_sources"] = dict(run_file_metadata_sources)
         assumptions = sorted(
             k for k, src in run_file_metadata_sources.items()
-            if not str(src).startswith("file:") and src != "not_recorded"
+            if not str(src).startswith("file:") and src not in ("not_recorded", "not_parsed")
         )
     else:
         assumptions = []

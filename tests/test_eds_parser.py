@@ -133,7 +133,7 @@ def test_parse_eds_v2_json(tmp_path):
     eds = _write_synthetic_eds_v2(tmp_path / "10-01-2026 - V2 Run.eds")
     meta, wells = parse_eds(eds, thresholds=QCThresholds(undetermined_cq=42.0))
 
-    assert meta["eds_spec_version"] == "2.0.0"
+    assert meta["eds_spec_version"] is None
     assert meta["n_cycles"] == 40
     assert len(wells) == 2
     assert wells[0]["Well"] == "A1" and wells[0]["Amplified"] is True and wells[0]["Cq"] == pytest.approx(21.5)

@@ -60,10 +60,13 @@ def test_blank_eds_v1_canary(tmp_path, caplog):
         "eds_spec_version", "experiment_id", "run_id", "experimenter_id",
         "instrument", "date_made", "date_updated", "software",
         "thermal_protocol", "lid_temp_c", "sample_volume",
-        "passive_reference", "instrument_serial", "firmware",
+        "passive_reference",
     ):
         assert meta[key] is None, f"Expected meta[{key!r}] to be None"
         assert meta["_sources"][key] == "not_recorded"
+    for key in ("instrument_serial", "firmware"):
+        assert meta[key] is None
+        assert meta["_sources"][key] == "not_parsed"
 
     assert any("tcprotocol.xml" in m for m in caplog.messages)
     assert any("SampleTemperatures" in m for m in caplog.messages)
@@ -99,15 +102,18 @@ def test_blank_eds_v2_canary(tmp_path, caplog):
         meta, wells = parse_eds(eds)
 
     for key in (
-        "experiment_id", "run_id", "experimenter_id", "instrument",
-        "date_made", "date_updated", "software", "bg_method",
-        "thermal_protocol", "lid_temp_c", "sample_volume",
-        "passive_reference", "instrument_serial", "firmware",
+        "eds_spec_version", "experiment_id", "run_id", "instrument",
+        "date_made", "date_updated", "thermal_protocol", "lid_temp_c",
+        "sample_volume", "passive_reference",
     ):
         assert meta[key] is None, f"Expected meta[{key!r}] to be None"
         assert meta["_sources"][key] == "not_recorded"
+    for key in ("experimenter_id", "software", "bg_method", "instrument_serial", "firmware"):
+        assert meta[key] is None, f"Expected meta[{key!r}] to be None"
+        assert meta["_sources"][key] == "not_parsed"
 
-    assert len(caplog.messages) >= 1
+    assert any("unverified against a real file" in m for m in caplog.messages)
+    assert any("unverified against a real file" in w for w in meta["warnings"])
     assert len(wells) == 1
     w = wells[0]
     assert np.isnan(w["Annealing_Temp_C"])

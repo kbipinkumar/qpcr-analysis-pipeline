@@ -217,6 +217,7 @@ def write_synthetic_eds_v2(
     n_cycles: int = 40,
 ) -> Path:
     """Build a synthetic QuantStudio v2.0.0 JSON .eds archive."""
+    # synthetic, structure per documentation, unverified
     import json
 
     summary = {

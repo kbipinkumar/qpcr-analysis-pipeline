@@ -60,12 +60,17 @@ def _parse_eds_v2(
 ) -> Tuple[Dict, List[Dict]]:
     summary = json.loads(zf.read("summary.json"))
     run_sum = json.loads(zf.read("run/run_summary.json")) if "run/run_summary.json" in names else {}
+    run_method = json.loads(zf.read("setup/run_method.json")) if "setup/run_method.json" in names else {}
     plate = json.loads(zf.read("setup/plate_setup.json")) if "setup/plate_setup.json" in names else {}
     analysis = json.loads(zf.read("primary/analysis_result.json")) if "primary/analysis_result.json" in names else {}
     multi = json.loads(zf.read("primary/multicomponent_data.json")) if "primary/multicomponent_data.json" in names else {}
 
     n_rows, n_cols = _derive_v2_plate_geometry(plate, summary, eds_path)
     warnings: List[str] = []
+    msg = "EDS v2 structure is unverified against a real file."
+    logger.warning(msg)
+    warnings.append(msg)
+
     n_cycles = derive_eds_n_cycles(analysis)
     if n_cycles is None:
         msg = "Could not derive n_cycles from primary/analysis_result.json amplification arrays."
@@ -81,29 +86,36 @@ def _parse_eds_v2(
     else:
         instrument = None
 
-    lid_raw = summary.get("coverTemperature")
-    if lid_raw is None:
-        lid_raw = run_sum.get("coverTemperature")
+    lid_raw = run_method.get("coverTemperature")
     lid_temp_c = str(lid_raw).strip() if lid_raw is not None and str(lid_raw).strip() else None
+    vol_raw = run_method.get("sampleVolume")
+    sample_volume = str(vol_raw).strip() if vol_raw is not None and str(vol_raw).strip() else None
+    stages_raw = run_method.get("stages")
+    if isinstance(stages_raw, list) and stages_raw:
+        thermal_protocol: Optional[str] = json.dumps(stages_raw)
+    elif isinstance(stages_raw, str) and stages_raw.strip():
+        thermal_protocol = stages_raw.strip()
+    else:
+        thermal_protocol = None
 
     meta: Dict[str, Any] = {
         "source_type": "eds",
-        "eds_spec_version": str(summary.get("specVersion") or "").strip() or "2.0.0",
+        "eds_spec_version": str(summary.get("specVersion") or "").strip() or None,
         "experiment_id": str(summary.get("experimentName") or "").strip() or None,
         "run_id": str(summary.get("runStatus") or "").strip() or None,
-        "experimenter_id": str(summary.get("operator") or run_sum.get("operator") or "").strip() or None,
+        "experimenter_id": None,
         "instrument": instrument,
         "date_made": str(run_sum.get("startTime") or "").strip() or None,
         "date_updated": str(run_sum.get("endTime") or "").strip() or None,
         "plate_format": block_type or f"{n_rows}x{n_cols} ({n_rows * n_cols}-well)",
-        "software": str(summary.get("softwareVersion") or summary.get("software") or "").strip() or None,
-        "bg_method": str(analysis.get("baselineMethod") or analysis.get("bgMethod") or "").strip() or None,
-        "cq_method": str(analysis.get("cqMethod") or "").strip() or "Cq reported by instrument software",
+        "software": None,
+        "bg_method": None,
+        "cq_method": "Cq reported by instrument software",
         "cq_source": "vendor",
-        "thermal_protocol": str(summary.get("thermalProtocol") or "").strip() or None,
+        "thermal_protocol": thermal_protocol,
         "lid_temp_c": lid_temp_c,
-        "sample_volume": None,
-        "passive_reference": None,
+        "sample_volume": sample_volume,
+        "passive_reference": str(plate.get("passiveReference") or "").strip() or None,
         "instrument_serial": None,
         "firmware": None,
         "row_temp_map": {},
@@ -112,29 +124,32 @@ def _parse_eds_v2(
     }
     sources = {
         "source_type": "derived:eds_v2_json",
-        "eds_spec_version": "file:summary.json#specVersion" if summary.get("specVersion") else "derived:v2_format_marker",
+        "eds_spec_version": "file:summary.json#specVersion",
         "experiment_id": "file:summary.json#experimentName",
         "run_id": "file:summary.json#runStatus",
-        "experimenter_id": "file:summary.json#operator" if summary.get("operator") else "file:run/run_summary.json#operator",
+        "experimenter_id": "not_parsed",
         "instrument": "file:summary.json#instrumentType+blockType" if (inst_type and block_type) else "file:summary.json#instrumentType",
         "date_made": "file:run/run_summary.json#startTime",
         "date_updated": "file:run/run_summary.json#endTime",
         "plate_format": "file:summary.json#blockType" if block_type else "derived:rows*columns",
-        "software": "file:summary.json#softwareVersion" if summary.get("softwareVersion") else "file:summary.json#software",
-        "bg_method": "file:primary/analysis_result.json#baselineMethod" if analysis.get("baselineMethod") else "file:primary/analysis_result.json#bgMethod",
-        "cq_method": "file:primary/analysis_result.json#cqMethod" if analysis.get("cqMethod") else "derived:v2_analysis_result_json_cq",
+        "software": "not_parsed",
+        "bg_method": "not_parsed",
+        "cq_method": "derived:v2_analysis_result_json_cq",
         "cq_source": "file:primary/analysis_result.json#cq",
-        "thermal_protocol": "file:summary.json#thermalProtocol",
-        "lid_temp_c": "file:summary.json#coverTemperature" if summary.get("coverTemperature") is not None else "file:run/run_summary.json#coverTemperature",
-        "sample_volume": "not_recorded",
-        "passive_reference": "not_recorded",
-        "instrument_serial": "not_recorded",
-        "firmware": "not_recorded",
+        "thermal_protocol": "file:setup/run_method.json#stages",
+        "lid_temp_c": "file:setup/run_method.json#coverTemperature",
+        "sample_volume": "file:setup/run_method.json#sampleVolume",
+        "passive_reference": "file:setup/plate_setup.json#passiveReference",
+        "instrument_serial": "not_parsed",
+        "firmware": "not_parsed",
         "n_cycles": "derived:max(len(deltaRn))",
         "annealing_temp_c": "cli" if default_temp is not None else "not_recorded",
     }
     meta["_sources"] = _finalize_sources(meta, sources)
-    for key in ("experiment_id", "run_id", "experimenter_id", "instrument", "date_made", "date_updated", "software", "bg_method", "thermal_protocol", "lid_temp_c"):
+    for key in (
+        "experiment_id", "run_id", "instrument", "date_made", "date_updated",
+        "thermal_protocol", "lid_temp_c", "sample_volume", "passive_reference",
+    ):
         if meta.get(key) is None:
             msg = f"Metadata field '{key}' not recorded in .eds archive."
             logger.warning(msg)

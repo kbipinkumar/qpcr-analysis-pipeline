@@ -44,6 +44,15 @@ def tex_escape(s: str) -> str:
     return s
 
 
+def _meta_disp(meta: Dict, key: str) -> str:
+    val = meta.get(key)
+    if val is not None and str(val).strip():
+        return format_meta_value(val)
+    if (meta.get("_sources") or {}).get(key) == "not_parsed":
+        return "not parsed"
+    return "not recorded"
+
+
 def build_markdown(
     base_name: str,
     run_date: str,
@@ -79,9 +88,9 @@ def build_markdown(
         f"| **Date Made / Updated** | {format_meta_value(meta.get('date_made'))} / {format_meta_value(meta.get('date_updated'))} |",
         f"| **Instrument** | {format_meta_value(meta.get('instrument'))} |",
         f"| **Plate Format** | {format_meta_value(meta.get('plate_format'))} ({len(wells_df)} reactions populated) |",
-        f"| **Software** | {format_meta_value(meta.get('software'))} |",
-        f"| **Thermal Protocol** | `{format_meta_value(meta.get('thermal_protocol'))}` (Lid: {lid_str}) |",
-        f"| **Baseline / Cq Method** | {format_meta_value(meta.get('bg_method'))} / {format_meta_value(meta.get('cq_method'))} |",
+        f"| **Software** | {_meta_disp(meta, 'software')} |",
+        f"| **Thermal Protocol** | `{_meta_disp(meta, 'thermal_protocol')}` (Lid: {lid_str}) |",
+        f"| **Baseline / Cq Method** | {_meta_disp(meta, 'bg_method')} / {_meta_disp(meta, 'cq_method')} |",
     ]
     if design_info.get("master_mix"):
         lines.append(f"| **Master Mix** | {design_info['master_mix']} |")
@@ -320,9 +329,9 @@ Experiment / Run & {tex_escape(format_meta_value(meta.get('experiment_id')))} ({
 Date Made / Updated & {tex_escape(format_meta_value(meta.get('date_made')))} / {tex_escape(format_meta_value(meta.get('date_updated')))} \\
 Instrument & {tex_escape(format_meta_value(meta.get('instrument')))} \\
 Plate Format & {tex_escape(format_meta_value(meta.get('plate_format')))} ({len(wells_df)} wells populated) \\
-Software & {tex_escape(format_meta_value(meta.get('software')))} \\
-Thermal Protocol & {tex_escape(format_meta_value(meta.get('thermal_protocol')))} (Lid: {lid_tex}) \\
-Baseline / Cq Method & {tex_escape(format_meta_value(meta.get('bg_method')))} / {tex_escape(format_meta_value(meta.get('cq_method')))} \\
+Software & {tex_escape(_meta_disp(meta, 'software'))} \\
+Thermal Protocol & {tex_escape(_meta_disp(meta, 'thermal_protocol'))} (Lid: {lid_tex}) \\
+Baseline / Cq Method & {tex_escape(_meta_disp(meta, 'bg_method'))} / {tex_escape(_meta_disp(meta, 'cq_method'))} \\
 \bottomrule
 \end{{tabular}}
 

@@ -121,8 +121,11 @@ def _parse_v1_tcprotocol(zf: zipfile.ZipFile, names: Set[str], warnings: List[st
 
 
 def _finalize_sources(meta: Dict[str, Any], sources: Dict[str, str]) -> Dict[str, str]:
-    """Ensure every metadata key with value None is marked 'not_recorded'."""
-    return {k: ("not_recorded" if meta.get(k) is None else v) for k, v in sources.items()}
+    """Ensure every metadata key with value None is marked 'not_recorded' unless 'not_parsed'."""
+    return {
+        k: (v if v == "not_parsed" else ("not_recorded" if meta.get(k) is None else v))
+        for k, v in sources.items()
+    }
 
 
 def _warn_missing_meta(meta: Dict[str, Any], warnings: List[str]) -> None:
@@ -303,8 +306,8 @@ def _parse_eds_v1_mc(
         "lid_temp_c": "file:apldbio/sds/tcprotocol.xml#CoverTemperature",
         "sample_volume": "file:apldbio/sds/tcprotocol.xml#SampleVolume",
         "passive_reference": "file:apldbio/sds/plate_setup.xml#PassiveReferenceDye",
-        "instrument_serial": "not_recorded",
-        "firmware": "not_recorded",
+        "instrument_serial": "not_parsed",
+        "firmware": "not_parsed",
         "n_cycles": "derived:sum(TCStageFlags==3)",
         "annealing_temp_c": "cli" if default_temp is not None else (
             "file:apldbio/sds/tcprotocol.xml#TCStage[CYCLING]/TCStep[CollectionFlag=1]/Temperature"
@@ -563,8 +566,8 @@ def _parse_eds_v1_txt(
         "lid_temp_c": "file:apldbio/sds/tcprotocol.xml#CoverTemperature",
         "sample_volume": "file:apldbio/sds/tcprotocol.xml#SampleVolume",
         "passive_reference": "file:apldbio/sds/plate_setup.xml#PassiveReferenceDye",
-        "instrument_serial": "not_recorded",
-        "firmware": "not_recorded",
+        "instrument_serial": "not_parsed",
+        "firmware": "not_parsed",
         "n_cycles": "file:apldbio/sds/tcprotocol.xml#TCStage[CYCLING]/NumOfRepetitions" if tc_info["n_cycles"] else "derived:max(len(cycs))",
         "annealing_temp_c": "cli" if default_temp is not None else (
             "file:apldbio/sds/tcprotocol.xml#TCStage[CYCLING]/TCStep[CollectionFlag=1]/Temperature"
