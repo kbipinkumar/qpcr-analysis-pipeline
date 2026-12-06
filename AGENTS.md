@@ -51,6 +51,8 @@ qpcr_pipeline/
    - **No invented data.** Every metadata value is read from the file, supplied by the user, derived (formula recorded in `_sources`) or `None` plus a WARNING; plausible defaults are never allowed; missing required structure raises `InputError`.
    - Analysis constants live in `EdsAnalysisParams` / `QCThresholds`; descriptive strings are generated from them; never tune constants against example data.
    - Constants are never copied from documents or notes into code without a documented derivation or reference.
+   - Do not read or implement from `docs/legacy/`.
+   - Do not read or implement from `docs/legacy/`.
    - Do not remove or rename helpers, metadata keys or tests without listing them in the commit message.
    - Parser changes must include test changes; run the full suite before every commit.
    - The only supported entry points are `python -m qpcr_pipeline.cli` and `qpcr-analyze`; do not add alternative scripts.

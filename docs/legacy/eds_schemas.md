@@ -1,3 +1,7 @@
+> LEGACY, NOT AUTHORITATIVE. Describes an older, different workflow. Do not follow or implement anything here. See docs/formats.md.
+
+> LEGACY, NOT AUTHORITATIVE. Describes an older, different workflow. Do not follow or implement anything here. See docs/formats.md.
+
 # QuantStudio `.eds` & `.rdml` Schema Quick Reference
 
 ## 1. EDS Spec v2.0.0 (Design & Analysis v2.x — JSON)

@@ -48,3 +48,81 @@ def test_docs_do_not_embed_bare_param_literals():
                 assert not nums, (
                     f"{path}: bare numeric literal(s) {nums} adjacent to {pname!r} in {window!r}"
                 )
+
+
+LEGACY_BANNER = (
+    "> LEGACY, NOT AUTHORITATIVE. Describes an older, different workflow. "
+    "Do not follow or implement anything here. See docs/formats.md."
+)
+
+
+def test_legacy_docs_have_banner():
+    legacy_dir = Path("docs/legacy")
+    files = sorted(p for p in legacy_dir.rglob("*") if p.is_file())
+    assert files, "Expected legacy docs under docs/legacy/"
+    for path in files:
+        text = path.read_text(encoding="utf-8")
+        assert text.startswith(LEGACY_BANNER), f"{path}: missing legacy banner at top"
+
+
+def test_no_run_pipeline_py_outside_legacy_and_not_implemented():
+    needle = "run_pipeline" + ".py"
+    allowed = {
+        Path("docs/NOT_IMPLEMENTED.md"),
+    }
+    roots = [
+        Path("README.md"),
+        Path("AGENTS.md"),
+        Path("docs"),
+        Path("qpcr_pipeline"),
+        Path("scripts"),
+        Path("tests"),
+    ]
+    for root in roots:
+        candidates = [root] if root.is_file() else sorted(p for p in root.rglob("*") if p.is_file())
+        for path in candidates:
+            if path.suffix == ".pyc" or "__pycache__" in path.parts:
+                continue
+            if path.is_relative_to(Path("docs/legacy")) or path in allowed:
+                continue
+            text = path.read_text(encoding="utf-8", errors="ignore")
+            assert needle not in text, f"{path}: unexpected reference to {needle}"
+
+
+LEGACY_BANNER = (
+    "> LEGACY, NOT AUTHORITATIVE. Describes an older, different workflow. "
+    "Do not follow or implement anything here. See docs/formats.md."
+)
+
+
+def test_legacy_docs_have_banner():
+    legacy_dir = Path("docs/legacy")
+    files = sorted(p for p in legacy_dir.rglob("*") if p.is_file())
+    assert files, "Expected legacy docs under docs/legacy/"
+    for path in files:
+        text = path.read_text(encoding="utf-8")
+        assert text.startswith(LEGACY_BANNER), f"{path}: missing legacy banner at top"
+
+
+def test_no_run_pipeline_py_outside_legacy_and_not_implemented():
+    needle = "run_pipeline" + ".py"
+    allowed = {
+        Path("docs/NOT_IMPLEMENTED.md"),
+    }
+    roots = [
+        Path("README.md"),
+        Path("AGENTS.md"),
+        Path("docs"),
+        Path("qpcr_pipeline"),
+        Path("scripts"),
+        Path("tests"),
+    ]
+    for root in roots:
+        candidates = [root] if root.is_file() else sorted(p for p in root.rglob("*") if p.is_file())
+        for path in candidates:
+            if path.suffix == ".pyc" or "__pycache__" in path.parts:
+                continue
+            if path.is_relative_to(Path("docs/legacy")) or path in allowed:
+                continue
+            text = path.read_text(encoding="utf-8", errors="ignore")
+            assert needle not in text, f"{path}: unexpected reference to {needle}"

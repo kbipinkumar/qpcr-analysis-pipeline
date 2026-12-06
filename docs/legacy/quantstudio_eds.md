@@ -1,3 +1,7 @@
+> LEGACY, NOT AUTHORITATIVE. Describes an older, different workflow. Do not follow or implement anything here. See docs/formats.md.
+
+> LEGACY, NOT AUTHORITATIVE. Describes an older, different workflow. Do not follow or implement anything here. See docs/formats.md.
+
 # QuantStudio `.eds` Workflow Reference
 
 Use this reference when analyzing Applied Biosystems QuantStudio `.eds` archives (optionally paired with `.rdml` and `.xlsx`/`.md`).

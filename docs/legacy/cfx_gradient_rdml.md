@@ -1,3 +1,7 @@
+> LEGACY, NOT AUTHORITATIVE. Describes an older, different workflow. Do not follow or implement anything here. See docs/formats.md.
+
+> LEGACY, NOT AUTHORITATIVE. Describes an older, different workflow. Do not follow or implement anything here. See docs/formats.md.
+
 # Bio-Rad CFX384 Gradient `.rdml` Workflow Reference
 
 Use this reference when analyzing Bio-Rad CFX384 gradient qPCR experiments exported as `.rdml` (without `.eds`).
