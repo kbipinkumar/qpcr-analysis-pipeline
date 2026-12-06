@@ -9,6 +9,7 @@ PARSER_FILES = [
     Path("qpcr_pipeline/eds_v1_parser.py"),
     Path("qpcr_pipeline/eds_v1_vendor.py"),
     Path("qpcr_pipeline/eds_v1_heuristic.py"),
+    Path("qpcr_pipeline/eds_v2_parser.py"),
 ]
 ALL_EDS_FILES = PARSER_FILES + [Path("qpcr_pipeline/eds_params.py")]
 

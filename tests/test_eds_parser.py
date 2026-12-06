@@ -336,3 +336,38 @@ def test_v1_multiplex_wells_log_aggregated_warning_and_keep_first_detector(tmp_p
     assert all(w["Oligo_Combination"] == "TargetA" for w in wells)
     assert any("only the first detector is analysed" in m and "A1, A3" in m for m in caplog.messages)
     assert any("only the first detector is analysed" in w and "A1, A3" in w for w in meta["warnings"])
+
+
+def test_eds_v2_block_384w_epoch_ts_and_peak_selection(tmp_path):
+    eds = tmp_path / "10-01-2026 - V2 RealSchema.eds"
+    with zipfile.ZipFile(eds, "w") as zf:
+        zf.writestr("summary.json", json.dumps({"name": "RealV2", "blockType": "BLOCK_384W", "instrumentType": "QS5"}))
+        zf.writestr("setup/plate_setup.json", json.dumps({
+            "blockType": "BLOCK_384W",
+            "targets": [{"name": "T1", "reporter": "FAM"}],
+            "wells": [{"index": 25, "sampleName": "S26"}],
+        }))
+        zf.writestr("primary/analysis_result.json", json.dumps({
+            "wellResults": [{
+                "wellIndex": 25,
+                "reactionResults": [{
+                    "targetName": "T1",
+                    "amplificationResult": {"cq": 18.5, "deltaRn": [0.1] * 40},
+                    "meltResult": {
+                        "derivativeRnTemperatures": [75.0, 82.0, 88.0],
+                        "derivativeRn": [10.0, 5.0, 40.0],
+                        "peaks": [
+                            {"temperature": 75.0, "height": 100.0, "percentage": 25.0},
+                            {"temperature": 88.0, "height": 400.0, "percentage": 100.0},
+                        ],
+                    },
+                }],
+            }]
+        }))
+    meta, wells = parse_eds(eds)
+    assert meta["experiment_id"] == "RealV2"
+    assert meta["plate_format"] == "BLOCK_384W"
+    assert len(wells) == 1
+    assert wells[0]["Well"] == "B2"  # 25 // 24 = 1 (B), 25 % 24 + 1 = 2
+    assert wells[0]["Fluor"] == "FAM"
+    assert wells[0]["Tm_C"] == pytest.approx(88.0)

@@ -1,0 +1,283 @@
+"""Parse Applied Biosystems QuantStudio .eds archives (Spec v2.0.0 JSON)."""
+
+import json
+import logging
+from pathlib import Path
+import re
+from typing import Any, Dict, List, Optional, Set, Tuple
+import zipfile
+
+import numpy as np
+
+from qpcr_pipeline.eds_v1_parser import _epoch_ms_to_iso, _finalize_sources, _parse_manifest
+from qpcr_pipeline.errors import InputError
+from qpcr_pipeline.thresholds import QCThresholds
+
+logger = logging.getLogger("qpcr_pipeline")
+
+_BLOCK_TYPE_GEOMETRY: Dict[str, Tuple[int, int]] = {
+    "48": (6, 8),
+    "96": (8, 12),
+    "384": (16, 24),
+    "1536": (32, 48),
+}
+
+
+def derive_eds_n_cycles(analysis: Dict) -> Optional[int]:
+    """Derive maximum cycle count from QuantStudio v2 amplification arrays."""
+    max_len = 0
+    for wr in analysis.get("wellResults", []):
+        for rr in wr.get("reactionResults", []):
+            amp = rr.get("amplificationResult", {})
+            arr = amp.get("deltaRn") if "deltaRn" in amp else amp.get("rn", [])
+            if arr is not None:
+                max_len = max(max_len, len(arr))
+    return max_len if max_len > 0 else None
+
+
+def _derive_v2_plate_geometry(plate: Dict[str, Any], summary: Dict[str, Any], eds_path: Path) -> Tuple[int, int]:
+    rows = plate.get("rows")
+    cols = plate.get("columns")
+    if isinstance(rows, int) and isinstance(cols, int) and rows > 0 and cols > 0:
+        return rows, cols
+    block = str(summary.get("blockType") or plate.get("blockType") or "").strip()
+    m = re.match(r"^(?:(\d+)-well|BLOCK_(\d+)W)$", block, re.IGNORECASE)
+    well_cnt = (m.group(1) or m.group(2)) if m else None
+    if well_cnt and well_cnt in _BLOCK_TYPE_GEOMETRY:
+        return _BLOCK_TYPE_GEOMETRY[well_cnt]
+    raise InputError(
+        f"Cannot determine plate geometry in {eds_path.name}: "
+        "missing setup/plate_setup.json rows/columns and recognised blockType."
+    )
+
+
+def _parse_v2_timestamp(val: Any) -> Optional[str]:
+    if val is None or isinstance(val, bool):
+        return None
+    if isinstance(val, (int, float)):
+        return _epoch_ms_to_iso(str(int(val)))
+    s = str(val).strip()
+    if not s:
+        return None
+    if s.isdigit():
+        return _epoch_ms_to_iso(s)
+    return s
+
+
+def _summarize_v2_stages(stages_raw: Any, warnings: List[str]) -> Tuple[Optional[str], Optional[float]]:
+    if isinstance(stages_raw, str):
+        return stages_raw.strip() or None, None
+    if not isinstance(stages_raw, list) or not stages_raw:
+        return None, None
+    parts: List[str] = []
+    quant_temps: Set[float] = set()
+    for st in stages_raw:
+        if not isinstance(st, dict):
+            parts.append(str(st))
+            continue
+        stype = str(st.get("type") or "").strip()
+        rep = st.get("repeat")
+        steps = st.get("steps") if isinstance(st.get("steps"), list) else []
+        has_quant, has_melt = False, False
+        for step in steps:
+            if not isinstance(step, dict):
+                continue
+            hold = step.get("hold") if isinstance(step.get("hold"), dict) else {}
+            ramp = step.get("ramp") if isinstance(step.get("ramp"), dict) else {}
+            h_cp = hold.get("collectionProfile") if isinstance(hold.get("collectionProfile"), dict) else {}
+            r_cp = ramp.get("collectionProfile") if isinstance(ramp.get("collectionProfile"), dict) else {}
+            if str(h_cp.get("processing") or "").strip().upper() == "QUANT":
+                has_quant = True
+                t_val = ramp.get("temperature")
+                if isinstance(t_val, (int, float)) and not isinstance(t_val, bool) and np.isfinite(float(t_val)):
+                    quant_temps.add(float(t_val))
+            if str(r_cp.get("collectionMode") or "").strip().upper() == "CONTINUOUS":
+                has_melt = True
+        label = stype or ("MELT" if has_melt else ("PCR" if has_quant else "STAGE"))
+        parts.append(f"{label} x{rep}" if isinstance(rep, int) and rep > 0 else label)
+    anneal_temp: Optional[float] = None
+    if len(quant_temps) == 1:
+        anneal_temp = next(iter(quant_temps))
+    elif len(quant_temps) > 1:
+        msg = f"Multiple QUANT collection temperatures {sorted(quant_temps)} in setup/run_method.json; Annealing_Temp_C set to NaN."
+        logger.warning(msg)
+        warnings.append(msg)
+    return (" | ".join(parts) or None), anneal_temp
+
+
+def _parse_eds_v2(
+    zf: zipfile.ZipFile,
+    names: Set[str],
+    eds_path: Path,
+    default_temp: Optional[float],
+    thresholds: QCThresholds,
+    cq_source: str = "auto",
+) -> Tuple[Dict, List[Dict]]:
+    summary = json.loads(zf.read("summary.json"))
+    manifest = _parse_manifest(zf.read("Manifest.mf").decode("utf-8", errors="replace")) if "Manifest.mf" in names else {}
+    run_sum = json.loads(zf.read("run/run_summary.json")) if "run/run_summary.json" in names else {}
+    run_method = json.loads(zf.read("setup/run_method.json")) if "setup/run_method.json" in names else {}
+    plate = json.loads(zf.read("setup/plate_setup.json")) if "setup/plate_setup.json" in names else {}
+    analysis = json.loads(zf.read("primary/analysis_result.json")) if "primary/analysis_result.json" in names else {}
+    multi = json.loads(zf.read("primary/multicomponent_data.json")) if "primary/multicomponent_data.json" in names else {}
+
+    n_rows, n_cols = _derive_v2_plate_geometry(plate, summary, eds_path)
+    warnings: List[str] = []
+
+    n_cycles = derive_eds_n_cycles(analysis)
+    if n_cycles is None:
+        msg = "Could not derive n_cycles from primary/analysis_result.json amplification arrays."
+        logger.warning(msg)
+        warnings.append(msg)
+
+    inst_type = str(summary.get("instrumentType") or "").strip()
+    block_type = str(summary.get("blockType") or plate.get("blockType") or "").strip()
+    if inst_type and block_type:
+        instrument: Optional[str] = f"{inst_type} ({block_type})"
+    elif inst_type:
+        instrument = inst_type
+    else:
+        instrument = None
+
+    lid_raw = run_method.get("coverTemperature")
+    lid_temp_c = str(lid_raw).strip() if lid_raw is not None and str(lid_raw).strip() else None
+    vol_raw = run_method.get("sampleVolume")
+    sample_volume = str(vol_raw).strip() if vol_raw is not None and str(vol_raw).strip() else None
+    thermal_protocol, anneal_from_stages = _summarize_v2_stages(run_method.get("stages"), warnings)
+
+    sw_str = f"{manifest.get('Implementation-Title', '').strip()} {manifest.get('Implementation-Version', '').strip()}".strip() or None
+    spec_ver = (manifest.get("Specification-Version") or "").strip() or str(summary.get("specVersion") or "").strip() or None
+    exp_name = str(summary.get("name") or summary.get("experimentName") or "").strip() or None
+    start_raw = run_sum.get("startTime") if run_sum.get("startTime") is not None else summary.get("createdTime")
+    end_raw = run_sum.get("endTime") if run_sum.get("endTime") is not None else summary.get("modifiedTime")
+
+    meta: Dict[str, Any] = {
+        "source_type": "eds",
+        "eds_spec_version": spec_ver,
+        "experiment_id": exp_name,
+        "run_id": str(summary.get("runStatus") or "").strip() or None,
+        "experimenter_id": None,
+        "instrument": instrument,
+        "date_made": _parse_v2_timestamp(start_raw),
+        "date_updated": _parse_v2_timestamp(end_raw),
+        "plate_format": block_type or f"{n_rows}x{n_cols} ({n_rows * n_cols}-well)",
+        "software": sw_str,
+        "bg_method": None,
+        "cq_method": "Cq reported by instrument software",
+        "cq_source": "vendor",
+        "cq_source_requested": cq_source,
+        "thermal_protocol": thermal_protocol,
+        "lid_temp_c": lid_temp_c,
+        "sample_volume": sample_volume,
+        "passive_reference": str(plate.get("passiveReference") or "").strip() or None,
+        "instrument_serial": str(run_sum.get("instrumentSerialNumber") or "").strip() or None,
+        "firmware": str(run_sum.get("firmwareVersion") or "").strip() or None,
+        "row_temp_map": {},
+        "n_cycles": n_cycles,
+        "warnings": warnings,
+    }
+    sources = {
+        "source_type": "derived:eds_v2_json",
+        "eds_spec_version": "file:Manifest.mf#Specification-Version" if manifest.get("Specification-Version") else "file:summary.json#specVersion",
+        "experiment_id": "file:summary.json#name" if summary.get("name") else "file:summary.json#experimentName",
+        "run_id": "file:summary.json#runStatus",
+        "experimenter_id": "not_parsed",
+        "instrument": "file:summary.json#instrumentType+blockType" if (inst_type and block_type) else "file:summary.json#instrumentType",
+        "date_made": "file:run/run_summary.json#startTime" if run_sum.get("startTime") is not None else "file:summary.json#createdTime",
+        "date_updated": "file:run/run_summary.json#endTime" if run_sum.get("endTime") is not None else "file:summary.json#modifiedTime",
+        "plate_format": "file:summary.json#blockType" if block_type else "derived:rows*columns",
+        "software": "file:Manifest.mf#Implementation-Title+Implementation-Version",
+        "bg_method": "not_parsed",
+        "cq_method": "derived:v2_analysis_result_json_cq",
+        "cq_source": "file:primary/analysis_result.json#cq",
+        "cq_source_requested": "cli",
+        "thermal_protocol": "file:setup/run_method.json#stages",
+        "lid_temp_c": "file:setup/run_method.json#coverTemperature",
+        "sample_volume": "file:setup/run_method.json#sampleVolume",
+        "passive_reference": "file:setup/plate_setup.json#passiveReference",
+        "instrument_serial": "file:run/run_summary.json#instrumentSerialNumber",
+        "firmware": "file:run/run_summary.json#firmwareVersion",
+        "n_cycles": "derived:max(len(deltaRn))",
+        "annealing_temp_c": "cli" if default_temp is not None else (
+            "file:setup/run_method.json#stages" if anneal_from_stages is not None else "not_recorded"
+        ),
+    }
+    meta["_sources"] = _finalize_sources(meta, sources)
+    for key in (
+        "experiment_id", "run_id", "instrument", "date_made", "date_updated",
+        "thermal_protocol", "lid_temp_c", "sample_volume", "passive_reference",
+        "instrument_serial", "firmware",
+    ):
+        if meta.get(key) is None:
+            msg = f"Metadata field '{key}' not recorded in .eds archive."
+            logger.warning(msg)
+            warnings.append(msg)
+
+    anneal_temp = float(default_temp) if default_temp is not None else (
+        float(anneal_from_stages) if anneal_from_stages is not None else np.nan
+    )
+    setup_by_idx = {w["index"]: w for w in plate.get("wells", [])}
+    target_reporter = {
+        str(t["name"]): str(t.get("reporter") or "").strip() or None
+        for t in plate.get("targets", [])
+        if isinstance(t, dict) and t.get("name")
+    }
+    bubble_by_idx = {w["wellIndex"]: bool(w.get("bubbleFound")) for w in multi.get("wellData", [])}
+
+    wells: List[Dict] = []
+    for wr in analysis.get("wellResults", []):
+        idx = wr["wellIndex"]
+        row_ch = chr(65 + idx // n_cols)
+        col_idx = (idx % n_cols) + 1
+        well = f"{row_ch}{col_idx}"
+        sw = setup_by_idx.get(idx, {})
+        sample = sw.get("sampleName") or "Unknown"
+
+        for rr in wr.get("reactionResults", []):
+            target = rr.get("targetName") or "Target"
+            amp = rr.get("amplificationResult", {})
+            melt = rr.get("meltResult", {})
+            raw_cq = amp.get("cq")
+            cq = float(raw_cq) if (raw_cq is not None and float(raw_cq) > 0) else np.nan
+            drn = np.array(amp.get("deltaRn") if "deltaRn" in amp else amp.get("rn", []), dtype=float)
+            cycs = np.arange(1, len(drn) + 1, dtype=float)
+            tmps = np.array(melt.get("derivativeRnTemperatures", []), dtype=float)
+            dflt = np.array(melt.get("derivativeRn", []), dtype=float)
+            peaks = melt.get("peaks", [])
+            if peaks:
+                best_peak = max(
+                    peaks,
+                    key=lambda p: float(p["percentage"] if p.get("percentage") is not None else (p["height"] if p.get("height") is not None else 0)),
+                )
+                tm_peak = float(best_peak["temperature"])
+            elif len(dflt):
+                tm_peak = float(tmps[np.argmax(dflt)])
+            else:
+                tm_peak = np.nan
+
+            wells.append({
+                "Reaction_ID": idx + 1,
+                "Well": well,
+                "Row": row_ch,
+                "Column": col_idx,
+                "Fluor": target_reporter.get(target),
+                "Oligo_Combination": target,
+                "Annealing_Temp_C": anneal_temp,
+                "Template": sample,
+                "Cq": cq,
+                "Cq_Adj": thresholds.undetermined_cq if np.isnan(cq) else cq,
+                "Cq_Source": "vendor",
+                "Amplified": not np.isnan(cq),
+                "Max_RFU": float(np.max(drn)) if len(drn) else np.nan,
+                "End_RFU": float(drn[-1]) if len(drn) else np.nan,
+                "Min_RFU": float(np.min(drn)) if len(drn) else np.nan,
+                "Tm_C": tm_peak,
+                "Melt_Peak_dFdT": float(np.max(dflt)) if len(dflt) else np.nan,
+                "Bubble_Found": bool(bubble_by_idx.get(idx)),
+                "cycs": cycs,
+                "fls": drn,
+                "tmps": tmps,
+                "dflt": dflt,
+            })
+
+    return meta, wells

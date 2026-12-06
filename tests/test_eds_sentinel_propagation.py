@@ -86,22 +86,43 @@ def test_eds_v1_sentinel_propagation(tmp_path, monkeypatch):
 
 
 def test_eds_v2_sentinel_propagation(tmp_path, monkeypatch):
-    # synthetic, structure per documentation, unverified
     eds = tmp_path / "10-01-2026 - Sentinel V2.eds"
+    manifest = (
+        "Manifest-Version: 1.0\n"
+        "Specification-Version: 2.0.0\n"
+        "Implementation-Title: SENTINEL-SW\n"
+        "Implementation-Version: 2.1\n"
+    )
     summary = {
-        "experimentName": "SENTINEL-EXP",
+        "name": "SENTINEL-EXP",
         "runStatus": "SENTINEL-STATE",
         "instrumentType": "SENTINEL-INSTRUMENT",
-        "blockType": "96-well",
+        "blockType": "BLOCK_384W",
     }
-    run_sum = {"startTime": "2026-02-01T00:00:00Z", "endTime": "2026-02-01T01:00:00Z"}
+    run_sum = {
+        "instrumentSerialNumber": "SENTINEL-SN",
+        "firmwareVersion": "SENTINEL-FW",
+        "startTime": 1700000000000,
+        "endTime": 1700003600000,
+    }
     run_method = {
         "sampleVolume": "25",
         "coverTemperature": "99",
-        "stages": [{"SENTINEL-STAGE": 1}],
+        "stages": [
+            {"type": "HOLD", "repeat": 1, "steps": []},
+            {
+                "repeat": 40,
+                "steps": [{
+                    "ramp": {"temperature": 61.5},
+                    "hold": {"duration": 60, "collectionProfile": {"processing": "QUANT"}},
+                }],
+            },
+        ],
     }
     plate = {
+        "blockType": "BLOCK_384W",
         "passiveReference": "SENTINEL-ROX",
+        "targets": [{"name": "T1", "reporter": "SENTINEL-FAM"}],
         "wells": [{"index": 0, "sampleName": "S1"}],
     }
     analysis = {
@@ -115,29 +136,36 @@ def test_eds_v2_sentinel_propagation(tmp_path, monkeypatch):
         }],
     }
     with zipfile.ZipFile(eds, "w") as zf:
+        zf.writestr("Manifest.mf", manifest)
         zf.writestr("summary.json", json.dumps(summary))
         zf.writestr("run/run_summary.json", json.dumps(run_sum))
         zf.writestr("setup/run_method.json", json.dumps(run_method))
         zf.writestr("setup/plate_setup.json", json.dumps(plate))
         zf.writestr("primary/analysis_result.json", json.dumps(analysis))
 
-    meta, _ = parse_eds(eds)
-    assert meta["eds_spec_version"] is None
+    meta, wells = parse_eds(eds)
+    assert meta["eds_spec_version"] == "2.0.0"
+    assert meta["software"] == "SENTINEL-SW 2.1"
     assert meta["experiment_id"] == "SENTINEL-EXP"
     assert meta["run_id"] == "SENTINEL-STATE"
-    assert meta["instrument"] == "SENTINEL-INSTRUMENT (96-well)"
-    assert meta["date_made"] == "2026-02-01T00:00:00Z"
-    assert meta["date_updated"] == "2026-02-01T01:00:00Z"
+    assert meta["instrument"] == "SENTINEL-INSTRUMENT (BLOCK_384W)"
+    assert meta["plate_format"] == "BLOCK_384W"
+    assert meta["date_made"] == "2023-11-14T22:13:20Z"
+    assert meta["date_updated"] == "2023-11-14T23:13:20Z"
     assert meta["lid_temp_c"] == "99"
     assert meta["sample_volume"] == "25"
     assert meta["passive_reference"] == "SENTINEL-ROX"
-    assert "SENTINEL-STAGE" in meta["thermal_protocol"]
+    assert meta["instrument_serial"] == "SENTINEL-SN"
+    assert meta["firmware"] == "SENTINEL-FW"
+    assert meta["thermal_protocol"] == "HOLD x1 | PCR x40"
+    assert wells[0]["Fluor"] == "SENTINEL-FAM"
+    assert wells[0]["Annealing_Temp_C"] == 61.5
     assert meta["_sources"]["instrument"].startswith("file:summary.json#")
     assert meta["_sources"]["lid_temp_c"] == "file:setup/run_method.json#coverTemperature"
     assert meta["_sources"]["sample_volume"] == "file:setup/run_method.json#sampleVolume"
     assert meta["_sources"]["passive_reference"] == "file:setup/plate_setup.json#passiveReference"
-    assert meta["_sources"]["instrument_serial"] == "not_parsed"
-    assert meta["_sources"]["firmware"] == "not_parsed"
+    assert meta["_sources"]["instrument_serial"] == "file:run/run_summary.json#instrumentSerialNumber"
+    assert meta["_sources"]["firmware"] == "file:run/run_summary.json#firmwareVersion"
 
     monkeypatch.setattr("sys.argv", ["qpcr-analyze", str(eds), "--stage", "analyze"])
     cli.main()
@@ -147,3 +175,4 @@ def test_eds_v2_sentinel_propagation(tmp_path, monkeypatch):
     assert meta_json["lid_temp_c"] == "99"
     assert meta_json["sample_volume"] == "25"
     assert meta_json["passive_reference"] == "SENTINEL-ROX"
+    assert meta_json["instrument_serial"] == "SENTINEL-SN"
