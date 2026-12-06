@@ -31,7 +31,16 @@ Optional overrides:
 - `--operator <Name>`: Operator override
 - `--specificity`: Include `Specificity Assessment` column in summary tables
 - `--stage all|analyze|plots|reports|pptx`: Run specific pipeline stage(s)
+- `--cq-source auto|vendor|heuristic`: EDS v1 Cq source selection (default `auto`; see below)
 - `--version`: Print resolved package version and `git describe` tag
+
+## EDS Support & Anti-Fabrication
+
+- **Metadata**: Read strictly from verified archive members (`apldbio/sds/*.xml`, `Manifest.mf`, `summary.json`, `run/run_summary.json`, `setup/plate_setup.json`, `primary/analysis_result.json`). Missing or unrecorded fields are set to `None` (rendered as `"not recorded"` in reports/slides and `"not_recorded"` in `meta["_sources"]`) rather than guessed.
+- **Annealing Temperature**: EDS wells use `NaN` (rendered as `"n/a"`) unless an unambiguous cycling collection temperature is present in `tcprotocol.xml`, a single distinct temperature is named in the companion `.md`, or a temperature is supplied explicitly.
+- **Vendor-Cq Precedence (`--cq-source`, analysis-affecting)**: For v1.3.x `.eds` files, `--cq-source auto` (default) uses vendor `Ct` values from `apldbio/sds/analysis_result.txt` when `FinalAnalysisCompleted` is `"true"` in `experiment.xml`, and falls back to the heuristic `multicomponentdata.xml` algorithm otherwise. This can alter v1 Cq values relative to heuristic-only runs. Use `--cq-source vendor` to require vendor values or `--cq-source heuristic` to force the heuristic.
+- **Heuristic v1 Cq Disclaimer**: The v1 multicomponent baseline/threshold Cq calculation (`EdsAnalysisParams`) is a heuristic re-implementation carried over from commit `70cd665` without a documented derivation and is **not validated against instrument software**.
+- See [docs/formats.md](docs/formats.md) for verified archive structures and [docs/NOT_IMPLEMENTED.md](docs/NOT_IMPLEMENTED.md) for out-of-scope features from older notes.
 
 ## Provenance
 
@@ -52,3 +61,5 @@ To also run the opt-in structural real-data tests against a local directory cont
 $env:QPCR_EXAMPLE_DATA_DIR = "C:\path\to\local\eds-dir"
 python -m pytest -v tests/test_real_data_optin.py
 ```
+
+Guard tests (`test_eds_characterisation.py`, `test_eds_blank_canary.py`, `test_eds_sentinel_propagation.py`, `test_eds_parameters_wired.py`, `test_no_fabricated_literals.py`, `test_eds_vendor_cq.py`, `test_docs_match_code.py`, `test_check_test_delta.py`) enforce anti-fabrication invariants, parameter wiring, and documentation consistency. GitHub Actions CI (`.github/workflows/tests.yml`) runs `pytest` and `scripts/check_test_delta.py` on pull requests, and `.github/CODEOWNERS` assigns review on core parser/QC/test files. Note: branch protection requiring CI and code-owner review must be enabled in GitHub repository settings (it cannot be enforced from the repo alone).
