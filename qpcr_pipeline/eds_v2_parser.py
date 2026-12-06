@@ -29,7 +29,9 @@ def derive_eds_n_cycles(analysis: Dict) -> Optional[int]:
     for wr in analysis.get("wellResults", []):
         for rr in wr.get("reactionResults", []):
             amp = rr.get("amplificationResult", {})
-            arr = amp.get("deltaRn") if "deltaRn" in amp else amp.get("rn", [])
+            arr = amp.get("deltaRn")
+            if arr is None:
+                arr = amp.get("rn")
             if arr is not None:
                 max_len = max(max_len, len(arr))
     return max_len if max_len > 0 else None
@@ -239,18 +241,21 @@ def _parse_eds_v2(
             melt = rr.get("meltResult", {})
             raw_cq = amp.get("cq")
             cq = float(raw_cq) if (raw_cq is not None and float(raw_cq) > 0) else np.nan
-            drn = np.array(amp.get("deltaRn") if "deltaRn" in amp else amp.get("rn", []), dtype=float)
+            raw_arr = amp.get("deltaRn")
+            if raw_arr is None:
+                raw_arr = amp.get("rn")
+            drn = np.array(raw_arr if raw_arr is not None else [], dtype=float)
             cycs = np.arange(1, len(drn) + 1, dtype=float)
-            tmps = np.array(melt.get("derivativeRnTemperatures", []), dtype=float)
-            dflt = np.array(melt.get("derivativeRn", []), dtype=float)
-            peaks = melt.get("peaks", [])
+            tmps = np.array(melt.get("derivativeRnTemperatures") or [], dtype=float)
+            dflt = np.array(melt.get("derivativeRn") or [], dtype=float)
+            peaks = melt.get("peaks") or []
             if peaks:
                 best_peak = max(
                     peaks,
                     key=lambda p: float(p["percentage"] if p.get("percentage") is not None else (p["height"] if p.get("height") is not None else 0)),
                 )
                 tm_peak = float(best_peak["temperature"])
-            elif len(dflt):
+            elif len(dflt) and len(tmps) == len(dflt):
                 tm_peak = float(tmps[np.argmax(dflt)])
             else:
                 tm_peak = np.nan

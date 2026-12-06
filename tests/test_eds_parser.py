@@ -386,3 +386,35 @@ def test_eds_and_eds_rdml_coexist_without_output_dir_collision(tmp_path, monkeyp
 
     assert (tmp_path / "10-01-2026 - Coexist_eds" / "provenance.json").is_file()
     assert (tmp_path / "10-01-2026 - Coexist.eds_rdml" / "provenance.json").is_file()
+
+
+def test_eds_v2_null_arrays_negative_cq_and_mismatched_melt(tmp_path):
+    eds = tmp_path / "10-01-2026 - V2 NullGuards.eds"
+    with zipfile.ZipFile(eds, "w") as zf:
+        zf.writestr("summary.json", json.dumps({"name": "NullGuards", "blockType": "BLOCK_96W"}))
+        zf.writestr("setup/plate_setup.json", json.dumps({
+            "blockType": "BLOCK_96W",
+            "targets": [{"name": "T1", "reporter": "FAM"}],
+            "wells": [{"index": 0, "sampleName": "NTC"}],
+        }))
+        zf.writestr("primary/analysis_result.json", json.dumps({
+            "wellResults": [{
+                "wellIndex": 0,
+                "reactionResults": [{
+                    "targetName": "T1",
+                    "amplificationResult": {"cq": -1.0, "deltaRn": None, "rn": [1.0, 1.1, 1.2]},
+                    "meltResult": {
+                        "derivativeRnTemperatures": [],
+                        "derivativeRn": [10.0, 20.0],
+                        "peaks": None,
+                    },
+                }],
+            }]
+        }))
+    meta, wells = parse_eds(eds)
+    assert meta["n_cycles"] == 3
+    assert len(wells) == 1
+    assert np.isnan(wells[0]["Cq"])
+    assert wells[0]["Amplified"] is False
+    assert np.isnan(wells[0]["Tm_C"])
+    assert len(wells[0]["fls"]) == 3

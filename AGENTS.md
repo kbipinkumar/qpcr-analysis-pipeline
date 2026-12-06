@@ -2,6 +2,8 @@
 
 This repository provides a modular, offline Python pipeline for analyzing Bio-Rad CFX384 gradient `.rdml` and Applied Biosystems QuantStudio `.eds` qPCR runs and generating CSV, Markdown, LaTeX, PDF, PNG/SVG, and PowerPoint deliverables.
 
+See [docs/formats.md](docs/formats.md) for the verified `.eds` (v1.3.x XML/TSV & v2.0.0 JSON) and `.rdml` archive schemas, pipeline parser mappings, and extraction gotchas.
+
 ## Package Layout
 
 ```text
