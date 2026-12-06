@@ -105,3 +105,43 @@ def compile_tex_to_pdf(
         if aux.exists():
             aux.unlink()
     return pdf_path if pdf_ok else None
+
+
+def format_crossval_md(cv: Optional[Dict]) -> List[str]:
+    if not cv:
+        return []
+    dcq_max = "n/a" if cv["max_abs_dcq"] is None else f"{cv['max_abs_dcq']:.4f}"
+    dcq_mean = "n/a" if cv["mean_abs_dcq"] is None else f"{cv['mean_abs_dcq']:.4f}"
+    dtm_med = "n/a" if cv["median_abs_dtm"] is None else f"{cv['median_abs_dtm']:.2f}"
+    dtm_max = "n/a" if cv["max_abs_dtm"] is None else f"{cv['max_abs_dtm']:.2f}"
+    tol_str = "none (report only)" if cv["tolerance"] is None else f"{cv['tolerance']:g}"
+    return [
+        "",
+        "### RDML Cross-Validation",
+        "",
+        f"- **Verdict**: {cv['verdict']} (tolerance: {tol_str})",
+        f"- **Reactions**: EDS={cv['eds_reactions']}, RDML={cv['rdml_reactions']}; cycles: EDS={cv['eds_n_cycles']}, RDML={cv['rdml_n_cycles']}",
+        f"- **EDS-only wells**: {', '.join(cv['eds_only_wells']) or 'none'}; **RDML-only wells**: {', '.join(cv['rdml_only_wells']) or 'none'}",
+        f"- **Label mismatches**: {', '.join(cv['label_mismatch_wells']) or 'none'}; **Discordant Cq calls**: {', '.join(cv['discordant_wells']) or 'none'}",
+        f"- **|ΔCq| (n={cv['both_cq_count']})**: max={dcq_max}, mean={dcq_mean}",
+        f"- **Informational |ΔTm| (°C)**: median={dtm_med}, max={dtm_max}",
+    ]
+
+
+def format_crossval_tex(cv: Optional[Dict]) -> str:
+    if not cv:
+        return ""
+    dcq_max = "n/a" if cv["max_abs_dcq"] is None else f"{cv['max_abs_dcq']:.4f}"
+    dcq_mean = "n/a" if cv["mean_abs_dcq"] is None else f"{cv['mean_abs_dcq']:.4f}"
+    dtm_med = "n/a" if cv["median_abs_dtm"] is None else f"{cv['median_abs_dtm']:.2f}"
+    dtm_max = "n/a" if cv["max_abs_dtm"] is None else f"{cv['max_abs_dtm']:.2f}"
+    tol_str = "none (report only)" if cv["tolerance"] is None else f"{cv['tolerance']:g}"
+    return (
+        "\n\\subsection*{RDML Cross-Validation}\n\\begin{itemize}\n"
+        f"  \\item \\textbf{{Verdict}}: {tex_escape(cv['verdict'])} (tolerance: {tex_escape(tol_str)})\n"
+        f"  \\item \\textbf{{Reactions}}: EDS={cv['eds_reactions']}, RDML={cv['rdml_reactions']}; cycles: EDS={cv['eds_n_cycles']}, RDML={cv['rdml_n_cycles']}\n"
+        f"  \\item \\textbf{{Well Differences}}: EDS-only={tex_escape(', '.join(cv['eds_only_wells']) or 'none')}; RDML-only={tex_escape(', '.join(cv['rdml_only_wells']) or 'none')}\n"
+        f"  \\item \\textbf{{Mismatches / Discordant}}: labels={tex_escape(', '.join(cv['label_mismatch_wells']) or 'none')}; discordant={tex_escape(', '.join(cv['discordant_wells']) or 'none')}\n"
+        f"  \\item \\textbf{{$|\\Delta Cq|$ (n={cv['both_cq_count']})}}: max={dcq_max}, mean={dcq_mean}; informational $|\\Delta T_m|$: median={dtm_med}, max={dtm_max} $^\\circ$C\n"
+        "\\end{itemize}\n"
+    )

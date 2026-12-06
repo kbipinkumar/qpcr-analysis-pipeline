@@ -221,6 +221,7 @@ def build_provenance(
     omitted_wells_excluded: Optional[int] = None,
     classification_params: Optional[Dict[str, Any]] = None,
     layout_params: Optional[Dict[str, Any]] = None,
+    crossvalidation: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Assemble the schema_version=3 provenance dictionary."""
     out_resolved = out_root.resolve()
@@ -305,6 +306,8 @@ def build_provenance(
         prov["classification_params"] = classification_params
     if layout_params is not None:
         prov["layout_params"] = layout_params
+    if crossvalidation is not None:
+        prov["crossvalidation"] = crossvalidation
     return prov
 
 

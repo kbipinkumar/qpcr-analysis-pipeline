@@ -15,6 +15,8 @@ from qpcr_pipeline.report_sections import (
     _meta_disp,
     build_tex_recipe_section,
     compile_tex_to_pdf,
+    format_crossval_md,
+    format_crossval_tex,
     tex_escape,
 )
 from qpcr_pipeline.thresholds import DEFAULT_THRESHOLDS, QCThresholds
@@ -39,6 +41,7 @@ def build_markdown(
     provenance_footer: str = "",
     control_chart_pngs: Optional[List[Path]] = None,
     cycle_diagram_png: Optional[Path] = None,
+    crossval_summary: Optional[Dict] = None,
 ) -> str:
     """Generate the Markdown summary report."""
     date_disp = run_date or format_meta_value(meta.get("date_made"), "")[:10] or "not recorded"
@@ -178,6 +181,7 @@ def build_markdown(
             + "\n".join(cls_rows)
             + "\n\\bottomrule\n\\end{tabular}\n\\normalsize\n"
         )
+    cv_tex = format_crossval_tex(crossval_summary)
 
     n_amp_total = int(wells_df["Amplified"].sum())
     lines.extend([
@@ -201,6 +205,7 @@ def build_markdown(
         lines.extend(["", "### Target Classification Counts", "", "| Classification | Count |", "| :--- | :---: |"])
         for lbl, cnt in cls_counts.items():
             lines.append(f"| {lbl} | {int(cnt)} |")
+    lines.extend(format_crossval_md(crossval_summary))
 
     if provenance_footer:
         lines.extend(["", "---", "", f"*{provenance_footer}*"])
@@ -230,6 +235,7 @@ def build_latex_and_pdf(
     written_files: Optional[List[Path]] = None,
     control_chart_pngs: Optional[List[Path]] = None,
     cycle_diagram_png: Optional[Path] = None,
+    crossval_summary: Optional[Dict] = None,
 ) -> Optional[Path]:
     """Generate LaTeX report and compile to PDF using pdflatex."""
     recipe_section = build_tex_recipe_section(recipe_cols, recipe_rows, total_vol)
@@ -322,6 +328,7 @@ def build_latex_and_pdf(
             + "\n".join(cls_rows)
             + "\n\\bottomrule\n\\end{tabular}\n\\normalsize\n"
         )
+    cv_tex = format_crossval_tex(crossval_summary)
 
     n_amp_total = int(wells_df["Amplified"].sum())
     footer_tex = (
@@ -396,7 +403,7 @@ Baseline / Cq Method & {tex_escape(_meta_disp(meta, 'bg_method'))} / {tex_escape
   \item \textbf{{Replicate Variation Callouts}}: {len(qc_flags)}/{len(summary_df)} conditions flagged for wide Cq spread (SD $\ge$ {thresholds.cq_sd_flag:.1f} or CV $\ge$ {thresholds.cq_cv_flag_pct:g}\%), Tm shifts (SD $>$ {thresholds.tm_sd_flag_c:.1f} $^\circ$C), or partial dropouts.
 \end{{itemize}}
 {qc_table}
-{cls_tex}{footer_tex}
+{cls_tex}{cv_tex}{footer_tex}
 \end{{document}}
 """
     return compile_tex_to_pdf(base_name, tex_src, latex_dir, pdf_dir, written_files=written_files)

@@ -64,6 +64,7 @@ def build_pptx(
     provenance_footer: str = "",
     control_chart_pngs: Optional[List[Path]] = None,
     cycle_diagram_png: Optional[Path] = None,
+    crossval_summary: Optional[Dict] = None,
 ) -> Path:
     """Build the standardized qPCR PowerPoint deck."""
     if template_pptx and template_pptx.exists():
@@ -182,7 +183,7 @@ def build_pptx(
             add_footer(s, slide_num, run_date, meta, operator)
             slide_num += 1
 
-    build_qc_slide(prs, layout, slide_num, run_date, meta, operator, wells_df, summary_df, qc_flags, thresholds, provenance_footer)
+    build_qc_slide(prs, layout, slide_num, run_date, meta, operator, wells_df, summary_df, qc_flags, thresholds, provenance_footer, crossval_summary=crossval_summary)
 
     out_pptx = pptx_dir / f"{base_name}.pptx"
     prs.save(str(out_pptx))

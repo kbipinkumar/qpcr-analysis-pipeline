@@ -1,7 +1,7 @@
 """Helper builders and styling constants for PowerPoint deck generation."""
 
 from pathlib import Path
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 import pandas as pd
 from PIL import Image
@@ -235,6 +235,7 @@ def build_qc_slide(
     prs, layout, slide_num: int, run_date: str, meta: Dict, operator: str,
     wells_df: pd.DataFrame, summary_df: pd.DataFrame, qc_flags: List[Dict],
     thresholds: QCThresholds, provenance_footer: str,
+    crossval_summary: Optional[Dict] = None,
 ) -> None:
     n_amp = int(wells_df["Amplified"].sum())
     s_qc = prs.slides.add_slide(layout)
@@ -269,6 +270,17 @@ def build_qc_slide(
         p_cls = tb_cls.text_frame.paragraphs[0]
         p_cls.text = f"Classification counts — {cls_summary}"
         p_cls.font.size = Pt(9.5); p_cls.font.bold = True; p_cls.font.color.rgb = RGB_NAVY
+
+    if crossval_summary:
+        dcq_m = "n/a" if crossval_summary["max_abs_dcq"] is None else f"{crossval_summary['max_abs_dcq']:.4f}"
+        tb_cv = s_qc.shapes.add_textbox(Inches(0.45), Inches(6.28), Inches(12.4), Inches(0.32))
+        p_cv = tb_cv.text_frame.paragraphs[0]
+        p_cv.text = (
+            f"RDML Cross-Validation: {crossval_summary['verdict']} | "
+            f"max |ΔCq|={dcq_m} (n={crossval_summary['both_cq_count']}) | "
+            f"discordant={len(crossval_summary['discordant_wells'])}, mismatches={len(crossval_summary['label_mismatch_wells'])}"
+        )
+        p_cv.font.size = Pt(9.0); p_cv.font.bold = True; p_cv.font.color.rgb = RGB_HDR
 
     if provenance_footer and s_qc.notes_slide.notes_text_frame is not None:
         s_qc.notes_slide.notes_text_frame.text = provenance_footer

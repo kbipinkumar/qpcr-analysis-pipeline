@@ -15,6 +15,7 @@ import pandas as pd
 from qpcr_pipeline.classification import ClassificationParams, classify_summary
 from qpcr_pipeline.control_chart import plot_control_summary
 from qpcr_pipeline.control_roles import apply_cli_control_overrides
+from qpcr_pipeline.crossvalidation import crossvalidate_eds_with_rdml
 from qpcr_pipeline.cycle_diagram import plot_cycle_diagram
 from qpcr_pipeline.design_parser import parse_md_design, parse_run_name, parse_xlsx_recipe
 from qpcr_pipeline.eds_params import DEFAULT_EDS_PARAMS
@@ -192,6 +193,8 @@ def _run(args: argparse.Namespace) -> None:
             "low_rox_fraction": getattr(args, "low_rox_fraction", None),
             "control_chart": bool(getattr(args, "control_chart", False)),
             "cycle_diagram": bool(getattr(args, "cycle_diagram", False)),
+            "crossvalidate": getattr(args, "crossvalidate", None),
+            "crossval_tol": getattr(args, "crossval_tol", None),
         }
 
         run_meta: Optional[dict] = None
@@ -199,6 +202,7 @@ def _run(args: argparse.Namespace) -> None:
         omitted_wells_excluded: Optional[int] = None
         cls_params_out: Optional[Dict[str, Any]] = None
         layout_params_out: Optional[Dict[str, Any]] = None
+        crossval_out: Optional[Dict[str, Any]] = None
 
         def _make_prov(status: str, files: List[Path], stale: List[str], err: Optional[dict] = None) -> dict:
             resolved_args["specificity"] = include_spec
@@ -226,6 +230,7 @@ def _run(args: argparse.Namespace) -> None:
                 omitted_wells_excluded=omitted_wells_excluded,
                 classification_params=cls_params_out,
                 layout_params=layout_params_out,
+                crossvalidation=crossval_out,
             )
 
         written_files: List[Path] = []
@@ -302,6 +307,18 @@ def _run(args: argparse.Namespace) -> None:
                 atomic_write_text(qc_json, json.dumps(qc_flags, indent=2))
                 written_files.extend([wells_csv, summary_csv, meta_json, qc_json])
 
+                crossval_rdml_arg = getattr(args, "crossvalidate", None)
+                if crossval_rdml_arg:
+                    if in_path.suffix.lower() != ".eds":
+                        raise InputError("--crossvalidate requires an .eds main input file.")
+                    cv_df, crossval_out = crossvalidate_eds_with_rdml(
+                        meta, wells_raw, Path(crossval_rdml_arg).resolve(),
+                        tol=getattr(args, "crossval_tol", None),
+                    )
+                    cv_csv = dirs["csv"] / f"{base_name} - crossvalidation.csv"
+                    atomic_write_text(cv_csv, cv_df.to_csv(index=False))
+                    written_files.append(cv_csv)
+
                 samples = list(dict.fromkeys(df_wells["Template"]))
                 color_map = get_sample_color_map(samples)
 
@@ -344,6 +361,7 @@ def _run(args: argparse.Namespace) -> None:
                         provenance_footer=provenance_footer,
                         control_chart_pngs=control_chart_pngs,
                         cycle_diagram_png=cycle_diagram_png,
+                        crossval_summary=crossval_out,
                     )
                     written_files.append(out_pptx)
                     print("PPTX:", out_pptx)
@@ -356,6 +374,7 @@ def _run(args: argparse.Namespace) -> None:
                         provenance_footer=provenance_footer,
                         control_chart_pngs=control_chart_pngs,
                         cycle_diagram_png=cycle_diagram_png,
+                        crossval_summary=crossval_out,
                     )
                     md_out = dirs["markdown"] / f"{base_name}.md"
                     current_target = md_out
@@ -370,6 +389,7 @@ def _run(args: argparse.Namespace) -> None:
                         written_files=written_files,
                         control_chart_pngs=control_chart_pngs,
                         cycle_diagram_png=cycle_diagram_png,
+                        crossval_summary=crossval_out,
                     )
                     print("Markdown:", md_out)
                     if pdf_out is not None:
@@ -430,6 +450,8 @@ def main():
     parser.add_argument("--low-rox-fraction", type=float, default=None, help="Flag Low ROX when passive reference median < fraction * plate median")
     parser.add_argument("--control-chart", action="store_true", help="Generate positive-vs-negative-control summary chart and slide")
     parser.add_argument("--cycle-diagram", action="store_true", help="Generate schematic PCR thermal protocol diagram and slide")
+    parser.add_argument("--crossvalidate", default=None, help="Explicit path to RDML export for cross-validation against .eds")
+    parser.add_argument("--crossval-tol", type=float, default=None, help="Max |ΔCq| tolerance for PASS/FAIL cross-validation verdict")
     args = parser.parse_args()
 
     try:
