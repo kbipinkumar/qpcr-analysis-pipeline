@@ -30,7 +30,7 @@ def derive_eds_n_cycles(analysis: Dict) -> Optional[int]:
     for wr in analysis.get("wellResults", []):
         for rr in wr.get("reactionResults", []):
             amp = rr.get("amplificationResult", {})
-            arr = amp.get("deltaRn", amp.get("rn", []))
+            arr = amp.get("deltaRn") if "deltaRn" in amp else amp.get("rn", [])
             if arr is not None:
                 max_len = max(max_len, len(arr))
     return max_len if max_len > 0 else None
@@ -68,7 +68,7 @@ def _parse_eds_v2(
     warnings: List[str] = []
     n_cycles = derive_eds_n_cycles(analysis)
     if n_cycles is None:
-        msg = "Could not derive n_cycles from v2 primary/analysis_result.json amplification arrays."
+        msg = "Could not derive n_cycles from primary/analysis_result.json amplification arrays."
         logger.warning(msg)
         warnings.append(msg)
 
@@ -134,13 +134,13 @@ def _parse_eds_v2(
     meta["_sources"] = _finalize_sources(meta, sources)
     for key in ("experiment_id", "run_id", "experimenter_id", "instrument", "date_made", "date_updated", "software", "bg_method", "thermal_protocol", "lid_temp_c"):
         if meta.get(key) is None:
-            msg = f"Metadata field '{key}' not recorded in v2 .eds archive."
+            msg = f"Metadata field '{key}' not recorded in .eds archive."
             logger.warning(msg)
             warnings.append(msg)
 
     anneal_temp = float(default_temp) if default_temp is not None else np.nan
     setup_by_idx = {w["index"]: w for w in plate.get("wells", [])}
-    bubble_by_idx = {w["wellIndex"]: w.get("bubbleFound", False) for w in multi.get("wellData", [])}
+    bubble_by_idx = {w["wellIndex"]: bool(w.get("bubbleFound")) for w in multi.get("wellData", [])}
 
     wells: List[Dict] = []
     for wr in analysis.get("wellResults", []):
@@ -155,9 +155,9 @@ def _parse_eds_v2(
             target = rr.get("targetName") or "Target"
             amp = rr.get("amplificationResult", {})
             melt = rr.get("meltResult", {})
-            raw_cq = amp.get("cq", -1.0)
+            raw_cq = amp.get("cq")
             cq = float(raw_cq) if (raw_cq is not None and float(raw_cq) > 0) else np.nan
-            drn = np.array(amp.get("deltaRn", amp.get("rn", [])), dtype=float)
+            drn = np.array(amp.get("deltaRn") if "deltaRn" in amp else amp.get("rn", []), dtype=float)
             cycs = np.arange(1, len(drn) + 1, dtype=float)
             tmps = np.array(melt.get("derivativeRnTemperatures", []), dtype=float)
             dflt = np.array(melt.get("derivativeRn", []), dtype=float)
@@ -184,7 +184,7 @@ def _parse_eds_v2(
                 "Min_RFU": float(np.min(drn)) if len(drn) else np.nan,
                 "Tm_C": tm_peak,
                 "Melt_Peak_dFdT": float(np.max(dflt)) if len(dflt) else np.nan,
-                "Bubble_Found": bubble_by_idx.get(idx, False),
+                "Bubble_Found": bool(bubble_by_idx.get(idx)),
                 "cycs": cycs,
                 "fls": drn,
                 "tmps": tmps,

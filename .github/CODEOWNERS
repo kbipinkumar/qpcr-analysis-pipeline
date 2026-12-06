@@ -1,0 +1,8 @@
+# Require code owner review on core parsers, thresholds, QC, tests, docs, and agent rules
+/qpcr_pipeline/*parser*.py @kbipinkumar
+/qpcr_pipeline/thresholds.py @kbipinkumar
+/qpcr_pipeline/eds_params.py @kbipinkumar
+/qpcr_pipeline/qc_metrics.py @kbipinkumar
+/tests/ @kbipinkumar
+/docs/ @kbipinkumar
+/AGENTS.md @kbipinkumar

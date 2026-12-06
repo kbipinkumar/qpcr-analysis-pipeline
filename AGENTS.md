@@ -47,6 +47,14 @@ qpcr_pipeline/
    - Provenance includes a source-tree hash.
    - Example data and instrument run files are never committed.
    - Every run writes `provenance.json` last.
+7. **Anti-Fabrication & Parameter Hygiene**:
+   - **No invented data.** Every metadata value is read from the file, supplied by the user, derived (formula recorded in `_sources`) or `None` plus a WARNING; plausible defaults are never allowed; missing required structure raises `InputError`.
+   - Analysis constants live in `EdsAnalysisParams` / `QCThresholds`; descriptive strings are generated from them; never tune constants against example data.
+   - Constants are never copied from documents or notes into code without a documented derivation or reference.
+   - Do not remove or rename helpers, metadata keys or tests without listing them in the commit message.
+   - Parser changes must include test changes; run the full suite before every commit.
+   - The only supported entry points are `python -m qpcr_pipeline.cli` and `qpcr-analyze`; do not add alternative scripts.
+   - Before finishing, report every literal and default you introduced (value, reason, source).
 
 ## Development & Verification (Windows)
 

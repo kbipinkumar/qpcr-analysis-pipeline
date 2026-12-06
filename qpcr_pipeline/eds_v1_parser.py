@@ -370,7 +370,7 @@ def _parse_eds_v1_mc(
 
         wells.append({
             "Reaction_ID": idx + 1, "Well": well, "Row": row_ch, "Column": col_idx,
-            "Fluor": rep_name, "Oligo_Combination": targets.get(idx, "Target"),
+            "Fluor": rep_name, "Oligo_Combination": targets.get(idx, "") or "Target",
             "Annealing_Temp_C": anneal_temp, "Template": samples[idx],
             "Cq": cq, "Cq_Adj": thresholds.undetermined_cq if np.isnan(cq) else cq,
             "Amplified": not np.isnan(cq),
