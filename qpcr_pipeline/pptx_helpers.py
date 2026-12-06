@@ -272,3 +272,17 @@ def build_qc_slide(
 
     if provenance_footer and s_qc.notes_slide.notes_text_frame is not None:
         s_qc.notes_slide.notes_text_frame.text = provenance_footer
+
+
+def build_figure_slides(
+    prs, layout, slide_num: int, run_date: str, meta: Dict, operator: str,
+    title: str, subtitle: str, png_paths: List[Path],
+) -> int:
+    for idx, p in enumerate(png_paths, start=1):
+        s = prs.slides.add_slide(layout)
+        t_txt = f"{title} ({idx}/{len(png_paths)})" if len(png_paths) > 1 else title
+        add_title(s, t_txt, subtitle)
+        add_footer(s, slide_num, run_date, meta, operator)
+        slide_num += 1
+        _add_picture_fit(s, p, 0.55, 1.22, 12.23, 5.58)
+    return slide_num

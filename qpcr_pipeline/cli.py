@@ -13,12 +13,14 @@ from typing import Dict, List, Optional, Tuple
 import pandas as pd
 
 from qpcr_pipeline.classification import ClassificationParams, classify_summary
+from qpcr_pipeline.control_chart import plot_control_summary
 from qpcr_pipeline.control_roles import apply_cli_control_overrides
 from qpcr_pipeline.design_parser import parse_md_design, parse_run_name, parse_xlsx_recipe
 from qpcr_pipeline.eds_params import DEFAULT_EDS_PARAMS
 from qpcr_pipeline.eds_parser import parse_eds
 from qpcr_pipeline.errors import InputError
 from qpcr_pipeline.io_utils import atomic_write_text, preflight_output_dirs
+from qpcr_pipeline.layout_params import DEFAULT_LAYOUT_PARAMS
 from qpcr_pipeline.plotting import get_sample_color_map, plot_cq_comparison, plot_oligo_combined
 from qpcr_pipeline.pptx_builder import build_pptx
 from qpcr_pipeline.provenance import (
@@ -186,12 +188,14 @@ def _run(args: argparse.Namespace) -> None:
             "pc_sample": list(getattr(args, "pc_sample", None) or []),
             "classify": bool(getattr(args, "classify", False)),
             "low_rox_fraction": getattr(args, "low_rox_fraction", None),
+            "control_chart": bool(getattr(args, "control_chart", False)),
         }
 
         run_meta: Optional[dict] = None
         cq_source_counts: Optional[Dict[str, int]] = None
         omitted_wells_excluded: Optional[int] = None
         cls_params_out: Optional[Dict[str, Any]] = None
+        layout_params_out: Optional[Dict[str, Any]] = None
 
         def _make_prov(status: str, files: List[Path], stale: List[str], err: Optional[dict] = None) -> dict:
             resolved_args["specificity"] = include_spec
@@ -218,6 +222,7 @@ def _run(args: argparse.Namespace) -> None:
                 cq_source_counts=cq_source_counts,
                 omitted_wells_excluded=omitted_wells_excluded,
                 classification_params=cls_params_out,
+                layout_params=layout_params_out,
             )
 
         written_files: List[Path] = []
@@ -297,10 +302,20 @@ def _run(args: argparse.Namespace) -> None:
                 samples = list(dict.fromkeys(df_wells["Template"]))
                 color_map = get_sample_color_map(samples)
 
+                control_chart_pngs: List[Path] = []
                 if args.stage in ("all", "plots", "reports", "pptx"):
                     current_target = dirs["png"] / f"{base_name} - Cq_Comparison.png"
                     cq_png = plot_cq_comparison(summary_df, dirs["png"], dirs["svg"], base_name, color_map, thresholds=DEFAULT_THRESHOLDS)
                     written_files.extend([cq_png, dirs["svg"] / f"{cq_png.stem}.svg"])
+                    if getattr(args, "control_chart", False):
+                        layout_params_out = asdict(DEFAULT_LAYOUT_PARAMS)
+                        control_chart_pngs = plot_control_summary(
+                            df_wells, dirs["png"], dirs["svg"], base_name,
+                            thresholds=DEFAULT_THRESHOLDS, layout=DEFAULT_LAYOUT_PARAMS,
+                            warnings_out=warnings_collected,
+                        )
+                        for cp in control_chart_pngs:
+                            written_files.extend([cp, dirs["svg"] / f"{cp.stem}.svg"])
                     for oligo in list(dict.fromkeys(df_wells["Oligo_Combination"])):
                         current_target = dirs["png"] / f"{base_name} - {oligo}.png"
                         ol_png = plot_oligo_combined(oligo, wells_raw, dirs["png"], dirs["svg"], base_name, color_map)
@@ -314,6 +329,7 @@ def _run(args: argparse.Namespace) -> None:
                         qc_flags, include_spec, color_map, dirs["png"], dirs["svg"], dirs["pptx"],
                         pptx_tmpl, thresholds=DEFAULT_THRESHOLDS, written_files=written_files,
                         provenance_footer=provenance_footer,
+                        control_chart_pngs=control_chart_pngs,
                     )
                     written_files.append(out_pptx)
                     print("PPTX:", out_pptx)
@@ -324,6 +340,7 @@ def _run(args: argparse.Namespace) -> None:
                         recipe_cols, recipe_rows, total_vol, summary_df, df_wells,
                         qc_flags, include_spec, dirs["png"], thresholds=DEFAULT_THRESHOLDS,
                         provenance_footer=provenance_footer,
+                        control_chart_pngs=control_chart_pngs,
                     )
                     md_out = dirs["markdown"] / f"{base_name}.md"
                     current_target = md_out
@@ -336,6 +353,7 @@ def _run(args: argparse.Namespace) -> None:
                         qc_flags, include_spec, dirs["png"], dirs["latex"], dirs["pdf"],
                         thresholds=DEFAULT_THRESHOLDS, provenance_footer=provenance_footer,
                         written_files=written_files,
+                        control_chart_pngs=control_chart_pngs,
                     )
                     print("Markdown:", md_out)
                     if pdf_out is not None:
@@ -394,6 +412,7 @@ def main():
     parser.add_argument("--pc-sample", action="append", default=[], help="Sample name to treat as positive control (repeatable)")
     parser.add_argument("--classify", action="store_true", help="Add operational target classification labels to summary outputs")
     parser.add_argument("--low-rox-fraction", type=float, default=None, help="Flag Low ROX when passive reference median < fraction * plate median")
+    parser.add_argument("--control-chart", action="store_true", help="Generate positive-vs-negative-control summary chart and slide")
     args = parser.parse_args()
 
     try:

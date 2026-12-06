@@ -37,6 +37,7 @@ def build_markdown(
     png_dir: Path,
     thresholds: QCThresholds = DEFAULT_THRESHOLDS,
     provenance_footer: str = "",
+    control_chart_pngs: Optional[List[Path]] = None,
 ) -> str:
     """Generate the Markdown summary report."""
     date_disp = run_date or format_meta_value(meta.get("date_made"), "")[:10] or "not recorded"
@@ -127,6 +128,10 @@ def build_markdown(
         "## 4. Graphical Overview",
         "",
         f"![Cq Comparison](../png/{base_name.replace(' ', '%20')}%20-%20Cq_Comparison.png)",
+    ])
+    for cp in (control_chart_pngs or []):
+        lines.extend(["", f"![Control Summary](../png/{cp.name.replace(' ', '%20')})"])
+    lines.extend([
         "",
         "## 5. Individual Target & Temperature Plots",
         "",
@@ -214,6 +219,7 @@ def build_latex_and_pdf(
     thresholds: QCThresholds = DEFAULT_THRESHOLDS,
     provenance_footer: str = "",
     written_files: Optional[List[Path]] = None,
+    control_chart_pngs: Optional[List[Path]] = None,
 ) -> Optional[Path]:
     """Generate LaTeX report and compile to PDF using pdflatex."""
     recipe_section = build_tex_recipe_section(recipe_cols, recipe_rows, total_vol)
@@ -252,6 +258,10 @@ def build_latex_and_pdf(
         sum_hdr = "\\textbf{Oligo} & \\textbf{Temp} & \\textbf{Template} & \\textbf{Amp \\%} & \\textbf{Cq (Mean $\\pm$ SD)} & \\textbf{Melt Curve Analysis} \\\\"
 
     png_cq = (png_dir / f"{base_name} - Cq_Comparison.png").as_posix()
+    ctrl_figs_tex = "".join(
+        f"\n\\begin{{center}}\n\\includegraphics[width=0.98\\textwidth]{{{p.as_posix()}}}\n\\end{{center}}"
+        for p in (control_chart_pngs or [])
+    )
     oligo_figs = []
     for oligo in list(dict.fromkeys(wells_df["Oligo_Combination"])):
         sub_o = wells_df[wells_df["Oligo_Combination"] == oligo]
@@ -357,7 +367,7 @@ Baseline / Cq Method & {tex_escape(_meta_disp(meta, 'bg_method'))} / {tex_escape
 \section*{{4. Graphical Overview}}
 \begin{{center}}
 \includegraphics[width=0.98\textwidth]{{{png_cq}}}
-\end{{center}}
+\end{{center}}{ctrl_figs_tex}
 
 \clearpage
 \section*{{5. Individual Target \& Temperature Plots}}

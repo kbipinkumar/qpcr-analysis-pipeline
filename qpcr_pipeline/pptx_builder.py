@@ -28,6 +28,7 @@ from qpcr_pipeline.pptx_helpers import (
     add_footer,
     add_pill,
     add_title,
+    build_figure_slides,
     build_metadata_slide,
     build_qc_slide,
     build_recipe_slide,
@@ -61,6 +62,7 @@ def build_pptx(
     thresholds: QCThresholds = DEFAULT_THRESHOLDS,
     written_files: Optional[List[Path]] = None,
     provenance_footer: str = "",
+    control_chart_pngs: Optional[List[Path]] = None,
 ) -> Path:
     """Build the standardized qPCR PowerPoint deck."""
     if template_pptx and template_pptx.exists():
@@ -112,6 +114,14 @@ def build_pptx(
     add_footer(s_ov, slide_num, run_date, meta, operator)
     slide_num += 1
     _add_picture_fit(s_ov, png_dir / f"{base_name} - Cq_Comparison.png", 0.55, 1.22, 12.23, 5.58)
+
+    if control_chart_pngs:
+        slide_num = build_figure_slides(
+            prs, layout, slide_num, run_date, meta, operator,
+            "Positive vs. Negative Control Summary",
+            f"Positive control mean Cq (ND at {thresholds.undetermined_cq:.1f}) and NTC amplification rate",
+            control_chart_pngs,
+        )
 
     # Individual Target + Temperature Slides
     tcols = ["Well", "Fluor", "Target", "Content", "Sample", "Cq", "Melt Temperature"]

@@ -220,6 +220,7 @@ def build_provenance(
     cq_source_counts: Optional[Dict[str, int]] = None,
     omitted_wells_excluded: Optional[int] = None,
     classification_params: Optional[Dict[str, Any]] = None,
+    layout_params: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Assemble the schema_version=3 provenance dictionary."""
     out_resolved = out_root.resolve()
@@ -302,6 +303,8 @@ def build_provenance(
         prov["analysis_params"] = analysis_params
     if classification_params is not None:
         prov["classification_params"] = classification_params
+    if layout_params is not None:
+        prov["layout_params"] = layout_params
     return prov
 
 
