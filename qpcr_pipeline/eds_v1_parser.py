@@ -10,6 +10,7 @@ import zipfile
 
 import numpy as np
 
+from qpcr_pipeline.eds_params import DEFAULT_EDS_PARAMS, EdsAnalysisParams
 from qpcr_pipeline.thresholds import DEFAULT_THRESHOLDS, QCThresholds
 
 logger = logging.getLogger("qpcr_pipeline")
@@ -150,6 +151,7 @@ def _parse_eds_v1_mc(
     eds_path: Path,
     default_temp: float,
     thresholds: QCThresholds,
+    params: EdsAnalysisParams,
     manifest: Dict[str, str],
     warnings: List[str],
 ) -> Tuple[Dict, List[Dict]]:
@@ -189,8 +191,20 @@ def _parse_eds_v1_mc(
         "date_updated": _epoch_ms_to_iso(exp_xml.findtext("RunEndTime", "")),
         "plate_format": plate_kind,
         "software": "QuantStudio v1.x / Appletini (Raw Multicomponent)",
-        "bg_method": "ROX-Normalized Baseline Subtraction (cycles 3–12)",
-        "cq_method": "Threshold Crossing (max(0.05, 10*SD_baseline))",
+        "bg_method": (
+            f"{params.rox_dye_name}-normalised Rn (floor {params.rox_floor}); "
+            f"linear baseline from cycle {params.baseline_start_idx + 1} with adaptive end "
+            f"(scan >= {params.baseline_scan_start_cycle}, min end {params.baseline_min_end_cycle}, "
+            f"{params.baseline_consec_points} consecutive pts > "
+            f"max({params.baseline_step_min_delta}, {params.baseline_step_sd_mult}*SD) "
+            f"with SD >= {params.baseline_min_res_sd}, end rise > {params.baseline_end_rise_min}, "
+            f"fallback SD {params.baseline_fallback_res_sd})"
+        ),
+        "cq_method": (
+            f"Threshold crossing: max({params.threshold_floor}, {params.threshold_sd_mult}*residual_SD), "
+            f"final dRn >= thr, max(dRn) >= {params.min_peak_drn}, "
+            f"search-back {params.cq_search_back_cycles} cycles"
+        ),
         "thermal_protocol": tc_summary or eds_path.name,
         "lid_temp_c": lid_temp,
         "row_temp_map": {},
@@ -241,37 +255,39 @@ def _parse_eds_v1_mc(
 
         rep_name = reporters.get(idx, "VIC")
         rep_i = dyes.index(rep_name) if rep_name in dyes else (1 if len(arrays) > 1 else 0)
-        rox_i = dyes.index("ROX") if "ROX" in dyes else None
+        rox_i = dyes.index(params.rox_dye_name) if params.rox_dye_name in dyes else None
 
         rep_arr = arrays[rep_i]
         rox_arr = arrays[rox_i] if rox_i is not None else np.ones_like(rep_arr)
 
         rep_amp = rep_arr[amp_mask]
         rox_amp = rox_arr[amp_mask]
-        rn_amp = rep_amp / np.maximum(rox_amp, 1.0)
+        rn_amp = rep_amp / np.maximum(rox_amp, params.rox_floor)
         cycs = np.arange(1, len(rn_amp) + 1, dtype=float)
 
-        b_end = max(12, len(rn_amp) - 1)
-        for k in range(min(15, len(rn_amp) - 4), len(rn_amp) - 3):
-            m_k, b_k = np.polyfit(cycs[2:k], rn_amp[2:k], 1)
-            res_k = rn_amp[2:k] - (m_k * cycs[2:k] + b_k)
-            res_sd_k = max(0.002, float(np.std(res_k, ddof=1)))
-            pred_next = m_k * cycs[k:k + 3] + b_k
+        b_start = params.baseline_start_idx
+        n_consec = params.baseline_consec_points
+        b_end = max(params.baseline_min_end_cycle, len(rn_amp) - 1)
+        for k in range(min(params.baseline_scan_start_cycle, len(rn_amp) - (n_consec + 1)), len(rn_amp) - n_consec):
+            m_k, b_k = np.polyfit(cycs[b_start:k], rn_amp[b_start:k], 1)
+            res_k = rn_amp[b_start:k] - (m_k * cycs[b_start:k] + b_k)
+            res_sd_k = max(params.baseline_min_res_sd, float(np.std(res_k, ddof=1)))
+            pred_next = m_k * cycs[k:k + n_consec] + b_k
             if (
-                np.all(rn_amp[k:k + 3] - pred_next > max(0.012, 4.0 * res_sd_k))
-                and (rn_amp[-1] - (m_k * cycs[-1] + b_k) > 0.12)
+                np.all(rn_amp[k:k + n_consec] - pred_next > max(params.baseline_step_min_delta, params.baseline_step_sd_mult * res_sd_k))
+                and (rn_amp[-1] - (m_k * cycs[-1] + b_k) > params.baseline_end_rise_min)
             ):
                 b_end = k
                 break
 
-        m_fit, b_fit = np.polyfit(cycs[2:b_end], rn_amp[2:b_end], 1)
+        m_fit, b_fit = np.polyfit(cycs[b_start:b_end], rn_amp[b_start:b_end], 1)
         drn = rn_amp - (m_fit * cycs + b_fit)
-        res_sd = float(np.std(drn[2:b_end], ddof=1)) if b_end > 3 else 0.005
+        res_sd = float(np.std(drn[b_start:b_end], ddof=1)) if b_end > b_start + 1 else params.baseline_fallback_res_sd
 
-        thr = max(0.04, 10.0 * res_sd)
+        thr = max(params.threshold_floor, params.threshold_sd_mult * res_sd)
         cq = np.nan
-        if len(drn) and drn[-1] >= thr and float(np.max(drn)) >= 0.10:
-            search_start = max(2, b_end - 3)
+        if len(drn) and drn[-1] >= thr and float(np.max(drn)) >= params.min_peak_drn:
+            search_start = max(b_start, b_end - params.cq_search_back_cycles)
             above = np.where(drn[search_start:] >= thr)[0]
             if len(above):
                 i = int(above[0]) + search_start
@@ -287,8 +303,8 @@ def _parse_eds_v1_mc(
             order = np.argsort(tmps)
             tmps = tmps[order]
             m_raw = m_raw[order]
-            if len(m_raw) > 100:
-                win = 11
+            if len(m_raw) > params.melt_smooth_min_points:
+                win = params.melt_smooth_window
                 kernel = np.ones(win) / win
                 m_smooth = np.convolve(np.pad(m_raw, win // 2, mode="edge"), kernel, mode="valid")
             else:
@@ -436,10 +452,13 @@ def _parse_eds_v1(
     eds_path: Path,
     default_temp: float = 62.0,
     thresholds: Optional[QCThresholds] = None,
+    params: Optional[EdsAnalysisParams] = None,
 ) -> Tuple[Dict, List[Dict]]:
     """Parse QuantStudio / SDS v1.3.x .eds (multicomponentdata.xml or analysis_result.txt)."""
     if thresholds is None:
         thresholds = DEFAULT_THRESHOLDS
+    if params is None:
+        params = DEFAULT_EDS_PARAMS
     names = set(zf.namelist())
     warnings: List[str] = []
     manifest = (
@@ -448,7 +467,7 @@ def _parse_eds_v1(
         else {}
     )
     if "apldbio/sds/multicomponentdata.xml" in names:
-        return _parse_eds_v1_mc(zf, names, eds_path, default_temp, thresholds, manifest, warnings)
+        return _parse_eds_v1_mc(zf, names, eds_path, default_temp, thresholds, params, manifest, warnings)
     if "apldbio/sds/analysis_result.txt" in names:
         return _parse_eds_v1_txt(zf, names, eds_path, thresholds, manifest, warnings)
     raise ValueError(

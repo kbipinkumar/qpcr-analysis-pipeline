@@ -2,6 +2,7 @@
 
 import argparse
 from datetime import datetime, timezone
+from dataclasses import asdict
 import json
 import logging
 import os
@@ -12,6 +13,7 @@ from typing import Dict, List, Optional, Tuple
 import pandas as pd
 
 from qpcr_pipeline.design_parser import parse_md_design, parse_run_name, parse_xlsx_recipe
+from qpcr_pipeline.eds_params import DEFAULT_EDS_PARAMS
 from qpcr_pipeline.eds_parser import parse_eds
 from qpcr_pipeline.errors import InputError
 from qpcr_pipeline.io_utils import atomic_write_text, preflight_output_dirs
@@ -191,6 +193,7 @@ def _run(args: argparse.Namespace) -> None:
                 status=status,
                 error=err,
                 timestamp_utc=start_ts,
+                analysis_params=asdict(DEFAULT_EDS_PARAMS) if in_path.suffix.lower() == ".eds" else None,
             )
 
         written_files: List[Path] = []
@@ -208,7 +211,12 @@ def _run(args: argparse.Namespace) -> None:
 
                 if in_path.suffix.lower() == ".eds":
                     temps = design_info.get("temps_mentioned") or [62]
-                    meta, wells_raw = parse_eds(in_path, default_temp=float(temps[0]), thresholds=DEFAULT_THRESHOLDS)
+                    meta, wells_raw = parse_eds(
+                        in_path,
+                        default_temp=float(temps[0]),
+                        thresholds=DEFAULT_THRESHOLDS,
+                        params=DEFAULT_EDS_PARAMS,
+                    )
                 else:
                     meta, wells_raw = parse_rdml(in_path, md_temps=design_info.get("temps_mentioned"), thresholds=DEFAULT_THRESHOLDS)
 

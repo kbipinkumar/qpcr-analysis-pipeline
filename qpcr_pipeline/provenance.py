@@ -215,8 +215,9 @@ def build_provenance(
     status: str = "complete",
     error: Optional[Dict[str, str]] = None,
     timestamp_utc: Optional[str] = None,
+    analysis_params: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """Assemble the schema_version=2 provenance dictionary."""
+    """Assemble the schema_version=3 provenance dictionary."""
     out_resolved = out_root.resolve()
     prov_resolved = (out_resolved / "provenance.json").resolve()
     warnings_out = list(warnings)
@@ -247,8 +248,8 @@ def build_provenance(
         })
     output_entries.sort(key=lambda e: e["path"])
 
-    return {
-        "schema_version": 2,
+    prov = {
+        "schema_version": 3,
         "status": status,
         "error": error,
         "pipeline": pipeline_info,
@@ -270,6 +271,9 @@ def build_provenance(
         "stale_files": list(stale_files),
         "outputs": output_entries,
     }
+    if analysis_params is not None:
+        prov["analysis_params"] = analysis_params
+    return prov
 
 
 def serialize_provenance(data: Dict[str, Any]) -> str:

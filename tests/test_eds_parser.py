@@ -162,6 +162,9 @@ def test_parse_eds_v1_xml_and_cli_pptx(tmp_path, monkeypatch):
     assert prov["status"] == "complete"
     assert prov["run"]["operator"] == {"value": "LabUser", "source": "eds"}
     assert prov["derived"] == {"n_cycles": 40, "delta_cq_bound_basis": "n_cycles"}
+    from dataclasses import asdict
+    from qpcr_pipeline.eds_params import DEFAULT_EDS_PARAMS
+    assert prov["analysis_params"] == asdict(DEFAULT_EDS_PARAMS)
 
 
 def test_parse_eds_v1_missing_optional_files_warns(tmp_path, caplog):
