@@ -37,6 +37,8 @@ def test_crossvalidate_identical_changed_cq_extra_mismatch_discordant(tmp_path):
 
     _, s_pass = crossvalidate_eds_with_rdml(meta, wells, rdml_ok, tol=0.01)
     assert s_pass["verdict"] == "PASS"
+    _, s_exact = crossvalidate_eds_with_rdml(meta, wells, rdml_ok, tol=0.0)
+    assert s_exact["verdict"] == "PASS"
 
     # 2) Changed Cq by 0.05 -> PASS at tol=0.1, FAIL at tol=0.01
     rdml_dcq = write_minimal_rdml(
