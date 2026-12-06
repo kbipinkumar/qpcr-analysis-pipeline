@@ -212,7 +212,7 @@ def _epoch_ms_to_iso(ms_str: Optional[str]) -> Optional[str]:
 def _finalize_sources(meta: Dict[str, Any], sources: Dict[str, str]) -> Dict[str, str]:
     """Ensure every metadata key with value None is marked 'not_recorded' unless 'not_parsed'."""
     return {
-        k: (v if v == "not_parsed" else ("not_recorded" if meta.get(k) is None else v))
+        k: (v if v == "not_parsed" else ("not_recorded" if (k in meta and meta[k] is None) else v))
         for k, v in sources.items()
     }
 

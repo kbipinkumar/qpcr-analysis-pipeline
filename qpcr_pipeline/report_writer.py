@@ -97,6 +97,7 @@ def build_markdown(
     if design_info.get("template_input"):
         lines.append(f"| **Template Input** | {design_info['template_input']} |")
     for opt_key, opt_lbl in (
+        ("read_step_temp_c", "Read Step Temp (°C)"),
         ("sample_volume", "Sample Volume"),
         ("passive_reference", "Passive Reference"),
         ("instrument_serial", "Instrument Serial"),
@@ -105,6 +106,8 @@ def build_markdown(
     ):
         if meta.get(opt_key) is not None:
             lines.append(f"| **{opt_lbl}** | {meta[opt_key]} |")
+    if (meta.get("_sources") or {}).get("annealing_temp_c") == "assumed":
+        lines.append("| **Annealing Temp Note** | linear gradient across rows, orientation unverified |")
 
     if recipe_cols and recipe_rows:
         vol_lbl = f" ({total_vol} µL / reaction)" if total_vol else ""
@@ -332,7 +335,7 @@ Plate Format & {tex_escape(format_meta_value(meta.get('plate_format')))} ({len(w
 Software & {tex_escape(_meta_disp(meta, 'software'))} \\
 Thermal Protocol & {tex_escape(_meta_disp(meta, 'thermal_protocol'))} (Lid: {lid_tex}) \\
 Baseline / Cq Method & {tex_escape(_meta_disp(meta, 'bg_method'))} / {tex_escape(_meta_disp(meta, 'cq_method'))} \\
-\bottomrule
+{('Read Step Temp ($^\\circ$C) & ' + tex_escape(str(meta['read_step_temp_c'])) + r' \\' + chr(10)) if meta.get('read_step_temp_c') is not None else ''}{('Annealing Temp Note & linear gradient across rows, orientation unverified \\\\' + chr(10)) if (meta.get('_sources') or {}).get('annealing_temp_c') == 'assumed' else ''}\bottomrule
 \end{{tabular}}
 
 {recipe_section}

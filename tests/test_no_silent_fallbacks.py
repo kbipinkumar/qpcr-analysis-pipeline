@@ -3,6 +3,7 @@
 import logging
 import os
 
+import numpy as np
 import openpyxl
 import pytest
 
@@ -104,20 +105,22 @@ def test_rdml_temp_fallback_logs_warning_and_records_meta(tmp_path, caplog):
 
     w_default = []
     res = map_rows_to_temps(["A"], [], grad_high=None, grad_low=None, warnings_out=w_default)
-    assert res == {"A": 60.0}
+    assert np.isnan(res["A"])
     assert len(w_default) == 1
-    assert "60.0" in w_default[0]
+    assert "NaN" in w_default[0]
 
 
 def test_rdml_melt_window_and_xml_defaults_log_warnings(tmp_path, caplog):
     import zipfile
+    from qpcr_pipeline.errors import InputError
     rdml_path = tmp_path / "15-01-2026 - Missing Defaults.rdml"
-    # RDML without gradient high/low temps, without pcrFormat, and with melt temps outside (70, 92)
+    # RDML without gradient high/low temps, with pcrFormat, and with melt temps outside (70, 92)
     xml_str = (
         '<?xml version="1.0" encoding="UTF-8"?>'
         '<rdml xmlns="http://www.rdml.org" version="1.1">'
         '<thermalCyclingConditions id="P1"><step><gradient><duration>30</duration></gradient></step></thermalCyclingConditions>'
         '<experiment id="E1"><run id="R1">'
+        '<pcrFormat><rows>8</rows><columns>12</columns></pcrFormat>'
         '<react id="1"><sample id="S1"/><data><tar id="T1"/><cq>20.0</cq>'
         '<adp><cyc>1</cyc><fluor>100</fluor></adp>'
         '<mdp><tmp>55.0</tmp><fluor>500</fluor></mdp>'
@@ -128,12 +131,20 @@ def test_rdml_melt_window_and_xml_defaults_log_warnings(tmp_path, caplog):
         zf.writestr("rdml_data.xml", xml_str.encode("utf-8"))
 
     with caplog.at_level(logging.WARNING, logger="qpcr_pipeline"):
-        meta, _ = parse_rdml(rdml_path)
+        meta, wells = parse_rdml(rdml_path)
 
     joined = "\n".join(meta["warnings"])
     assert "gradient bounds incomplete" in joined
-    assert "pcrFormat incomplete" in joined
+    assert "Annealing_Temp_C set to NaN" in joined
     assert "1 well(s) had no melt points in 70–92 °C; used the global melt peak: A1." in joined
+    assert np.isnan(wells[0]["Annealing_Temp_C"])
+
+    # Missing pcrFormat must raise InputError (no 16x24 fallback)
+    bad_rdml = tmp_path / "15-01-2026 - NoFormat.rdml"
+    with zipfile.ZipFile(bad_rdml, "w") as zf:
+        zf.writestr("rdml_data.xml", xml_str.replace("<pcrFormat><rows>8</rows><columns>12</columns></pcrFormat>", ""))
+    with pytest.raises(InputError, match="pcrFormat"):
+        parse_rdml(bad_rdml)
 
 
 def test_rdml_melt_window_aggregates_many_wells(tmp_path, monkeypatch):

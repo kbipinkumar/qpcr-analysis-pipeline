@@ -255,7 +255,7 @@ def build_provenance(
         inputs_out["run_file_metadata_sources"] = dict(run_file_metadata_sources)
         assumptions = sorted(
             k for k, src in run_file_metadata_sources.items()
-            if src in ("cli", "design_doc")
+            if src in ("cli", "design_doc", "assumed")
         )
         derived_fields = sorted(
             k for k, src in run_file_metadata_sources.items()

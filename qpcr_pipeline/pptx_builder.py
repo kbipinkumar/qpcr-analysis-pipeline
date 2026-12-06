@@ -325,7 +325,8 @@ def build_pptx(
                 w_pad = f"{r['Row']}{int(r['Column']):02d}"
                 cq_str = "N/A" if pd.isna(r["Cq"]) else f"{r['Cq']:.2f}"
                 tm_str = "N/A" if pd.isna(r["Tm_C"]) else f"{float(r['Tm_C']):.2f}"
-                fluor_str = str(r.get("Fluor", "") or "FAM")
+                fluor_val = r.get("Fluor")
+                fluor_str = str(fluor_val).strip() if fluor_val is not None and not pd.isna(fluor_val) and str(fluor_val).strip() else "n/a"
                 for j, val in enumerate([w_pad, fluor_str, r["Oligo_Combination"], "Unkn", r["Template"], cq_str, tm_str]):
                     c = tbl.cell(i, j); c.fill.solid(); c.fill.fore_color.rgb = RGB_ALT_ROW if i % 2 == 0 else RGB_WHITE
                     c.vertical_anchor = MSO_ANCHOR.MIDDLE
