@@ -222,6 +222,7 @@ def build_provenance(
     classification_params: Optional[Dict[str, Any]] = None,
     layout_params: Optional[Dict[str, Any]] = None,
     crossvalidation: Optional[Dict[str, Any]] = None,
+    telemetry: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Assemble the schema_version=3 provenance dictionary."""
     out_resolved = out_root.resolve()
@@ -279,7 +280,7 @@ def build_provenance(
         derived_out["omitted_wells_excluded"] = int(omitted_wells_excluded)
 
     prov = {
-        "schema_version": 6,
+        "schema_version": 7,
         "status": status,
         "error": error,
         "pipeline": pipeline_info,
@@ -308,6 +309,8 @@ def build_provenance(
         prov["layout_params"] = layout_params
     if crossvalidation is not None:
         prov["crossvalidation"] = crossvalidation
+    if telemetry is not None:
+        prov["telemetry"] = telemetry
     return prov
 
 

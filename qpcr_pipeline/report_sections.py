@@ -145,3 +145,40 @@ def format_crossval_tex(cv: Optional[Dict]) -> str:
         f"  \\item \\textbf{{$|\\Delta Cq|$ (n={cv['both_cq_count']})}}: max={dcq_max}, mean={dcq_mean}; informational $|\\Delta T_m|$: median={dtm_med}, max={dtm_max} $^\\circ$C\n"
         "\\end{itemize}\n"
     )
+
+
+def format_telemetry_md(tel: Optional[Dict]) -> List[str]:
+    if not tel:
+        return []
+    cov = tel.get("cover_temp_c") or {}
+    cov_str = f"median={cov['median']} °C (min={cov['min']}, max={cov['max']})" if cov else "n/a"
+    dur = f"{tel['duration_seconds']} s" if tel.get("duration_seconds") is not None else "n/a"
+    diff = f"{tel['max_abs_sample_block_diff_c']} °C" if tel.get("max_abs_sample_block_diff_c") is not None else "n/a"
+    return [
+        "",
+        "### Instrument Telemetry (`qslib`)",
+        "",
+        f"- **qslib Version**: {tel.get('qslib_version') or 'unknown'}",
+        f"- **Active Window**: {tel.get('activestarttime') or 'n/a'} to {tel.get('activeendtime') or 'n/a'} (duration: {dur})",
+        f"- **Cover Temperature**: {cov_str}",
+        f"- **Max |Sample - Block| Temp**: {diff}",
+        f"- **Stages / Events / Filter Rows**: {len(tel.get('stages') or [])} stages, {tel.get('event_count') if tel.get('event_count') is not None else 'n/a'} events, {tel.get('filter_data_rows') if tel.get('filter_data_rows') is not None else 'n/a'} filter rows",
+    ]
+
+
+def format_telemetry_tex(tel: Optional[Dict]) -> str:
+    if not tel:
+        return ""
+    cov = tel.get("cover_temp_c") or {}
+    cov_str = f"median={cov['median']} $^\\circ$C (min={cov['min']}, max={cov['max']})" if cov else "n/a"
+    dur = f"{tel['duration_seconds']} s" if tel.get("duration_seconds") is not None else "n/a"
+    diff = f"{tel['max_abs_sample_block_diff_c']} $^\\circ$C" if tel.get("max_abs_sample_block_diff_c") is not None else "n/a"
+    return (
+        "\n\\subsection*{Instrument Telemetry (qslib)}\n\\begin{itemize}\n"
+        f"  \\item \\textbf{{qslib Version}}: {tex_escape(tel.get('qslib_version') or 'unknown')}\n"
+        f"  \\item \\textbf{{Active Window}}: {tex_escape(tel.get('activestarttime') or 'n/a')} to {tex_escape(tel.get('activeendtime') or 'n/a')} (duration: {tex_escape(dur)})\n"
+        f"  \\item \\textbf{{Cover Temperature}}: {cov_str}\n"
+        f"  \\item \\textbf{{Max $|$Sample $-$ Block$|$}}: {diff}\n"
+        f"  \\item \\textbf{{Stages / Events / Filter Rows}}: {len(tel.get('stages') or [])} stages, {tel.get('event_count') if tel.get('event_count') is not None else 'n/a'} events, {tel.get('filter_data_rows') if tel.get('filter_data_rows') is not None else 'n/a'} filter rows\n"
+        "\\end{itemize}\n"
+    )

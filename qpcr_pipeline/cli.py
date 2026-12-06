@@ -8,11 +8,12 @@ import logging
 import os
 import sys
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import pandas as pd
 
 from qpcr_pipeline.classification import ClassificationParams, classify_summary
+from qpcr_pipeline.cli_args import _DedupeFilter, _WarningCollector, build_arg_parser
 from qpcr_pipeline.control_chart import plot_control_summary
 from qpcr_pipeline.control_roles import apply_cli_control_overrides
 from qpcr_pipeline.crossvalidation import crossvalidate_eds_with_rdml
@@ -37,44 +38,10 @@ from qpcr_pipeline.provenance import (
 from qpcr_pipeline.qc_metrics import build_summary_and_qc
 from qpcr_pipeline.rdml_parser import parse_rdml
 from qpcr_pipeline.report_writer import build_latex_and_pdf, build_markdown
+from qpcr_pipeline.telemetry import extract_telemetry
 from qpcr_pipeline.thresholds import DEFAULT_THRESHOLDS
 
 logger = logging.getLogger("qpcr_pipeline")
-
-
-class _DedupeFilter(logging.Filter):
-    """Suppress exact duplicate log messages after the first occurrence."""
-
-    def __init__(self) -> None:
-        super().__init__()
-        self._seen: set[Tuple[int, str]] = set()
-
-    def filter(self, record: logging.LogRecord) -> bool:
-        key = (record.levelno, record.getMessage())
-        if key in self._seen:
-            return False
-        self._seen.add(key)
-        return True
-
-
-class _WarningCollector(logging.Handler):
-    """Collect distinct WARNING+ messages into a list, annotating repeats with (×N)."""
-
-    def __init__(self, target: List[str]) -> None:
-        super().__init__(level=logging.WARNING)
-        self.target = target
-        self._counts: Dict[str, int] = {}
-        self._index: Dict[str, int] = {}
-
-    def emit(self, record: logging.LogRecord) -> None:
-        msg = self.format(record)
-        if msg not in self._counts:
-            self._counts[msg] = 1
-            self._index[msg] = len(self.target)
-            self.target.append(msg)
-        else:
-            self._counts[msg] += 1
-            self.target[self._index[msg]] = f"{msg} (×{self._counts[msg]})"
 
 
 def auto_discover(input_path: Path, ext: str) -> Optional[Path]:
@@ -195,6 +162,7 @@ def _run(args: argparse.Namespace) -> None:
             "cycle_diagram": bool(getattr(args, "cycle_diagram", False)),
             "crossvalidate": getattr(args, "crossvalidate", None),
             "crossval_tol": getattr(args, "crossval_tol", None),
+            "telemetry": getattr(args, "telemetry", "off"),
         }
 
         run_meta: Optional[dict] = None
@@ -203,6 +171,7 @@ def _run(args: argparse.Namespace) -> None:
         cls_params_out: Optional[Dict[str, Any]] = None
         layout_params_out: Optional[Dict[str, Any]] = None
         crossval_out: Optional[Dict[str, Any]] = None
+        telemetry_out: Optional[Dict[str, Any]] = None
 
         def _make_prov(status: str, files: List[Path], stale: List[str], err: Optional[dict] = None) -> dict:
             resolved_args["specificity"] = include_spec
@@ -231,6 +200,7 @@ def _run(args: argparse.Namespace) -> None:
                 classification_params=cls_params_out,
                 layout_params=layout_params_out,
                 crossvalidation=crossval_out,
+                telemetry=telemetry_out,
             )
 
         written_files: List[Path] = []
@@ -319,6 +289,12 @@ def _run(args: argparse.Namespace) -> None:
                     atomic_write_text(cv_csv, cv_df.to_csv(index=False))
                     written_files.append(cv_csv)
 
+                if getattr(args, "telemetry", "off") == "on":
+                    telemetry_out = extract_telemetry(in_path, meta)
+                    tel_json = dirs["csv"] / f"{base_name} - telemetry.json"
+                    atomic_write_text(tel_json, json.dumps(telemetry_out, indent=2))
+                    written_files.append(tel_json)
+
                 samples = list(dict.fromkeys(df_wells["Template"]))
                 color_map = get_sample_color_map(samples)
 
@@ -375,6 +351,7 @@ def _run(args: argparse.Namespace) -> None:
                         control_chart_pngs=control_chart_pngs,
                         cycle_diagram_png=cycle_diagram_png,
                         crossval_summary=crossval_out,
+                        telemetry_summary=telemetry_out,
                     )
                     md_out = dirs["markdown"] / f"{base_name}.md"
                     current_target = md_out
@@ -390,6 +367,7 @@ def _run(args: argparse.Namespace) -> None:
                         control_chart_pngs=control_chart_pngs,
                         cycle_diagram_png=cycle_diagram_png,
                         crossval_summary=crossval_out,
+                        telemetry_summary=telemetry_out,
                     )
                     print("Markdown:", md_out)
                     if pdf_out is not None:
@@ -423,35 +401,8 @@ def _run(args: argparse.Namespace) -> None:
         logger.setLevel(prev_level)
 
 
-class _VersionAction(argparse.Action):
-    """Print resolved version and git describe tag, then exit."""
-
-    def __call__(self, parser, namespace, values, option_string=None):
-        info = get_pipeline_info()
-        desc = info.get("git_describe") or "no-git"
-        print(f"{parser.prog} {info['version']} ({desc})")
-        parser.exit()
-
-
 def main():
-    parser = argparse.ArgumentParser(description="Unified qPCR analysis pipeline (.rdml / .eds)")
-    parser.add_argument("--version", action=_VersionAction, nargs=0, help="Show pipeline version and git tag, then exit")
-    parser.add_argument("input_file", help="Path to .rdml or .eds run file")
-    parser.add_argument("--md", help="Optional path to experiment design .md file")
-    parser.add_argument("--xlsx", help="Optional path to setup recipe .xlsx file")
-    parser.add_argument("--pptx", help="Optional path to template .pptx file")
-    parser.add_argument("--operator", help="Operator name override")
-    parser.add_argument("--specificity", action="store_true", help="Include Specificity Assessment column in summary tables")
-    parser.add_argument("--stage", default="all", choices=["all", "analyze", "plots", "reports", "pptx"], help="Pipeline stage")
-    parser.add_argument("--cq-source", default="auto", choices=["auto", "vendor", "heuristic"], help="EDS v1 Cq source selection")
-    parser.add_argument("--ntc-sample", action="append", default=[], help="Sample name to treat as NTC (repeatable)")
-    parser.add_argument("--pc-sample", action="append", default=[], help="Sample name to treat as positive control (repeatable)")
-    parser.add_argument("--classify", action="store_true", help="Add operational target classification labels to summary outputs")
-    parser.add_argument("--low-rox-fraction", type=float, default=None, help="Flag Low ROX when passive reference median < fraction * plate median")
-    parser.add_argument("--control-chart", action="store_true", help="Generate positive-vs-negative-control summary chart and slide")
-    parser.add_argument("--cycle-diagram", action="store_true", help="Generate schematic PCR thermal protocol diagram and slide")
-    parser.add_argument("--crossvalidate", default=None, help="Explicit path to RDML export for cross-validation against .eds")
-    parser.add_argument("--crossval-tol", type=float, default=None, help="Max |ΔCq| tolerance for PASS/FAIL cross-validation verdict")
+    parser = build_arg_parser()
     args = parser.parse_args()
 
     try:

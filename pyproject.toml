@@ -21,6 +21,7 @@ dependencies = [
 
 [project.optional-dependencies]
 test = ["pytest>=7.0"]
+telemetry = ["qslib>=0.15,<0.16"]
 
 [project.scripts]
 qpcr-analyze = "qpcr_pipeline.cli:main"
