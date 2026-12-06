@@ -9,6 +9,7 @@ import zipfile
 
 import numpy as np
 
+from qpcr_pipeline.control_roles import map_control_role
 from qpcr_pipeline.eds_v1_parser import _epoch_ms_to_iso, _finalize_sources, _parse_manifest
 from qpcr_pipeline.errors import InputError
 from qpcr_pipeline.thresholds import QCThresholds
@@ -239,6 +240,11 @@ def _parse_eds_v2(
         float(anneal_from_stages) if anneal_from_stages is not None else np.nan
     )
     setup_by_idx = {w["index"]: w for w in plate.get("wells", [])}
+    sample_type_by_name = {
+        str(s["name"]).strip(): str(s.get("type") or "").strip() or None
+        for s in plate.get("samples", [])
+        if isinstance(s, dict) and s.get("name")
+    }
     target_reporter = {
         str(t["name"]): str(t.get("reporter") or "").strip() or None
         for t in plate.get("targets", [])
@@ -294,6 +300,9 @@ def _parse_eds_v2(
             elif qc_issues is not None and str(qc_issues).strip():
                 flag_parts.append(str(qc_issues).strip())
 
+            raw_task = str(rr.get("task") or "").strip() or sample_type_by_name.get(sample.strip())
+            ctrl_role, ctrl_src, v_task = map_control_role(raw_task)
+
             wells.append({
                 "Reaction_ID": idx + 1,
                 "Well": well,
@@ -303,6 +312,8 @@ def _parse_eds_v2(
                 "Oligo_Combination": target,
                 "Annealing_Temp_C": anneal_temp,
                 "Template": sample,
+                "Control_Role": ctrl_role,
+                "Control_Role_Source": ctrl_src,
                 "Cq": cq,
                 "Cq_Adj": thresholds.undetermined_cq if np.isnan(cq) else cq,
                 "Cq_Source": "vendor",
@@ -310,7 +321,7 @@ def _parse_eds_v2(
                 "Vendor_Amp_Status": str(amp.get("ampStatus") or "").strip() or None,
                 "Vendor_Omitted": bool(rr.get("omitted")),
                 "Vendor_Flags": ", ".join(flag_parts) if flag_parts else None,
-                "Vendor_Task": str(rr.get("task") or "").strip() or None,
+                "Vendor_Task": v_task,
                 "Max_RFU": float(np.max(drn)) if len(drn) else np.nan,
                 "End_RFU": float(drn[-1]) if len(drn) else np.nan,
                 "Min_RFU": float(np.min(drn)) if len(drn) else np.nan,

@@ -9,6 +9,7 @@ import zipfile
 
 import numpy as np
 
+from qpcr_pipeline.control_roles import map_control_role
 from qpcr_pipeline.eds_params import EdsAnalysisParams
 from qpcr_pipeline.errors import InputError
 from qpcr_pipeline.thresholds import QCThresholds
@@ -40,6 +41,7 @@ def _parse_v1_analysis_txt(text: str, warnings: Optional[List[str]] = None) -> L
     records: List[Dict] = []
     cur: Optional[Dict] = None
     ct_col: Optional[int] = None
+    task_col: Optional[int] = None
 
     for line in text.splitlines():
         if not line.strip():
@@ -50,6 +52,7 @@ def _parse_v1_analysis_txt(text: str, warnings: Optional[List[str]] = None) -> L
             stripped = [p.strip() for p in parts]
             if "Ct" in stripped:
                 ct_col = stripped.index("Ct")
+                task_col = stripped.index("Task") if "Task" in stripped else None
                 continue
             if head.isdigit():
                 msg = "Header row with 'Ct' column missing in analysis_result.txt; vendor Cq table unusable."
@@ -63,10 +66,12 @@ def _parse_v1_analysis_txt(text: str, warnings: Optional[List[str]] = None) -> L
             cq = _parse_float(parts[ct_col] if len(parts) > ct_col else "")
             if not np.isnan(cq) and cq <= 0:
                 cq = np.nan
+            raw_task = parts[task_col].strip() if (task_col is not None and len(parts) > task_col) else ""
             cur = {
                 "well_idx": int(head),
                 "sample": (parts[1].strip() if len(parts) > 1 else "") or "Unknown",
                 "target": (parts[2].strip() if len(parts) > 2 else "") or "Target",
+                "task": raw_task or None,
                 "cq": cq, "rn": [], "drn": [],
             }
             records.append(cur)
@@ -181,9 +186,11 @@ def _parse_v1_txt_wells(
         if np.isnan(tm_peak) and len(dflt) and len(tmps) == len(dflt):
             tm_peak = float(tmps[int(np.argmax(dflt))])
         cq = rec["cq"]
+        ctrl_role, ctrl_src, v_task = map_control_role(rec.get("task"))
         wells.append({
             "Reaction_ID": idx + 1, "Well": f"{row_ch}{col_idx}", "Row": row_ch, "Column": col_idx,
             "Oligo_Combination": rec["target"], "Annealing_Temp_C": anneal_temp, "Template": rec["sample"],
+            "Control_Role": ctrl_role, "Control_Role_Source": ctrl_src, "Vendor_Task": v_task,
             "Cq": cq, "Cq_Adj": thresholds.undetermined_cq if np.isnan(cq) else cq,
             "Cq_Source": "vendor",
             "Amplified": not np.isnan(cq),

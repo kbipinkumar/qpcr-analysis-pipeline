@@ -9,6 +9,7 @@ import zipfile
 
 import numpy as np
 
+from qpcr_pipeline.control_roles import map_control_role
 from qpcr_pipeline.eds_params import DEFAULT_EDS_PARAMS, EdsAnalysisParams
 from qpcr_pipeline.eds_v1_heuristic import _compute_well_heuristic_cq, _compute_well_melt
 from qpcr_pipeline.eds_v1_vendor import (
@@ -117,11 +118,13 @@ def _parse_eds_v1_mc(
     final_raw = (exp_xml.findtext("FinalAnalysisCompleted") or "").strip().lower()
     is_final = True if final_raw == "true" else (False if final_raw == "false" else None)
     vendor_by_key: Dict[Tuple[int, str], float] = {}
+    vendor_task_by_key: Dict[Tuple[int, str], Optional[str]] = {}
     has_vendor_file = "apldbio/sds/analysis_result.txt" in names
     if has_vendor_file:
         txt = zf.read("apldbio/sds/analysis_result.txt").decode("utf-8", errors="replace")
         for rec in _parse_v1_analysis_txt(txt, warnings=warnings):
             vendor_by_key[(rec["well_idx"], rec["target"])] = rec["cq"]
+            vendor_task_by_key[(rec["well_idx"], rec["target"])] = rec.get("task")
     use_vendor = (cq_source == "vendor") or (cq_source == "auto" and has_vendor_file and is_final is True)
     effective_cq_method = (
         "Ct reported by instrument software (analysis_result.txt)"
@@ -135,6 +138,7 @@ def _parse_eds_v1_mc(
     samples: Dict[int, str] = {}
     targets: Dict[int, str] = {}
     reporters: Dict[int, str] = {}
+    tasks: Dict[int, Optional[str]] = {}
     multiplex_wells: List[str] = []
     for fm in ps_xml.findall("FeatureMap"):
         fid = fm.findtext("Feature/Id")
@@ -150,6 +154,9 @@ def _parse_eds_v1_mc(
                 rep = (fv.findtext("FeatureItem/DetectorTaskList/DetectorTask/Detector/Reporter") or "").strip()
                 if rep:
                     reporters[idx] = rep
+                t_raw = (fv.findtext("FeatureItem/DetectorTaskList/DetectorTask/Task") or "").strip()
+                if t_raw:
+                    tasks[idx] = t_raw
 
     n_pts = len(flags)
     amp_mask, melt_mask = flags == 3, flags == 4
@@ -210,10 +217,13 @@ def _parse_eds_v1_mc(
         if melt_missing:
             missing_melt_wells.append(well)
 
+        raw_task = tasks.get(idx) or vendor_task_by_key.get((idx, target_name))
+        ctrl_role, ctrl_src, v_task = map_control_role(raw_task)
         well_rec = {
             "Reaction_ID": idx + 1, "Well": well, "Row": row_ch, "Column": col_idx,
             "Fluor": rep_name, "Oligo_Combination": target_name,
             "Annealing_Temp_C": anneal_temp, "Template": samples[idx],
+            "Control_Role": ctrl_role, "Control_Role_Source": ctrl_src, "Vendor_Task": v_task,
             "Cq": cq, "Cq_Adj": thresholds.undetermined_cq if np.isnan(cq) else cq,
             "Cq_Source": well_cq_src,
             "Amplified": not np.isnan(cq),

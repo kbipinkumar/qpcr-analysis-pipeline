@@ -12,6 +12,7 @@ from typing import Dict, List, Optional, Tuple
 
 import pandas as pd
 
+from qpcr_pipeline.control_roles import apply_cli_control_overrides
 from qpcr_pipeline.design_parser import parse_md_design, parse_run_name, parse_xlsx_recipe
 from qpcr_pipeline.eds_params import DEFAULT_EDS_PARAMS
 from qpcr_pipeline.eds_parser import parse_eds
@@ -180,6 +181,8 @@ def _run(args: argparse.Namespace) -> None:
             "specificity": include_spec,
             "stage": args.stage,
             "cq_source": args.cq_source,
+            "ntc_sample": list(getattr(args, "ntc_sample", None) or []),
+            "pc_sample": list(getattr(args, "pc_sample", None) or []),
         }
 
         run_meta: Optional[dict] = None
@@ -247,6 +250,12 @@ def _run(args: argparse.Namespace) -> None:
                 else:
                     meta, wells_raw = parse_rdml(in_path, md_temps=design_info.get("temps_mentioned"), thresholds=DEFAULT_THRESHOLDS)
                 run_meta = meta
+                apply_cli_control_overrides(
+                    wells_raw,
+                    ntc_samples=getattr(args, "ntc_sample", None),
+                    pc_samples=getattr(args, "pc_sample", None),
+                    warnings_out=meta.get("warnings"),
+                )
 
                 operator, operator_source = _resolve_operator(args.operator, meta, design_info, meta.get("source_type", "rdml"))
                 include_spec = args.specificity or design_info.get("request_specificity", False)
@@ -372,6 +381,8 @@ def main():
     parser.add_argument("--specificity", action="store_true", help="Include Specificity Assessment column in summary tables")
     parser.add_argument("--stage", default="all", choices=["all", "analyze", "plots", "reports", "pptx"], help="Pipeline stage")
     parser.add_argument("--cq-source", default="auto", choices=["auto", "vendor", "heuristic"], help="EDS v1 Cq source selection")
+    parser.add_argument("--ntc-sample", action="append", default=[], help="Sample name to treat as NTC (repeatable)")
+    parser.add_argument("--pc-sample", action="append", default=[], help="Sample name to treat as positive control (repeatable)")
     args = parser.parse_args()
 
     try:

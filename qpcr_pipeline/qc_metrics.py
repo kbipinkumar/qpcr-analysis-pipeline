@@ -237,7 +237,14 @@ def build_summary_and_qc(
                 "Oligo": "Run-level", "Temp": "—", "Template": "All",
                 "Flag": f"Bubble detected (bubbleFound=true): {', '.join(bubble_wells)}",
             })
-    if "Vendor_Task" in df.columns:
+    if "Control_Role" in df.columns:
+        ntc_cq = df.loc[(df["Control_Role"] == "ntc") & (df["Cq"].notna()), "Well"].tolist()
+        if ntc_cq:
+            qc_flags.append({
+                "Oligo": "Run-level", "Temp": "—", "Template": "NTC",
+                "Flag": f"NTC well with Cq (contamination candidate): {', '.join(ntc_cq)}",
+            })
+    elif "Vendor_Task" in df.columns:
         ntc_cq = df.loc[
             (df["Vendor_Task"].fillna("").astype(str).str.upper() == "NTC") & (df["Cq"].notna()),
             "Well",
