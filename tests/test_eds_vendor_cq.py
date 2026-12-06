@@ -94,3 +94,38 @@ def test_v2_populates_cq_source(tmp_path):
     meta, wells = parse_eds(eds)
     assert meta["cq_source"] == "vendor"
     assert all(w["Cq_Source"] == "vendor" for w in wells)
+
+
+def test_v1_vendor_exact_match_only_and_mismatch_handling(tmp_path, caplog):
+    eds = write_synthetic_eds_v1_mc(tmp_path / "10-01-2026 - TargetMismatch.eds")
+    _add_v1_vendor_analysis(eds, final_flag="true", vendor_cqs=(21.11, 22.22, 23.33))
+
+    # Change target name in analysis_result.txt for well 0 (TargetA -> DifferentTarget)
+    # and add whitespace around target name for well 1 ("  TargetA  ") to test stripping
+    with zipfile.ZipFile(eds, "r") as zin:
+        items = {n: zin.read(n) for n in zin.namelist()}
+    txt = items["apldbio/sds/analysis_result.txt"].decode("utf-8")
+    txt = txt.replace("0\tSample0\tTargetA\t", "0\tSample0\tDifferentTarget\t", 1)
+    txt = txt.replace("1\tSample1\tTargetA\t", "1\tSample1\t  TargetA  \t", 1)
+    items["apldbio/sds/analysis_result.txt"] = txt.encode("utf-8")
+    with zipfile.ZipFile(eds, "w") as zout:
+        for k, v in items.items():
+            zout.writestr(k, v)
+
+    with caplog.at_level(logging.WARNING, logger="qpcr_pipeline"):
+        meta, wells = parse_eds(eds, cq_source="auto")
+
+    # Well 0 (A1) has no exact (idx, target) match -> falls back to heuristic + aggregated warning
+    assert wells[0]["Well"] == "A1"
+    assert wells[0]["Cq_Source"] == "heuristic"
+    assert "Cq_Vendor" not in wells[0]
+    assert any("A1" in m and "exact vendor" in m for m in caplog.messages)
+    assert any("A1" in w and "exact vendor" in w for w in meta["warnings"])
+    # Well 1 (A2) matched after whitespace stripping -> vendor
+    assert wells[1]["Well"] == "A2"
+    assert wells[1]["Cq_Source"] == "vendor"
+    assert wells[1]["Cq"] == pytest.approx(22.22)
+
+    # In vendor mode, missing exact match must raise InputError
+    with pytest.raises(InputError, match="A1"):
+        parse_eds(eds, cq_source="vendor")

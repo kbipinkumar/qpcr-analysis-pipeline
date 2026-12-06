@@ -236,12 +236,10 @@ def _parse_eds_v1_mc(
     final_raw = (exp_xml.findtext("FinalAnalysisCompleted") or "").strip().lower()
     is_final = True if final_raw == "true" else (False if final_raw == "false" else None)
     vendor_by_key: Dict[Tuple[int, str], float] = {}
-    vendor_by_idx: Dict[int, float] = {}
     has_vendor_file = "apldbio/sds/analysis_result.txt" in names
     if has_vendor_file:
         for rec in _parse_v1_analysis_txt(zf.read("apldbio/sds/analysis_result.txt").decode("utf-8", errors="replace")):
             vendor_by_key[(rec["well_idx"], rec["target"])] = rec["cq"]
-            vendor_by_idx.setdefault(rec["well_idx"], rec["cq"])
     use_vendor = (cq_source == "vendor") or (cq_source == "auto" and has_vendor_file and is_final is True)
     effective_cq_method = (
         "Ct reported by instrument software (analysis_result.txt)"
@@ -350,6 +348,7 @@ def _parse_eds_v1_mc(
     skipped_rep_wells: List[str] = []
     unnorm_rox_wells: List[str] = []
     missing_melt_wells: List[str] = []
+    missing_vendor_wells: List[str] = []
     wells: List[Dict] = []
 
     for idx in sorted(samples):
@@ -402,19 +401,18 @@ def _parse_eds_v1_mc(
                     cq_heur = float(cycs[i - 1] + (thr - drn[i - 1]) / (drn[i] - drn[i - 1]))
 
         target_name = targets.get(idx, "") or "Target"
-        has_v_well = (idx, target_name) in vendor_by_key or idx in vendor_by_idx
-        if (idx, target_name) in vendor_by_key:
-            cq_vendor = vendor_by_key[(idx, target_name)]
-        elif idx in vendor_by_idx:
-            cq_vendor = vendor_by_idx[idx]
-        else:
-            cq_vendor = np.nan
+        has_v_well = (idx, target_name) in vendor_by_key
+        cq_vendor = vendor_by_key[(idx, target_name)] if has_v_well else np.nan
         if use_vendor and has_v_well:
             cq, well_cq_src = cq_vendor, "vendor"
         elif cq_source == "vendor":
-            raise InputError(f"cq_source='vendor' requested but well {well} is missing from analysis_result.txt")
+            raise InputError(
+                f"cq_source='vendor' requested but well {well} ({target_name}) has no exact match in analysis_result.txt"
+            )
         else:
             cq, well_cq_src = cq_heur, "heuristic"
+            if use_vendor:
+                missing_vendor_wells.append(well)
 
         if np.any(melt_mask) and len(temps_all) >= (idx + 1) * n_pts:
             tmps = temps_all[idx * n_pts:(idx + 1) * n_pts][melt_mask]
@@ -459,6 +457,7 @@ def _parse_eds_v1_mc(
         (skipped_rep_wells, "Skipped wells with missing/unmatched reporter dye"),
         (unnorm_rox_wells, f"Wells without {params.rox_dye_name} dye (unnormalised Rn used)"),
         (missing_melt_wells, "Wells missing melt SampleTemperatures (melt data set to empty/NaN)"),
+        (missing_vendor_wells, "Wells without exact vendor (well, target) match in analysis_result.txt (heuristic Cq used)"),
     ):
         if lst:
             msg = f"{desc}: {', '.join(lst)}"

@@ -275,3 +275,29 @@ def test_epoch_ms_to_iso_invalid_returns_none(caplog):
     with caplog.at_level(logging.WARNING, logger="qpcr_pipeline"):
         assert _epoch_ms_to_iso("not-a-number") is None
     assert any("Invalid epoch timestamp" in m for m in caplog.messages)
+
+
+def test_v1_missing_or_unmatched_reporter_skips_well_and_warns(tmp_path, caplog):
+    from tests.conftest import write_synthetic_eds_v1_mc
+
+    eds = write_synthetic_eds_v1_mc(tmp_path / "10-01-2026 - BadReporter.eds")
+    with zipfile.ZipFile(eds, "r") as zin:
+        items = {n: zin.read(n) for n in zin.namelist()}
+
+    ps_txt = items["apldbio/sds/plate_setup.xml"].decode("utf-8")
+    # Well 0 (A1): remove <Reporter> tag; Well 1 (A2): set <Reporter> to dye not in DyeList
+    ps_txt = ps_txt.replace("<Reporter>SYBR</Reporter>", "", 1)
+    ps_txt = ps_txt.replace("<Reporter>SYBR</Reporter>", "<Reporter>HEX</Reporter>", 1)
+    items["apldbio/sds/plate_setup.xml"] = ps_txt.encode("utf-8")
+
+    with zipfile.ZipFile(eds, "w") as zout:
+        for k, v in items.items():
+            zout.writestr(k, v)
+
+    with caplog.at_level(logging.WARNING, logger="qpcr_pipeline"):
+        meta, wells = parse_eds(eds)
+
+    # Wells A1 and A2 must be skipped (never given a default dye); only A3 remains
+    assert [w["Well"] for w in wells] == ["A3"]
+    assert any("Skipped wells with missing/unmatched reporter dye: A1, A2" in m for m in caplog.messages)
+    assert any("Skipped wells with missing/unmatched reporter dye: A1, A2" in w for w in meta["warnings"])

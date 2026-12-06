@@ -123,3 +123,17 @@ def test_r5_no_np_linspace_in_parsers():
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
                 if node.func.attr == "linspace":
                     raise AssertionError(f"{path}:{node.lineno}: np.linspace is forbidden in EDS parsers")
+
+
+DYE_NAMES = {"FAM", "VIC", "HEX", "JOE", "SYBR", "TAMRA", "CY3", "CY5", "ROX"}
+
+
+def test_r6_no_dye_name_literals_in_parsers():
+    for path in PARSER_FILES:
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                assert node.value.strip().upper() not in DYE_NAMES, (
+                    f"{path}:{node.lineno}: forbidden dye name literal {node.value!r} "
+                    "(only eds_params.py may define dye names)"
+                )
