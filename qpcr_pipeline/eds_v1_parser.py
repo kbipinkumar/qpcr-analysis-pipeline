@@ -320,6 +320,7 @@ def _parse_eds_v1_mc(
     samples: Dict[int, str] = {}
     targets: Dict[int, str] = {}
     reporters: Dict[int, str] = {}
+    multiplex_wells: List[str] = []
     for fm in ps_xml.findall("FeatureMap"):
         fid = fm.findtext("Feature/Id")
         for fv in fm.findall("FeatureValue"):
@@ -327,6 +328,9 @@ def _parse_eds_v1_mc(
             if fid == "sample":
                 samples[idx] = (fv.findtext("FeatureItem/Sample/Name") or "").strip() or "Unknown"
             elif fid == "detector-task":
+                dt_list = fv.findall("FeatureItem/DetectorTaskList/DetectorTask")
+                if len(dt_list) > 1:
+                    multiplex_wells.append(f"{chr(65 + idx // n_cols)}{(idx % n_cols) + 1}")
                 targets[idx] = (fv.findtext("FeatureItem/DetectorTaskList/DetectorTask/Detector/Name") or "").strip() or "Target"
                 rep = (fv.findtext("FeatureItem/DetectorTaskList/DetectorTask/Detector/Reporter") or "").strip()
                 if rep:
@@ -457,6 +461,7 @@ def _parse_eds_v1_mc(
         wells.append(well_rec)
 
     for lst, desc in (
+        (multiplex_wells, "Multiplex wells with >1 DetectorTask (only the first detector is analysed)"),
         (skipped_rep_wells, "Skipped wells with missing/unmatched reporter dye"),
         (unnorm_rox_wells, f"Wells without {params.rox_dye_name} dye (unnormalised Rn used)"),
         (missing_melt_wells, "Wells missing melt SampleTemperatures (melt data set to empty/NaN)"),

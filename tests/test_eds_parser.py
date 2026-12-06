@@ -301,3 +301,37 @@ def test_v1_missing_or_unmatched_reporter_skips_well_and_warns(tmp_path, caplog)
     assert [w["Well"] for w in wells] == ["A3"]
     assert any("Skipped wells with missing/unmatched reporter dye: A1, A2" in m for m in caplog.messages)
     assert any("Skipped wells with missing/unmatched reporter dye: A1, A2" in w for w in meta["warnings"])
+
+
+def test_v1_multiplex_wells_log_aggregated_warning_and_keep_first_detector(tmp_path, caplog):
+    from tests.conftest import write_synthetic_eds_v1_mc
+
+    eds = write_synthetic_eds_v1_mc(tmp_path / "10-01-2026 - Multiplex.eds")
+    with zipfile.ZipFile(eds, "r") as zin:
+        items = {n: zin.read(n) for n in zin.namelist()}
+
+    ps_txt = items["apldbio/sds/plate_setup.xml"].decode("utf-8")
+    second_task = "<DetectorTask><Detector><Name>TargetB</Name><Reporter>HEX</Reporter></Detector></DetectorTask>"
+    # Add a second DetectorTask to well 0 and well 2
+    ps_txt = ps_txt.replace(
+        "<Detector><Name>TargetA</Name><Reporter>SYBR</Reporter></Detector></DetectorTask>",
+        "<Detector><Name>TargetA</Name><Reporter>SYBR</Reporter></Detector></DetectorTask>" + second_task,
+        1,
+    )
+    # Replace the third occurrence (well 2) by splitting on TargetA
+    parts = ps_txt.rsplit("</DetectorTask></DetectorTaskList>", 1)
+    ps_txt = f"</DetectorTask>{second_task}</DetectorTaskList>".join(parts)
+    items["apldbio/sds/plate_setup.xml"] = ps_txt.encode("utf-8")
+
+    with zipfile.ZipFile(eds, "w") as zout:
+        for k, v in items.items():
+            zout.writestr(k, v)
+
+    with caplog.at_level(logging.WARNING, logger="qpcr_pipeline"):
+        meta, wells = parse_eds(eds)
+
+    # Only the first detector (TargetA) is analysed for each well
+    assert [w["Well"] for w in wells] == ["A1", "A2", "A3"]
+    assert all(w["Oligo_Combination"] == "TargetA" for w in wells)
+    assert any("only the first detector is analysed" in m and "A1, A3" in m for m in caplog.messages)
+    assert any("only the first detector is analysed" in w and "A1, A3" in w for w in meta["warnings"])
