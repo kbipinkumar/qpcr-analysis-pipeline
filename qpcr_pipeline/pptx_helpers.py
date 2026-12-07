@@ -114,18 +114,32 @@ def build_metadata_slide(
 
     add_card_header(s2, Inches(6.65), Inches(1.18), Inches(6.13), "Oligo Combinations & Gradient Mapping")
     row_map = meta.get("row_temp_map", {})
-    map_str = ", ".join(f"{r}={t:g}°C" for r, t in sorted(row_map.items())) if row_map else "Standard"
-    otbl = s2.shapes.add_table(2, 2, Inches(6.65), Inches(1.56), Inches(6.13), Inches(1.30)).table
-    otbl.columns[0].width = Inches(2.50); otbl.columns[1].width = Inches(3.63)
-    for j, h in enumerate(["Oligo Combinations", "Row → Temperature Mapping"]):
+    if row_map:
+        map_str = ", ".join(f"{r}={t:g}°C" for r, t in sorted(row_map.items()))
+    else:
+        u_temps = sorted(float(t) for t in wells_df["Annealing_Temp_C"].dropna().unique())
+        map_str = ", ".join(f"{t:g} °C" for t in u_temps) if u_temps else "n/a"
+
+    oligo_lines = [f"{idx}. {name}" for idx, name in enumerate(oligos, start=1)]
+    oligo_text = "\n".join(oligo_lines) if oligo_lines else "n/a"
+    oligo_font_pt = 9 if len(oligo_lines) > 4 else 10
+    oligo_h = max(0.85, min(2.15, 0.34 + 0.23 * max(1, len(oligo_lines))))
+
+    otbl = s2.shapes.add_table(2, 2, Inches(6.65), Inches(1.56), Inches(6.13), Inches(oligo_h)).table
+    otbl.columns[0].width = Inches(3.45); otbl.columns[1].width = Inches(2.68)
+    for j, h in enumerate(["Oligo Combinations", "Annealing / Gradient Mapping"]):
         c = otbl.cell(0, j); c.fill.solid(); c.fill.fore_color.rgb = RGBColor(0xE0, 0xEC, 0xF4); c.vertical_anchor = MSO_ANCHOR.MIDDLE
         p = c.text_frame.paragraphs[0]; p.text = h; p.font.bold = True; p.font.size = Pt(10); p.font.color.rgb = RGB_NAVY
-    for j, val in enumerate([", ".join(oligos), map_str]):
-        c = otbl.cell(1, j); c.fill.solid(); c.fill.fore_color.rgb = RGB_WHITE; c.vertical_anchor = MSO_ANCHOR.MIDDLE
-        p = c.text_frame.paragraphs[0]; p.text = val; p.font.size = Pt(10); p.font.color.rgb = RGB_DARK
+    for j, val in enumerate([oligo_text, map_str]):
+        c = otbl.cell(1, j); c.fill.solid(); c.fill.fore_color.rgb = RGB_WHITE
+        c.vertical_anchor = MSO_ANCHOR.TOP if j == 0 else MSO_ANCHOR.MIDDLE
+        p = c.text_frame.paragraphs[0]; p.text = val; p.font.size = Pt(oligo_font_pt); p.font.color.rgb = RGB_DARK
 
-    add_card_header(s2, Inches(6.65), Inches(3.05), Inches(6.13), "Thermal & Detection Settings")
-    ttbl = s2.shapes.add_table(4, 2, Inches(6.65), Inches(3.43), Inches(6.13), Inches(2.28)).table
+    therm_hdr_top = 1.56 + oligo_h + 0.14
+    ttbl_top = therm_hdr_top + 0.38
+    ttbl_h = max(1.45, 5.76 - ttbl_top)
+    add_card_header(s2, Inches(6.65), Inches(therm_hdr_top), Inches(6.13), "Thermal & Detection Settings")
+    ttbl = s2.shapes.add_table(4, 2, Inches(6.65), Inches(ttbl_top), Inches(6.13), Inches(ttbl_h)).table
     ttbl.columns[0].width = Inches(2.05); ttbl.columns[1].width = Inches(4.08)
     lid_val = format_meta_value(meta.get("lid_temp_c"), "")
     lid_str = f"Lid {lid_val} °C" if lid_val else "Lid not recorded"

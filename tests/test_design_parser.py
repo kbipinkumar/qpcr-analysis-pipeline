@@ -60,6 +60,7 @@ def test_parse_md_design_sections_and_collision_disambiguation(tmp_path):
     info = parse_md_design(md_path)
 
     assert info["operator"] == "Bipin"
+    assert info["temps_mentioned"] == [62]
     assert info["target_primer_map"] == {
         "Target 1": "FRP2BHQ1-6-FP3FAMdT",
         "Target 2": "FP3BHQ1-9-FRP2",
@@ -167,3 +168,86 @@ def test_pptx_and_amp_charts_use_oligo_combinations_and_preserve_custom_names(tm
     recipe_headers = [recipe_tbl.cell(0, j).text for j in range(len(recipe_tbl.columns))]
     assert "FRP2BHQ1-6-FP3FAMdT" in recipe_headers
     assert "FP3FAMdT-FRP2 (T5)" in recipe_headers
+
+
+def test_eds_v2_metadata_and_slide2_numbered_oligos_no_overlap(tmp_path, monkeypatch):
+    from pptx import Presentation
+
+    md_path = tmp_path / "06-12-2026 - Slide2Check.md"
+    md_path.write_text(SAMPLE_DESIGN_MD, encoding="utf-8")
+
+    eds = tmp_path / "06-12-2026 - Slide2Check.eds"
+    with zipfile.ZipFile(eds, "w") as zf:
+        zf.writestr("summary.json", json.dumps({
+            "name": "Slide2Check",
+            "blockType": "BLOCK_384W",
+            "analysis": {
+                "primary": {
+                    "id": "algo.primary",
+                    "version": "1.8.1",
+                    "algorithms": [{"name": "cq", "version": "5.1.0"}, {"name": "melt", "version": "4.1.0"}],
+                }
+            },
+        }))
+        zf.writestr("run/run_summary.json", json.dumps({"firmwareVersion": "1.6.1"}))
+        zf.writestr("setup/run_method.json", json.dumps({
+            "coverTemperature": 105.0,
+            "sampleVolume": 10.0,
+            "stages": [{
+                "repeat": 40,
+                "steps": [{
+                    "segments": [{
+                        "ramp": {"targetTemperature": 60.0},
+                        "hold": {"duration": 60, "collectionProfile": {"processing": "QUANT"}},
+                    }]
+                }],
+            }],
+        }))
+        zf.writestr("setup/plate_setup.json", json.dumps({
+            "blockType": "BLOCK_384W",
+            "samples": [{"name": "HBV-STD", "type": "POSITIVE_CONTROL"}],
+            "wells": [{"index": i, "sampleName": "HBV-STD"} for i in range(6)],
+        }))
+        zf.writestr("primary/analysis_result.json", json.dumps({
+            "wellResults": [
+                {
+                    "wellIndex": i,
+                    "reactionResults": [{
+                        "targetName": f"Target {i + 1}",
+                        "amplificationResult": {
+                            "cq": 18.0 + i,
+                            "ctBaselineStart": 3 + i,
+                            "ctBaselineEnd": 12 + i,
+                            "deltaRn": [0.1] * 10,
+                        },
+                        "meltResult": {"derivativeRnTemperatures": [60.0, 80.0, 95.0], "derivativeRn": [0.0, 4.0, 0.0]},
+                    }],
+                }
+                for i in range(6)
+            ]
+        }))
+
+    monkeypatch.setattr("sys.argv", ["qpcr-analyze", str(eds), "--stage", "pptx"])
+    cli.main()
+
+    out_dir = cli.output_dir_for(eds)
+    meta_json = json.loads((out_dir / "csv" / "06-12-2026 - Slide2Check_metadata.json").read_text(encoding="utf-8"))
+    assert "algo.primary 1.8.1" in meta_json["software"]
+    assert "FW 1.6.1" in meta_json["software"]
+    assert meta_json["bg_method"] == "Auto/Per-well baseline (cycles 3–17)"
+
+    prs = Presentation(str(out_dir / "pptx" / "06-12-2026 - Slide2Check.pptx"))
+    s2 = prs.slides[1]
+    s2_texts = "\n".join(sh.text for sh in s2.shapes if sh.has_text_frame)
+    assert "Thermal & Detection Settings" in s2_texts
+
+    # Find oligo table and Thermal & Detection Settings header shape to verify zero vertical overlap
+    oligo_shape = next(sh for sh in s2.shapes if sh.has_table and "Oligo Combinations" in sh.table.cell(0, 0).text)
+    therm_hdr = next(sh for sh in s2.shapes if sh.has_text_frame and "Thermal & Detection Settings" in sh.text)
+    assert oligo_shape.top + oligo_shape.height <= therm_hdr.top
+
+    oligo_cell_text = oligo_shape.table.cell(1, 0).text
+    assert "1. FRP2BHQ1-6-FP3FAMdT" in oligo_cell_text
+    assert "5. FP3FAMdT-FRP2 (T5)" in oligo_cell_text
+    assert "6. FP3FAMdT-FRP2 (T6)" in oligo_cell_text
+    assert "62 °C" in oligo_shape.table.cell(1, 1).text

@@ -67,6 +67,16 @@ def _parse_v2_timestamp(val: Any) -> Optional[str]:
     return s
 
 
+def _extract_step_temp(obj: Any) -> Optional[float]:
+    if not isinstance(obj, dict):
+        return None
+    for key in ("temperature", "targetTemperature"):
+        val = obj.get(key)
+        if isinstance(val, (int, float)) and not isinstance(val, bool) and np.isfinite(float(val)):
+            return float(val)
+    return None
+
+
 def _summarize_v2_stages(stages_raw: Any, warnings: List[str]) -> Tuple[Optional[str], Optional[float]]:
     if isinstance(stages_raw, str):
         return stages_raw.strip() or None, None
@@ -85,17 +95,28 @@ def _summarize_v2_stages(stages_raw: Any, warnings: List[str]) -> Tuple[Optional
         for step in steps:
             if not isinstance(step, dict):
                 continue
-            hold = step.get("hold") if isinstance(step.get("hold"), dict) else {}
-            ramp = step.get("ramp") if isinstance(step.get("ramp"), dict) else {}
-            h_cp = hold.get("collectionProfile") if isinstance(hold.get("collectionProfile"), dict) else {}
-            r_cp = ramp.get("collectionProfile") if isinstance(ramp.get("collectionProfile"), dict) else {}
-            if str(h_cp.get("processing") or "").strip().upper() == "QUANT":
-                has_quant = True
-                t_val = ramp.get("temperature")
-                if isinstance(t_val, (int, float)) and not isinstance(t_val, bool) and np.isfinite(float(t_val)):
-                    quant_temps.add(float(t_val))
-            if str(r_cp.get("collectionMode") or "").strip().upper() == "CONTINUOUS":
-                has_melt = True
+            sub_items = [step]
+            segs = step.get("segments")
+            if isinstance(segs, list):
+                sub_items.extend(seg for seg in segs if isinstance(seg, dict))
+            for item in sub_items:
+                hold = item.get("hold") if isinstance(item.get("hold"), dict) else {}
+                ramp = item.get("ramp") if isinstance(item.get("ramp"), dict) else {}
+                h_cp = hold.get("collectionProfile") if isinstance(hold.get("collectionProfile"), dict) else {}
+                r_cp = ramp.get("collectionProfile") if isinstance(ramp.get("collectionProfile"), dict) else {}
+                i_cp = item.get("collectionProfile") if isinstance(item.get("collectionProfile"), dict) else {}
+                proc = str(h_cp.get("processing") or i_cp.get("processing") or "").strip().upper()
+                if proc == "QUANT":
+                    has_quant = True
+                    t_val = _extract_step_temp(ramp)
+                    if t_val is None:
+                        t_val = _extract_step_temp(hold)
+                    if t_val is None:
+                        t_val = _extract_step_temp(item)
+                    if t_val is not None:
+                        quant_temps.add(t_val)
+                if str(r_cp.get("collectionMode") or i_cp.get("collectionMode") or "").strip().upper() == "CONTINUOUS":
+                    has_melt = True
         label = stype or ("MELT" if has_melt else ("PCR" if has_quant else "STAGE"))
         parts.append(f"{label} x{rep}" if isinstance(rep, int) and rep > 0 else label)
     anneal_temp: Optional[float] = None
@@ -163,6 +184,42 @@ def _parse_eds_v2(
         if isinstance(a, dict) and (a.get("name") or a.get("version"))
     ] if isinstance(raw_algos, list) else []
     reg_label = str(summary.get("regulatoryLabel") or "").strip() or None
+    fw_str = str(run_sum.get("firmwareVersion") or "").strip() or None
+    primary_id = str(primary_an.get("id") or "").strip()
+    sw_parts: List[str] = []
+    if primary_id and an_ver:
+        sw_parts.append(f"{primary_id} {an_ver}")
+    elif an_ver:
+        sw_parts.append(an_ver)
+    if an_algos:
+        sw_parts.append(", ".join(an_algos))
+    if fw_str:
+        sw_parts.append(f"FW {fw_str}")
+    software_str: Optional[str] = "; ".join(sw_parts) if sw_parts else file_api_str
+    if sw_parts:
+        software_src = "file:summary.json#analysis.primary+run/run_summary.json#firmwareVersion"
+    elif file_api_str:
+        software_src = "file:Manifest.mf#Implementation-Title+Implementation-Version"
+    else:
+        software_src = "not_recorded"
+
+    b_starts: List[int] = []
+    b_ends: List[int] = []
+    for wr in analysis.get("wellResults", []):
+        for rr in wr.get("reactionResults", []):
+            amp = rr.get("amplificationResult") or {}
+            bs = amp.get("ctBaselineStart") if amp.get("ctBaselineStart") is not None else amp.get("baselineStart")
+            be = amp.get("ctBaselineEnd") if amp.get("ctBaselineEnd") is not None else amp.get("baselineEnd")
+            if isinstance(bs, (int, float)) and not isinstance(bs, bool) and np.isfinite(float(bs)):
+                b_starts.append(int(bs))
+            if isinstance(be, (int, float)) and not isinstance(be, bool) and np.isfinite(float(be)):
+                b_ends.append(int(be))
+    if b_starts and b_ends:
+        bg_method_str: Optional[str] = f"Auto/Per-well baseline (cycles {min(b_starts)}–{max(b_ends)})"
+        bg_method_src = "file:primary/analysis_result.json#ctBaselineStart,ctBaselineEnd"
+    else:
+        bg_method_str = None
+        bg_method_src = "not_recorded"
 
     meta: Dict[str, Any] = {
         "source_type": "eds",
@@ -175,12 +232,12 @@ def _parse_eds_v2(
         "date_updated": _parse_v2_timestamp(end_raw),
         "plate_format": f"{n_rows}x{n_cols} ({n_rows * n_cols}-well)",
         "block_type": block_type or None,
-        "software": None,
+        "software": software_str,
         "file_api": file_api_str,
         "analysis_version": an_ver,
         "analysis_algorithms": an_algos or None,
         "regulatory_label": reg_label,
-        "bg_method": None,
+        "bg_method": bg_method_str,
         "cq_method": "Cq reported by instrument software",
         "cq_source": "vendor",
         "cq_source_requested": cq_source,
@@ -205,12 +262,12 @@ def _parse_eds_v2(
         "date_updated": "file:run/run_summary.json#endTime" if run_sum.get("endTime") is not None else "file:summary.json#modifiedTime",
         "plate_format": "derived:blockType" if block_type else "derived:rows*columns",
         "block_type": "file:summary.json#blockType" if summary.get("blockType") else "file:setup/plate_setup.json#blockType",
-        "software": "not_recorded",
+        "software": software_src,
         "file_api": "file:Manifest.mf#Implementation-Title+Implementation-Version",
         "analysis_version": "file:summary.json#analysis.primary.version",
         "analysis_algorithms": "file:summary.json#analysis.primary.algorithms",
         "regulatory_label": "file:summary.json#regulatoryLabel",
-        "bg_method": "not_parsed",
+        "bg_method": bg_method_src,
         "cq_method": "derived:v2_analysis_result_json_cq",
         "cq_source": "file:primary/analysis_result.json#cq",
         "cq_source_requested": "recorded:cli_arg",

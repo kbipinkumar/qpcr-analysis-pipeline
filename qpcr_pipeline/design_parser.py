@@ -162,7 +162,11 @@ def parse_md_design(md_path: Optional[Path]) -> Dict:
     if m_ti:
         info["template_input"] = m_ti.group(1).strip()
 
-    temps = [int(t) for t in re.findall(r"(\d{2})\s*°?\s*C", text)]
+    temp_sec = _extract_section_body(text, r"Annealing\s+Temperatures?\s+Tested")
+    temp_src = temp_sec if temp_sec.strip() else text
+    temps = [int(t) for t in re.findall(r"(\d{2})\s*°?\s*C", temp_src)]
+    if not temps and temp_sec.strip():
+        temps = [int(t) for t in re.findall(r"(\d{2})\s*°?\s*C", text)]
     info["temps_mentioned"] = sorted(set(temps))
 
     if re.search(r"specificity\s+assessment", text, re.IGNORECASE):

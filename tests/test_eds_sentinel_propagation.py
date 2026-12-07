@@ -152,8 +152,8 @@ def test_eds_v2_sentinel_propagation(tmp_path, monkeypatch):
 
     meta, wells = parse_eds(eds)
     assert meta["eds_spec_version"] == "2.0.0"
-    assert meta["software"] is None
-    assert meta["_sources"]["software"] == "not_recorded"
+    assert meta["software"] == "SENTINEL-AV; cq 1.0, melt 2.0; FW SENTINEL-FW"
+    assert meta["_sources"]["software"] == "file:summary.json#analysis.primary+run/run_summary.json#firmwareVersion"
     assert meta["file_api"] == "SENTINEL-SW 2.1"
     assert meta["analysis_version"] == "SENTINEL-AV"
     assert meta["analysis_algorithms"] == ["cq 1.0", "melt 2.0"]
