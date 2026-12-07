@@ -172,6 +172,8 @@ def _run(args: argparse.Namespace) -> None:
         layout_params_out: Optional[Dict[str, Any]] = None
         crossval_out: Optional[Dict[str, Any]] = None
         telemetry_out: Optional[Dict[str, Any]] = None
+        task_values_out: Optional[Dict[str, int]] = None
+        sample_type_values_out: Optional[Dict[str, int]] = None
 
         def _make_prov(status: str, files: List[Path], stale: List[str], err: Optional[dict] = None) -> dict:
             resolved_args["specificity"] = include_spec
@@ -201,6 +203,8 @@ def _run(args: argparse.Namespace) -> None:
                 layout_params=layout_params_out,
                 crossvalidation=crossval_out,
                 telemetry=telemetry_out,
+                task_values=task_values_out,
+                sample_type_values=sample_type_values_out,
             )
 
         written_files: List[Path] = []
@@ -252,6 +256,16 @@ def _run(args: argparse.Namespace) -> None:
                 preflight_output_dirs(dirs, args.stage)
 
                 df_wells = pd.DataFrame([{k: v for k, v in w.items() if k not in ("cycs", "fls", "tmps", "dflt")} for w in wells_raw])
+                if wells_raw:
+                    task_values_out = {}
+                    sample_type_values_out = {}
+                    for w in wells_raw:
+                        tv = "<none>" if w.get("Task") is None else str(w["Task"])
+                        sv = "<none>" if w.get("Sample_Type") is None else str(w["Sample_Type"])
+                        task_values_out[tv] = task_values_out.get(tv, 0) + 1
+                        sample_type_values_out[sv] = sample_type_values_out.get(sv, 0) + 1
+                    task_values_out = dict(sorted(task_values_out.items()))
+                    sample_type_values_out = dict(sorted(sample_type_values_out.items()))
                 if wells_raw and "Cq_Source" in wells_raw[0]:
                     cq_source_counts = {
                         k: sum(1 for w in wells_raw if w.get("Cq_Source") == k)

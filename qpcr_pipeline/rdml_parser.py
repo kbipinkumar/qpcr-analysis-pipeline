@@ -316,6 +316,8 @@ def parse_rdml(
         "plate_format": "derived:pcrFormat/rows*columns",
         "n_cycles": "derived:max(adp/cyc)",
         "annealing_temp_c": anneal_src,
+        "task": "not_recorded",
+        "sample_type": "file:rdml/sample/type" if any(w.get("Sample_Type") is not None for w in wells) else "not_recorded",
     }
     meta["_sources"] = _finalize_sources(meta, sources)
     return meta, wells

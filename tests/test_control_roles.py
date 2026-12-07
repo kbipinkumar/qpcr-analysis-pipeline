@@ -225,3 +225,34 @@ def test_v1_vendor_only_raw_task_and_none_sample_type(tmp_path):
         ("SENTINEL_TASK", None, "sample", "task", "SENTINEL_TASK"),
         (None, None, "unknown", "none", None),
     ]
+
+
+def test_sources_and_provenance_task_sample_type_counts(tmp_path, monkeypatch):
+    eds = tmp_path / "10-01-2026 - ProvCounts.eds"
+    with zipfile.ZipFile(eds, "w") as zf:
+        zf.writestr("summary.json", json.dumps({"name": "R", "blockType": "BLOCK_96W"}))
+        zf.writestr("setup/plate_setup.json", json.dumps({
+            "blockType": "BLOCK_96W",
+            "samples": [{"name": "S1", "type": "NTC"}],
+            "wells": [
+                {"index": 0, "sampleName": "S1"},
+                {"index": 1, "sampleName": "S2", "targetAssignments": [{"targetName": "T1", "task": "POSITIVE_CONTROL"}]},
+            ],
+        }))
+        zf.writestr("primary/analysis_result.json", json.dumps({
+            "wellResults": [
+                {"wellIndex": 0, "reactionResults": [{"targetName": "T1", "amplificationResult": {"cq": -1.0, "deltaRn": [0.01] * 10}, "meltResult": {}}]},
+                {"wellIndex": 1, "reactionResults": [{"targetName": "T1", "amplificationResult": {"cq": 18.0, "deltaRn": [0.1] * 10}, "meltResult": {}}]},
+            ]
+        }))
+
+    meta_v2, _ = parse_eds(eds)
+    assert meta_v2["_sources"]["task"] == "file:setup/plate_setup.json#wells[].targetAssignments[].task"
+    assert meta_v2["_sources"]["sample_type"] == "file:setup/plate_setup.json#samples[].type"
+
+    monkeypatch.setattr("sys.argv", ["qpcr-analyze", str(eds), "--stage", "analyze"])
+    cli.main()
+    prov = json.loads((cli.output_dir_for(eds) / "provenance.json").read_text(encoding="utf-8"))
+    assert prov["schema_version"] == 8
+    assert prov["derived"]["task_values"] == {"<none>": 1, "POSITIVE_CONTROL": 1}
+    assert prov["derived"]["sample_type_values"] == {"<none>": 1, "NTC": 1}

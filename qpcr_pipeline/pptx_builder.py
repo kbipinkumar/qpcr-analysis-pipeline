@@ -175,7 +175,15 @@ def build_pptx(
                 tm_str = "N/A" if pd.isna(r["Tm_C"]) else f"{float(r['Tm_C']):.2f}"
                 fluor_val = r.get("Fluor")
                 fluor_str = str(fluor_val).strip() if fluor_val is not None and not pd.isna(fluor_val) and str(fluor_val).strip() else "n/a"
-                for j, val in enumerate([w_pad, fluor_str, r["Oligo_Combination"], "Unkn", r["Template"], cq_str, tm_str]):
+                task_v = r.get("Task")
+                stype_v = r.get("Sample_Type")
+                if task_v is not None and not pd.isna(task_v) and str(task_v).strip():
+                    content_str = str(task_v).strip()
+                elif stype_v is not None and not pd.isna(stype_v) and str(stype_v).strip():
+                    content_str = str(stype_v).strip()
+                else:
+                    content_str = "n/a"
+                for j, val in enumerate([w_pad, fluor_str, r["Oligo_Combination"], content_str, r["Template"], cq_str, tm_str]):
                     c = tbl.cell(i, j); c.fill.solid(); c.fill.fore_color.rgb = RGB_ALT_ROW if i % 2 == 0 else RGB_WHITE
                     c.vertical_anchor = MSO_ANCHOR.MIDDLE
                     p = c.text_frame.paragraphs[0]; p.text = val; p.font.size = Pt(9.5); p.font.color.rgb = RGB_DARK

@@ -289,6 +289,8 @@ def _parse_eds_v1_mc(
             logger.warning(msg)
             warnings.append(msg)
     _summarize_cq_crosscheck(wells, params, warnings)
+    if any(w.get("Task") is not None for w in wells):
+        meta["_sources"]["task"] = "file:apldbio/sds/analysis_result.txt#Task"
     return meta, wells
 
 
@@ -320,6 +322,8 @@ def _parse_eds_v1_txt(
         n_cycles_src="file:apldbio/sds/tcprotocol.xml#TCStage[CYCLING]/NumOfRepetitions" if tc_info["n_cycles"] else "derived:max(len(cycs))",
         source_type_src="derived:eds_v1_analysis_txt",
     )
+    if any(w.get("Task") is not None for w in wells):
+        meta["_sources"]["task"] = "file:apldbio/sds/analysis_result.txt#Task"
     return meta, wells
 
 

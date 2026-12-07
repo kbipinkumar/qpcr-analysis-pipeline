@@ -302,6 +302,8 @@ def _build_v1_meta(
             "file:apldbio/sds/tcprotocol.xml#TCStage[CYCLING]/TCStep[CollectionFlag=1]/Temperature"
             if tc_info["annealing_temp_c"] is not None else "not_recorded"
         ),
+        "task": "not_recorded",
+        "sample_type": "not_recorded",
     }
     meta["_sources"] = _finalize_sources(meta, sources)
     _warn_missing_meta(meta, warnings)

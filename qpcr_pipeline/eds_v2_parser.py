@@ -268,6 +268,8 @@ def _parse_eds_v2(
     unmapped_task: Set[str] = set()
     unmapped_stype: Set[str] = set()
     role_conflicts: List[str] = []
+    used_rr_task = False
+    used_ta_task = False
     target_reporter = {
         str(t["name"]): str(t.get("reporter") or "").strip() or None
         for t in plate.get("targets", [])
@@ -336,7 +338,16 @@ def _parse_eds_v2(
             elif qc_issues is not None and str(qc_issues).strip():
                 flag_parts.append(str(qc_issues).strip())
 
-            raw_task = str(rr.get("task") or "").strip() or setup_task_by_key.get((idx, target))
+            rr_task = str(rr.get("task") or "").strip() or None
+            ta_task = setup_task_by_key.get((idx, target))
+            if rr_task is not None:
+                used_rr_task = True
+                raw_task = rr_task
+            elif ta_task is not None:
+                used_ta_task = True
+                raw_task = ta_task
+            else:
+                raw_task = None
             raw_sample_type = sample_type_by_name.get(sample.strip())
             ctrl_role, ctrl_src, ctrl_basis = map_control_role(
                 raw_task, raw_sample_type,
@@ -381,5 +392,21 @@ def _parse_eds_v2(
                 "dflt": dflt,
             })
 
+    if used_rr_task and used_ta_task:
+        meta["_sources"]["task"] = (
+            "file:primary/analysis_result.json#wellResults[].reactionResults[].task"
+            "+setup/plate_setup.json#wells[].targetAssignments[].task"
+        )
+    elif used_rr_task:
+        meta["_sources"]["task"] = "file:primary/analysis_result.json#wellResults[].reactionResults[].task"
+    elif used_ta_task:
+        meta["_sources"]["task"] = "file:setup/plate_setup.json#wells[].targetAssignments[].task"
+    else:
+        meta["_sources"]["task"] = "not_recorded"
+    meta["_sources"]["sample_type"] = (
+        "file:setup/plate_setup.json#samples[].type"
+        if any(w.get("Sample_Type") is not None for w in wells)
+        else "not_recorded"
+    )
     log_role_diagnostics(unmapped_task, unmapped_stype, role_conflicts, warnings_out=warnings)
     return meta, wells

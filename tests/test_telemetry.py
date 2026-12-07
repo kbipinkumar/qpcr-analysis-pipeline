@@ -138,7 +138,7 @@ def test_cli_telemetry_on_writes_json_and_provenance(tmp_path, monkeypatch):
     tel_json = out_dir / "csv" / "2026-01-01 - TelTest - telemetry.json"
     assert tel_json.exists()
     prov = json.loads((out_dir / "provenance.json").read_text(encoding="utf-8"))
-    assert prov["schema_version"] == 7
+    assert prov["schema_version"] == 8
     assert prov["run"]["args"]["telemetry"] == "on"
     assert prov["telemetry"]["qslib_version"] == "0.15.3"
     md_text = (out_dir / "markdown" / "2026-01-01 - TelTest.md").read_text(encoding="utf-8")

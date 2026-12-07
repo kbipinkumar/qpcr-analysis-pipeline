@@ -223,6 +223,8 @@ def build_provenance(
     layout_params: Optional[Dict[str, Any]] = None,
     crossvalidation: Optional[Dict[str, Any]] = None,
     telemetry: Optional[Dict[str, Any]] = None,
+    task_values: Optional[Dict[str, int]] = None,
+    sample_type_values: Optional[Dict[str, int]] = None,
 ) -> Dict[str, Any]:
     """Assemble the schema_version=3 provenance dictionary."""
     out_resolved = out_root.resolve()
@@ -278,9 +280,13 @@ def build_provenance(
         derived_out["cq_source_counts"] = dict(cq_source_counts)
     if omitted_wells_excluded is not None:
         derived_out["omitted_wells_excluded"] = int(omitted_wells_excluded)
+    if task_values is not None:
+        derived_out["task_values"] = dict(task_values)
+    if sample_type_values is not None:
+        derived_out["sample_type_values"] = dict(sample_type_values)
 
     prov = {
-        "schema_version": 7,
+        "schema_version": 8,
         "status": status,
         "error": error,
         "pipeline": pipeline_info,
