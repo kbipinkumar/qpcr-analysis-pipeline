@@ -8,7 +8,7 @@ import zipfile
 
 import numpy as np
 
-from qpcr_pipeline.control_roles import map_control_role
+from qpcr_pipeline.control_roles import deprecated_vendor_task, log_role_diagnostics, map_control_role
 from qpcr_pipeline.eds_v1_vendor import _finalize_sources
 from qpcr_pipeline.errors import InputError
 from qpcr_pipeline.thresholds import DEFAULT_THRESHOLDS, QCThresholds
@@ -216,8 +216,9 @@ def parse_rdml(
         well = f"{row_ch}{col_idx}"
         temp_c = row_temp_map[row_ch] if has_gradient else non_grad_temp
         sample = react.find(f"{ns}sample").attrib["id"]
-        ctrl_role, ctrl_src, v_task = map_control_role(
-            sample_types.get(sample.strip()), is_rdml=True, unmapped_out=unmapped_sample_types,
+        raw_sample_type = str(sample_types.get(sample.strip()) or "").strip() or None
+        ctrl_role, ctrl_src, ctrl_basis = map_control_role(
+            None, raw_sample_type, is_rdml=True, unmapped_sample_type_out=unmapped_sample_types, well_id=well,
         )
         data_el = react.find(f"{ns}data")
         target = data_el.find(f"{ns}tar").attrib["id"]
@@ -261,9 +262,12 @@ def parse_rdml(
             "Oligo_Combination": target,
             "Annealing_Temp_C": temp_c,
             "Template": sample,
+            "Task": None,
+            "Sample_Type": raw_sample_type,
             "Control_Role": ctrl_role,
             "Control_Role_Source": ctrl_src,
-            "Vendor_Task": v_task,
+            "Control_Role_Basis": ctrl_basis,
+            "Vendor_Task": deprecated_vendor_task(None, raw_sample_type),
             "Cq": cq,
             "Cq_Adj": thresholds.undetermined_cq if np.isnan(cq) else cq,
             "Amplified": not np.isnan(cq),
@@ -278,11 +282,7 @@ def parse_rdml(
             "dflt": dflt,
         })
 
-    if unmapped_sample_types:
-        logger.info(
-            "RDML sample types mapped to 'sample' (raw kept in Vendor_Task): %s",
-            ", ".join(sorted(unmapped_sample_types)),
-        )
+    log_role_diagnostics(set(), unmapped_sample_types, [])
 
     if melt_fallback_wells:
         t_lo, t_hi = thresholds.melt_window_c

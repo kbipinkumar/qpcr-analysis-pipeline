@@ -9,7 +9,7 @@ import zipfile
 
 import numpy as np
 
-from qpcr_pipeline.control_roles import map_control_role
+from qpcr_pipeline.control_roles import deprecated_vendor_task, log_role_diagnostics, map_control_role
 from qpcr_pipeline.eds_params import EdsAnalysisParams
 from qpcr_pipeline.errors import InputError
 from qpcr_pipeline.thresholds import QCThresholds
@@ -172,6 +172,7 @@ def _parse_v1_txt_wells(
         warnings.append(msg)
 
     wells: List[Dict] = []
+    unmapped_task: Set[str] = set()
     max_cyc = 0
     for rec in records:
         idx = rec["well_idx"]
@@ -186,11 +187,18 @@ def _parse_v1_txt_wells(
         if np.isnan(tm_peak) and len(dflt) and len(tmps) == len(dflt):
             tm_peak = float(tmps[int(np.argmax(dflt))])
         cq = rec["cq"]
-        ctrl_role, ctrl_src, v_task = map_control_role(rec.get("task"))
+        well = f"{row_ch}{col_idx}"
+        raw_task = str(rec.get("task") or "").strip() or None
+        raw_sample_type = None
+        ctrl_role, ctrl_src, ctrl_basis = map_control_role(
+            raw_task, raw_sample_type, unmapped_task_out=unmapped_task, well_id=well,
+        )
         wells.append({
-            "Reaction_ID": idx + 1, "Well": f"{row_ch}{col_idx}", "Row": row_ch, "Column": col_idx,
+            "Reaction_ID": idx + 1, "Well": well, "Row": row_ch, "Column": col_idx,
             "Oligo_Combination": rec["target"], "Annealing_Temp_C": anneal_temp, "Template": rec["sample"],
-            "Control_Role": ctrl_role, "Control_Role_Source": ctrl_src, "Vendor_Task": v_task,
+            "Task": raw_task, "Sample_Type": raw_sample_type,
+            "Control_Role": ctrl_role, "Control_Role_Source": ctrl_src, "Control_Role_Basis": ctrl_basis,
+            "Vendor_Task": deprecated_vendor_task(raw_task, raw_sample_type),
             "Cq": cq, "Cq_Adj": thresholds.undetermined_cq if np.isnan(cq) else cq,
             "Cq_Source": "vendor",
             "Amplified": not np.isnan(cq),
@@ -201,6 +209,7 @@ def _parse_v1_txt_wells(
             "Melt_Peak_dFdT": float(np.nanmax(dflt)) if len(dflt) and np.any(~np.isnan(dflt)) else np.nan,
             "cycs": cycs, "fls": drn, "tmps": tmps, "dflt": dflt,
         })
+    log_role_diagnostics(unmapped_task, set(), [], warnings_out=warnings)
     return wells, max_cyc
 
 

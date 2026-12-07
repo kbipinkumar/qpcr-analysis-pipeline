@@ -9,7 +9,7 @@ import zipfile
 
 import numpy as np
 
-from qpcr_pipeline.control_roles import map_control_role
+from qpcr_pipeline.control_roles import deprecated_vendor_task, log_role_diagnostics, map_control_role
 from qpcr_pipeline.eds_params import DEFAULT_EDS_PARAMS, EdsAnalysisParams
 from qpcr_pipeline.eds_v1_heuristic import _compute_well_heuristic_cq, _compute_well_melt
 from qpcr_pipeline.eds_v1_vendor import (
@@ -180,6 +180,7 @@ def _parse_eds_v1_mc(
     missing_vendor_wells: List[str] = []
     wells: List[Dict] = []
 
+    unmapped_task: Set[str] = set()
     for idx in sorted(samples):
         row_ch, col_idx = chr(65 + idx // n_cols), (idx % n_cols) + 1
         well = f"{row_ch}{col_idx}"
@@ -217,13 +218,18 @@ def _parse_eds_v1_mc(
         if melt_missing:
             missing_melt_wells.append(well)
 
-        raw_task = tasks.get(idx) or vendor_task_by_key.get((idx, target_name))
-        ctrl_role, ctrl_src, v_task = map_control_role(raw_task)
+        raw_task = (str(vendor_task_by_key.get((idx, target_name)) or "").strip() or None) if has_vendor_file else None
+        raw_sample_type = None
+        ctrl_role, ctrl_src, ctrl_basis = map_control_role(
+            raw_task, raw_sample_type, unmapped_task_out=unmapped_task, well_id=well,
+        )
         well_rec = {
             "Reaction_ID": idx + 1, "Well": well, "Row": row_ch, "Column": col_idx,
             "Fluor": rep_name, "Oligo_Combination": target_name,
             "Annealing_Temp_C": anneal_temp, "Template": samples[idx],
-            "Control_Role": ctrl_role, "Control_Role_Source": ctrl_src, "Vendor_Task": v_task,
+            "Task": raw_task, "Sample_Type": raw_sample_type,
+            "Control_Role": ctrl_role, "Control_Role_Source": ctrl_src, "Control_Role_Basis": ctrl_basis,
+            "Vendor_Task": deprecated_vendor_task(raw_task, raw_sample_type),
             "Cq": cq, "Cq_Adj": thresholds.undetermined_cq if np.isnan(cq) else cq,
             "Cq_Source": well_cq_src,
             "Amplified": not np.isnan(cq),
@@ -239,6 +245,7 @@ def _parse_eds_v1_mc(
             well_rec["Cq_Heuristic"] = cq_heur
         wells.append(well_rec)
 
+    log_role_diagnostics(unmapped_task, set(), [], warnings_out=warnings)
     v_cnt = sum(1 for w in wells if w.get("Cq_Source") == "vendor")
     h_cnt = sum(1 for w in wells if w.get("Cq_Source") == "heuristic")
     effective_cq_source = (

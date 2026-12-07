@@ -244,9 +244,12 @@ def build_summary_and_qc(
                 "Oligo": "Run-level", "Temp": "—", "Template": "NTC",
                 "Flag": f"NTC well with Cq (contamination candidate): {', '.join(ntc_cq)}",
             })
-    elif "Vendor_Task" in df.columns:
+    elif "Task" in df.columns or "Sample_Type" in df.columns:
+        raw_ntc = df["Task"] if "Task" in df.columns else pd.Series(None, index=df.index)
+        if "Sample_Type" in df.columns:
+            raw_ntc = raw_ntc.where(raw_ntc.notna(), df["Sample_Type"])
         ntc_cq = df.loc[
-            (df["Vendor_Task"].fillna("").astype(str).str.upper() == "NTC") & (df["Cq"].notna()),
+            (raw_ntc.fillna("").astype(str).str.upper() == "NTC") & (df["Cq"].notna()),
             "Well",
         ].tolist()
         if ntc_cq:

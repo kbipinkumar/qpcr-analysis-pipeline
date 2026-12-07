@@ -9,7 +9,7 @@ import zipfile
 
 import numpy as np
 
-from qpcr_pipeline.control_roles import map_control_role
+from qpcr_pipeline.control_roles import deprecated_vendor_task, log_role_diagnostics, map_control_role
 from qpcr_pipeline.eds_v1_parser import _epoch_ms_to_iso, _finalize_sources, _parse_manifest
 from qpcr_pipeline.errors import InputError
 from qpcr_pipeline.thresholds import QCThresholds
@@ -240,11 +240,34 @@ def _parse_eds_v2(
         float(anneal_from_stages) if anneal_from_stages is not None else np.nan
     )
     setup_by_idx = {w["index"]: w for w in plate.get("wells", [])}
-    sample_type_by_name = {
-        str(s["name"]).strip(): str(s.get("type") or "").strip() or None
-        for s in plate.get("samples", [])
-        if isinstance(s, dict) and s.get("name")
-    }
+    setup_task_by_key: Dict[Tuple[int, str], Optional[str]] = {}
+    for w in plate.get("wells", []):
+        w_idx = w.get("index")
+        if w_idx is None:
+            continue
+        for ta in w.get("targetAssignments") or []:
+            if isinstance(ta, dict) and ta.get("targetName"):
+                t_val = str(ta.get("task") or "").strip() or None
+                if t_val is not None:
+                    setup_task_by_key[(w_idx, str(ta["targetName"]))] = t_val
+    sample_type_by_name: Dict[str, Optional[str]] = {}
+    dup_sample_names: Set[str] = set()
+    for s in plate.get("samples", []):
+        if isinstance(s, dict) and s.get("name"):
+            sname = str(s["name"]).strip()
+            stype = str(s.get("type") or "").strip() or None
+            if sname in sample_type_by_name:
+                dup_sample_names.add(sname)
+                sample_type_by_name[sname] = None
+            else:
+                sample_type_by_name[sname] = stype
+    if dup_sample_names:
+        msg = f"Duplicate sample names in plate_setup.json ({', '.join(sorted(dup_sample_names))}); Sample_Type set to None."
+        logger.warning(msg)
+        warnings.append(msg)
+    unmapped_task: Set[str] = set()
+    unmapped_stype: Set[str] = set()
+    role_conflicts: List[str] = []
     target_reporter = {
         str(t["name"]): str(t.get("reporter") or "").strip() or None
         for t in plate.get("targets", [])
@@ -313,8 +336,15 @@ def _parse_eds_v2(
             elif qc_issues is not None and str(qc_issues).strip():
                 flag_parts.append(str(qc_issues).strip())
 
-            raw_task = str(rr.get("task") or "").strip() or sample_type_by_name.get(sample.strip())
-            ctrl_role, ctrl_src, v_task = map_control_role(raw_task)
+            raw_task = str(rr.get("task") or "").strip() or setup_task_by_key.get((idx, target))
+            raw_sample_type = sample_type_by_name.get(sample.strip())
+            ctrl_role, ctrl_src, ctrl_basis = map_control_role(
+                raw_task, raw_sample_type,
+                unmapped_task_out=unmapped_task,
+                unmapped_sample_type_out=unmapped_stype,
+                conflict_out=role_conflicts,
+                well_id=well,
+            )
 
             wells.append({
                 "Reaction_ID": idx + 1,
@@ -325,8 +355,11 @@ def _parse_eds_v2(
                 "Oligo_Combination": target,
                 "Annealing_Temp_C": anneal_temp,
                 "Template": sample,
+                "Task": raw_task,
+                "Sample_Type": raw_sample_type,
                 "Control_Role": ctrl_role,
                 "Control_Role_Source": ctrl_src,
+                "Control_Role_Basis": ctrl_basis,
                 "Cq": cq,
                 "Cq_Adj": thresholds.undetermined_cq if np.isnan(cq) else cq,
                 "Cq_Source": "vendor",
@@ -334,7 +367,7 @@ def _parse_eds_v2(
                 "Vendor_Amp_Status": str(amp.get("ampStatus") or "").strip() or None,
                 "Vendor_Omitted": bool(rr.get("omitted")),
                 "Vendor_Flags": ", ".join(flag_parts) if flag_parts else None,
-                "Vendor_Task": v_task,
+                "Vendor_Task": deprecated_vendor_task(raw_task, raw_sample_type),
                 "Max_RFU": float(np.max(drn)) if len(drn) else np.nan,
                 "End_RFU": float(drn[-1]) if len(drn) else np.nan,
                 "Min_RFU": float(np.min(drn)) if len(drn) else np.nan,
@@ -348,4 +381,5 @@ def _parse_eds_v2(
                 "dflt": dflt,
             })
 
+    log_role_diagnostics(unmapped_task, unmapped_stype, role_conflicts, warnings_out=warnings)
     return meta, wells

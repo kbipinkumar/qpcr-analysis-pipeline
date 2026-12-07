@@ -38,12 +38,12 @@ def test_v2_control_roles_from_task_and_sample_type(tmp_path):
         }))
 
     _, wells = parse_eds(eds)
-    assert [(w["Control_Role"], w["Control_Role_Source"], w["Vendor_Task"]) for w in wells] == [
-        ("ntc", "file", "NTC"),
-        ("positive", "file", "POSITIVE_CONTROL"),
-        ("sample", "file", "STANDARD"),
-        ("ntc", "file", "NTC"),
-        ("unknown", "none", None),
+    assert [(w["Task"], w["Sample_Type"], w["Control_Role"], w["Control_Role_Source"], w["Control_Role_Basis"], w["Vendor_Task"]) for w in wells] == [
+        ("NTC", None, "ntc", "file", "task", "NTC"),
+        ("POSITIVE_CONTROL", None, "positive", "file", "task", "POSITIVE_CONTROL"),
+        ("STANDARD", None, "sample", "file", "task", "STANDARD"),
+        (None, "NTC", "ntc", "file", "sample_type", "NTC"),
+        (None, None, "unknown", "none", "none", None),
     ]
 
 
@@ -78,10 +78,10 @@ def test_v1_control_roles_from_plate_setup_and_analysis_txt(tmp_path):
         zf.writestr("apldbio/sds/analysis_result.txt", txt)
 
     _, wells = parse_eds(eds)
-    assert [(w["Control_Role"], w["Control_Role_Source"], w["Vendor_Task"]) for w in wells] == [
-        ("ntc", "file", "NTC"),
-        ("positive", "file", "POSITIVE_CONTROL"),
-        ("sample", "file", "UNKNOWN"),
+    assert [(w["Task"], w["Sample_Type"], w["Control_Role"], w["Control_Role_Source"], w["Control_Role_Basis"], w["Vendor_Task"]) for w in wells] == [
+        ("NTC", None, "ntc", "file", "task", "NTC"),
+        ("POSITIVE_CONTROL", None, "positive", "file", "task", "POSITIVE_CONTROL"),
+        ("UNKNOWN", None, "sample", "file", "task", "UNKNOWN"),
     ]
 
 
@@ -110,14 +110,14 @@ def test_rdml_control_roles_unmapped_info_and_absent_roles(tmp_path, caplog):
     with caplog.at_level(logging.INFO, logger="qpcr_pipeline"):
         _, wells = parse_rdml(rdml)
 
-    assert [(w["Control_Role"], w["Control_Role_Source"], w["Vendor_Task"]) for w in wells] == [
-        ("ntc", "file", "ntc"),
-        ("positive", "file", "pos"),
-        ("sample", "file", "unkn"),
-        ("sample", "file", "nac"),
-        ("unknown", "none", None),
+    assert [(w["Task"], w["Sample_Type"], w["Control_Role"], w["Control_Role_Source"], w["Control_Role_Basis"], w["Vendor_Task"]) for w in wells] == [
+        (None, "ntc", "ntc", "file", "sample_type", "ntc"),
+        (None, "pos", "positive", "file", "sample_type", "pos"),
+        (None, "unkn", "sample", "file", "sample_type", "unkn"),
+        (None, "nac", "sample", "file", "sample_type", "nac"),
+        (None, None, "unknown", "none", "none", None),
     ]
-    assert any("nac" in m and "mapped to 'sample'" in m for m in caplog.messages)
+    assert any("nac" in m and "Sample_Type" in m for m in caplog.messages)
 
 
 def test_cli_control_role_overrides_and_conflict_warning(tmp_path, monkeypatch, caplog):
@@ -146,8 +146,82 @@ def test_cli_control_role_overrides_and_conflict_warning(tmp_path, monkeypatch, 
     df = pd.read_csv(out_dir / "csv" / "15-01-2026 - CliRoles.csv", keep_default_na=False)
     assert list(df["Control_Role"]) == ["ntc", "positive"]
     assert list(df["Control_Role_Source"]) == ["cli", "cli"]
+    assert list(df["Control_Role_Basis"]) == ["cli", "cli"]
+    assert list(df["Task"]) == ["", ""]
+    assert list(df["Sample_Type"]) == ["", "ntc"]
     assert any("CLI control role override conflicts with file role" in m for m in caplog.messages)
 
     prov = json.loads((out_dir / "provenance.json").read_text(encoding="utf-8"))
     assert prov["run"]["args"]["ntc_sample"] == [" Water "]
     assert prov["run"]["args"]["pc_sample"] == ["PosCtrl"]
+
+
+def test_v2_task_fallback_conflicts_duplicates_and_sentinels(tmp_path, monkeypatch, caplog):
+    eds = tmp_path / "10-01-2026 - V2RawFields.eds"
+    with zipfile.ZipFile(eds, "w") as zf:
+        zf.writestr("summary.json", json.dumps({"name": "R", "blockType": "BLOCK_96W"}))
+        zf.writestr("setup/plate_setup.json", json.dumps({
+            "blockType": "BLOCK_96W",
+            "samples": [
+                {"name": "DupS", "type": "NTC"},
+                {"name": "DupS", "type": "POSITIVE_CONTROL"},
+                {"name": "ConflictS", "type": "POSITIVE_CONTROL"},
+                {"name": "SentTypeS", "type": "SENTINEL_TYPE"},
+            ],
+            "wells": [
+                {"index": 0, "sampleName": "DupS"},
+                {"index": 1, "sampleName": "ConflictS"},
+                {"index": 2, "sampleName": "FallbackTA", "targetAssignments": [{"targetName": "T1", "task": "SENTINEL_TASK"}]},
+                {"index": 3, "sampleName": "SentTypeS"},
+            ],
+        }))
+        zf.writestr("primary/analysis_result.json", json.dumps({
+            "wellResults": [
+                {"wellIndex": 0, "reactionResults": [{"targetName": "T1", "amplificationResult": {"cq": 22.0, "deltaRn": [0.1] * 10}, "meltResult": {}}]},
+                {"wellIndex": 1, "reactionResults": [{"targetName": "T1", "task": "NTC", "amplificationResult": {"cq": -1.0, "deltaRn": [0.01] * 10}, "meltResult": {}}]},
+                {"wellIndex": 2, "reactionResults": [{"targetName": "T1", "amplificationResult": {"cq": 20.0, "deltaRn": [0.1] * 10}, "meltResult": {}}]},
+                {"wellIndex": 3, "reactionResults": [{"targetName": "T1", "amplificationResult": {"cq": 21.0, "deltaRn": [0.1] * 10}, "meltResult": {}}]},
+            ]
+        }))
+
+    with caplog.at_level(logging.INFO, logger="qpcr_pipeline"):
+        _, wells = parse_eds(eds)
+
+    # 0: duplicate sample name -> Sample_Type None, role unknown
+    assert (wells[0]["Task"], wells[0]["Sample_Type"], wells[0]["Control_Role"], wells[0]["Control_Role_Basis"]) == (None, None, "unknown", "none")
+    # 1: Task=NTC vs Sample_Type=POSITIVE_CONTROL -> Task wins + warning
+    assert (wells[1]["Task"], wells[1]["Sample_Type"], wells[1]["Control_Role"], wells[1]["Control_Role_Basis"]) == ("NTC", "POSITIVE_CONTROL", "ntc", "task")
+    # 2: targetAssignments fallback -> SENTINEL_TASK verbatim, role sample
+    assert (wells[2]["Task"], wells[2]["Sample_Type"], wells[2]["Control_Role"], wells[2]["Control_Role_Basis"], wells[2]["Vendor_Task"]) == ("SENTINEL_TASK", None, "sample", "task", "SENTINEL_TASK")
+    # 3: Sample_Type -> SENTINEL_TYPE verbatim, role sample
+    assert (wells[3]["Task"], wells[3]["Sample_Type"], wells[3]["Control_Role"], wells[3]["Control_Role_Basis"], wells[3]["Vendor_Task"]) == (None, "SENTINEL_TYPE", "sample", "sample_type", "SENTINEL_TYPE")
+
+    assert any("Duplicate sample names" in m for m in caplog.messages)
+    assert any("Task and Sample_Type map to different non-sample roles" in m for m in caplog.messages)
+    assert any("SENTINEL_TASK" in m and "Task" in m for m in caplog.messages)
+    assert any("SENTINEL_TYPE" in m and "Sample_Type" in m for m in caplog.messages)
+
+    monkeypatch.setattr("sys.argv", ["qpcr-analyze", str(eds), "--stage", "analyze", "--ntc-sample", "SentTypeS"])
+    cli.main()
+    df = pd.read_csv(cli.output_dir_for(eds) / "csv" / "10-01-2026 - V2RawFields.csv", keep_default_na=False)
+    assert list(df["Task"]) == ["", "NTC", "SENTINEL_TASK", ""]
+    assert list(df["Sample_Type"]) == ["", "POSITIVE_CONTROL", "", "SENTINEL_TYPE"]
+    assert list(df["Control_Role"]) == ["unknown", "ntc", "sample", "ntc"]
+    assert list(df["Control_Role_Basis"]) == ["none", "task", "task", "cli"]
+
+
+def test_v1_vendor_only_raw_task_and_none_sample_type(tmp_path):
+    eds = tmp_path / "10-01-2026 - V1VendorRoles.eds"
+    exp_xml = '<?xml version="1.0" encoding="UTF-8"?><Experiment><Name>V1V</Name><FinalAnalysisCompleted>true</FinalAnalysisCompleted></Experiment>'
+    plate_xml = '<?xml version="1.0" encoding="UTF-8"?><Plate><Rows>8</Rows><Columns>12</Columns></Plate>'
+    txt = "Session\t\nWell\tSample Name\tDetector\tTask\tCt\n1\tS0\tT1\tSENTINEL_TASK\t20.5\n2\tS1\tT1\t\tUndetermined\n"
+    with zipfile.ZipFile(eds, "w") as zf:
+        zf.writestr("apldbio/sds/experiment.xml", exp_xml)
+        zf.writestr("apldbio/sds/plate_setup.xml", plate_xml)
+        zf.writestr("apldbio/sds/analysis_result.txt", txt)
+
+    _, wells = parse_eds(eds)
+    assert [(w["Task"], w["Sample_Type"], w["Control_Role"], w["Control_Role_Basis"], w["Vendor_Task"]) for w in wells] == [
+        ("SENTINEL_TASK", None, "sample", "task", "SENTINEL_TASK"),
+        (None, None, "unknown", "none", None),
+    ]
