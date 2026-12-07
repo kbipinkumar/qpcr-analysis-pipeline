@@ -6,6 +6,7 @@ from typing import Dict, List, Optional, Tuple
 import numpy as np
 import pandas as pd
 
+from qpcr_pipeline.control_roles import NTC_LABEL, ROLE_NTC, is_ntc_raw_series
 from qpcr_pipeline.io_utils import unique_temps_sorted
 from qpcr_pipeline.thresholds import DEFAULT_THRESHOLDS, QCThresholds
 
@@ -238,10 +239,10 @@ def build_summary_and_qc(
                 "Flag": f"Bubble detected (bubbleFound=true): {', '.join(bubble_wells)}",
             })
     if "Control_Role" in df.columns:
-        ntc_cq = df.loc[(df["Control_Role"] == "ntc") & (df["Cq"].notna()), "Well"].tolist()
+        ntc_cq = df.loc[(df["Control_Role"] == ROLE_NTC) & (df["Cq"].notna()), "Well"].tolist()
         if ntc_cq:
             qc_flags.append({
-                "Oligo": "Run-level", "Temp": "—", "Template": "NTC",
+                "Oligo": "Run-level", "Temp": "—", "Template": NTC_LABEL,
                 "Flag": f"NTC well with Cq (contamination candidate): {', '.join(ntc_cq)}",
             })
     elif "Task" in df.columns or "Sample_Type" in df.columns:
@@ -249,12 +250,12 @@ def build_summary_and_qc(
         if "Sample_Type" in df.columns:
             raw_ntc = raw_ntc.where(raw_ntc.notna(), df["Sample_Type"])
         ntc_cq = df.loc[
-            (raw_ntc.fillna("").astype(str).str.upper() == "NTC") & (df["Cq"].notna()),
+            is_ntc_raw_series(raw_ntc) & (df["Cq"].notna()),
             "Well",
         ].tolist()
         if ntc_cq:
             qc_flags.append({
-                "Oligo": "Run-level", "Temp": "—", "Template": "NTC",
+                "Oligo": "Run-level", "Temp": "—", "Template": NTC_LABEL,
                 "Flag": f"NTC well with Cq (contamination candidate): {', '.join(ntc_cq)}",
             })
 

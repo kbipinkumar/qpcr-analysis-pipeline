@@ -256,3 +256,43 @@ def test_sources_and_provenance_task_sample_type_counts(tmp_path, monkeypatch):
     assert prov["schema_version"] == 8
     assert prov["derived"]["task_values"] == {"<none>": 1, "POSITIVE_CONTROL": 1}
     assert prov["derived"]["sample_type_values"] == {"<none>": 1, "NTC": 1}
+
+
+def test_pptx_per_well_content_column_uses_task_sample_type_or_na(tmp_path, monkeypatch):
+    from pptx import Presentation
+
+    eds = tmp_path / "10-01-2026 - PptxContent.eds"
+    with zipfile.ZipFile(eds, "w") as zf:
+        zf.writestr("summary.json", json.dumps({"name": "R", "blockType": "BLOCK_96W"}))
+        zf.writestr("setup/plate_setup.json", json.dumps({
+            "blockType": "BLOCK_96W",
+            "samples": [{"name": "S_POS", "type": "POSITIVE_CONTROL"}],
+            "wells": [
+                {"index": 0, "sampleName": "S_NTC"},
+                {"index": 1, "sampleName": "S_POS"},
+                {"index": 2, "sampleName": "S_NONE"},
+            ],
+        }))
+        zf.writestr("primary/analysis_result.json", json.dumps({
+            "wellResults": [
+                {"wellIndex": 0, "reactionResults": [{"targetName": "T1", "task": "NTC", "amplificationResult": {"cq": -1.0, "deltaRn": [0.01] * 10}, "meltResult": {"derivativeRnTemperatures": [60.0, 80.0, 95.0], "derivativeRn": [0.0, 1.0, 0.0]}}]},
+                {"wellIndex": 1, "reactionResults": [{"targetName": "T1", "amplificationResult": {"cq": 18.0, "deltaRn": [0.1] * 10}, "meltResult": {"derivativeRnTemperatures": [60.0, 80.0, 95.0], "derivativeRn": [0.0, 5.0, 0.0]}}]},
+                {"wellIndex": 2, "reactionResults": [{"targetName": "T1", "amplificationResult": {"cq": 22.0, "deltaRn": [0.1] * 10}, "meltResult": {"derivativeRnTemperatures": [60.0, 80.0, 95.0], "derivativeRn": [0.0, 4.0, 0.0]}}]},
+            ]
+        }))
+
+    monkeypatch.setattr("sys.argv", ["qpcr-analyze", str(eds), "--stage", "pptx"])
+    cli.main()
+    prs = Presentation(str(cli.output_dir_for(eds) / "pptx" / "10-01-2026 - PptxContent.pptx"))
+    # Find the per-well table slide (contains "Content" column header)
+    tbl = next(
+        sh.table
+        for sl in prs.slides
+        for sh in sl.shapes
+        if sh.has_table and "Content" in [sh.table.cell(0, j).text for j in range(len(sh.table.columns))]
+    )
+    headers = [tbl.cell(0, j).text for j in range(len(tbl.columns))]
+    c_idx = headers.index("Content")
+    s_idx = headers.index("Sample")
+    by_sample = {tbl.cell(i, s_idx).text: tbl.cell(i, c_idx).text for i in range(1, len(tbl.rows))}
+    assert by_sample == {"S_NTC": "NTC", "S_POS": "POSITIVE_CONTROL", "S_NONE": "n/a"}

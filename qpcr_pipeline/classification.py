@@ -8,6 +8,7 @@ import numpy as np
 import pandas as pd
 
 from qpcr_pipeline.errors import InputError
+from qpcr_pipeline.control_roles import ROLE_NTC
 from qpcr_pipeline.thresholds import DEFAULT_THRESHOLDS, QCThresholds
 
 logger = logging.getLogger("qpcr_pipeline")
@@ -65,8 +66,8 @@ def classify_summary(
         row_wells = active.loc[cond_mask & (active["Template"] == tmpl)]
 
         if "Control_Role" in active.columns:
-            ntc_wells = active.loc[cond_mask & (active["Control_Role"] == "ntc")]
-            is_ntc_row = bool((row_wells["Control_Role"] == "ntc").any())
+            ntc_wells = active.loc[cond_mask & (active["Control_Role"] == ROLE_NTC)]
+            is_ntc_row = bool((row_wells["Control_Role"] == ROLE_NTC).any())
             is_pos_row = bool((row_wells["Control_Role"] == "positive").any())
         else:
             ntc_wells = active.iloc[0:0]

@@ -69,10 +69,12 @@ Observed on **QuantStudio 5 (`QS5`)** with `qPCR File API 2.10.2`. All data, met
 - `blockType` (e.g., `"BLOCK_384W"`, `"BLOCK_96W"`) or `rows`/`columns` -> plate geometry (`_derive_v2_plate_geometry` raises `InputError` if neither is valid).
 - `passiveReference` (e.g., `"ROX"`) -> `meta["passive_reference"]`.
 - `targets[]`: `name`, `reporter` (dye), `quencher`, `color` -> maps `targetName` to `Fluor`.
-- `wells[]`: `index` (**0-based**, row-major), `sampleName`, `targetAssignments[]` (`targetName`, `task`, `quantity`).
+- `samples[]`: `name`, `type` -> `Sample_Type` (duplicate sample names set `Sample_Type` to `None` plus an aggregated `WARNING`).
+- `wells[]`: `index` (**0-based**, row-major), `sampleName`, `targetAssignments[]` (`targetName`, `task`, `quantity`) -> fallback for `Task` when `reactionResults[].task` is absent.
 
 #### `setup/run_method.json` (optional)
 - `coverTemperature` -> `meta["lid_temp_c"]`, `sampleVolume` -> `meta["sample_volume"]`.
+- `runMode` (e.g., `"STANDARD"`) is a thermal ramp mode and **not** a sample type.
 - `stages[]`: list of `{type, repeat, steps[]}`. Each step contains `ramp` (`temperature`, `rate`, `collectionProfile`) and `hold` (`duration`, `collectionProfile`).
   - Steps with `hold.collectionProfile.processing == "QUANT"` identify amplification collection temperatures; a single unique temperature populates `Annealing_Temp_C`, while multiple temperatures trigger a warning and set `Annealing_Temp_C` to `NaN`.
   - Steps with `ramp.collectionProfile.collectionMode == "CONTINUOUS"` identify melt stages.
@@ -81,7 +83,7 @@ Observed on **QuantStudio 5 (`QS5`)** with `qPCR File API 2.10.2`. All data, met
 - `wellResults[]`:
   - `wellIndex` (0-based), `sampleName`, `reactionResults[]`:
     - `targetName` -> `Oligo_Combination`
-    - `task` (`"NTC"`, `"UNKNOWN"`, `"STANDARD"`), `omitted`, `curveQCFailed`, `resultQCIssues`
+    - `task` (`"NTC"`, `"POSITIVE_CONTROL"`, `"UNKNOWN"`, `"STANDARD"`) -> `Task`, `omitted`, `curveQCFailed`, `resultQCIssues`
     - `amplificationResult`:
       - `deltaRn` (preferred) or `rn` -> `fls` (cycle array `1..len(drn)` -> `cycs`, `n_cycles`)
       - `cq` -> `Cq` (values `<= 0`, such as `-1.0`, are treated as undetermined `NaN`)
@@ -137,8 +139,9 @@ Observed on **QuantStudio 6/7 (`1.2`)** and **ViiA 7 (`1.2`)**. All files reside
 #### `apldbio/sds/plate_setup.xml`
 - `Rows`, `Columns`, `PlateKind/Name`, `PassiveReferenceDye`.
 - `FeatureMap`:
-  - `Feature/Id == "sample"` -> maps `FeatureValue/Index` (**0-based**) to `Sample/Name`.
+  - `Feature/Id == "sample"` -> maps `FeatureValue/Index` (**0-based**) to `Sample/Name`. Verified on local v1 `.eds` files that `<Sample>` child tags are only `<Color>`, `<CustomProperty>`, and `<Name>` (no sample-type element), so `Sample_Type` is `None`.
   - `Feature/Id == "detector-task"` -> maps `FeatureValue/Index` to `Detector/Name` and `Detector/Reporter`.
+- Note: `Task` for EDS v1 comes only from `apldbio/sds/analysis_result.txt#Task` when the vendor table is parsed (`None` otherwise).
   - **Multiplex note**: If a well has multiple `detector-task` assignments, `eds_v1_parser.py` logs an aggregated warning and retains the first detector.
 
 #### `apldbio/sds/tcprotocol.xml` (optional)
@@ -178,7 +181,8 @@ ZIP archive containing a single XML file (typically `rdml_data.xml`) in the `{ht
 - `<experiment id="...">` -> `<run id="...">`:
   - `<instrument>`, `<dataCollectionSoftware>` (`<name>`, `<version>`), `<backgroundDeterminationMethod>`, `<cqDetectionMethod>`.
   - `<pcrFormat>` (`<rows>`, `<columns>`).
-  - `<react id="...">` (**1-based** row-major well ID):
+- `<sample id="...">`: `<type>` -> `Sample_Type` (`Task` is always `None`; RDML has no per-reaction task element).
+- `<react id="...">` (**1-based** row-major well ID):
     - `<sample id="...">`, `<data>`: `<cq>`, `<adp>` (`<cyc>`, `<fluo>`), `<mdp>` (`<tmp>`, `<fluo>`).
 
 ### 4.2 Row-to-Temperature Mapping (`map_rows_to_temps`)

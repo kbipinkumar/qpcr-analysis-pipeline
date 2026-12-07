@@ -1,9 +1,18 @@
 """Control role mapping and CLI override helpers for qPCR wells."""
 
 import logging
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 logger = logging.getLogger("qpcr_pipeline")
+
+ROLE_NTC = "ntc"
+NTC_LABEL = "NTC"
+
+
+def is_ntc_raw_series(series: Any) -> Any:
+    """Return boolean mask for raw Task/Sample_Type values equal to NTC (case-insensitive)."""
+    return series.fillna("").astype(str).str.upper() == NTC_LABEL
+
 
 _EDS_TASK_MAP = {
     "NTC": "ntc",

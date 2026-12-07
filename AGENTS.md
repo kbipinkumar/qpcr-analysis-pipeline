@@ -62,6 +62,7 @@ qpcr_pipeline/
    - Every run writes `provenance.json` last.
 7. **Anti-Fabrication & Parameter Hygiene**:
    - **No invented data.** Every metadata value is read from the file, supplied by the user, derived (formula recorded in `_sources`) or `None` plus a WARNING; plausible defaults are never allowed; missing required structure raises `InputError`.
+   - `Task` and `Sample_Type` are raw file labels: never defaulted, never overwritten by CLI; `Control_Role` is the normalised interpretation.
    - Analysis constants live in `EdsAnalysisParams` / `QCThresholds`; descriptive strings are generated from them; never tune constants against example data.
    - Constants are never copied from documents or notes into code without a documented derivation or reference.
    - Do not read or implement from `docs/legacy/`.

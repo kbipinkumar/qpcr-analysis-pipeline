@@ -10,6 +10,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
+from qpcr_pipeline.control_roles import ROLE_NTC
 from qpcr_pipeline.io_utils import format_temp_label, unique_temps_sorted
 from qpcr_pipeline.layout_params import DEFAULT_LAYOUT_PARAMS, LayoutParams
 from qpcr_pipeline.thresholds import DEFAULT_THRESHOLDS, QCThresholds
@@ -52,7 +53,7 @@ def plot_control_summary(
         return []
 
     pc_df = active.loc[active["Control_Role"] == "positive"]
-    ntc_df = active.loc[active["Control_Role"] == "ntc"]
+    ntc_df = active.loc[active["Control_Role"] == ROLE_NTC]
     if pc_df.empty and ntc_df.empty:
         msg = "No positive control or NTC wells found; skipping --control-chart."
         logger.warning(msg)
@@ -61,7 +62,7 @@ def plot_control_summary(
         return []
 
     # Build ordered (Oligo, Temp) categories across control wells
-    ctrl_df = active.loc[active["Control_Role"].isin(["positive", "ntc"])]
+    ctrl_df = active.loc[active["Control_Role"].isin(["positive", ROLE_NTC])]
     categories: List[Tuple[str, float, str]] = []
     for oligo in list(dict.fromkeys(ctrl_df["Oligo_Combination"])):
         sub_o = ctrl_df[ctrl_df["Oligo_Combination"] == oligo]

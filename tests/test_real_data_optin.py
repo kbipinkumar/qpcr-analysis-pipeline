@@ -85,6 +85,8 @@ def test_real_data_cross_format_and_metadata(tmp_path, monkeypatch):
             if is_v2:
                 for key in ("lid_temp_c", "sample_volume", "passive_reference", "instrument_serial"):
                     assert meta[key] is not None, f"Expected v2 {key} to be populated"
+                assert all(w.get("Task") is not None for w in wells), "Expected v2 Task populated for every well"
+                assert all(w.get("Sample_Type") is not None for w in wells), "Expected v2 Sample_Type populated for every well"
             parsed_eds.append((meta, wells))
         else:
             with zipfile.ZipFile(run_copy) as zf:
@@ -113,6 +115,15 @@ def test_real_data_cross_format_and_metadata(tmp_path, monkeypatch):
                     assert np.isnan(ecq) == np.isnan(rcq)
                     if not np.isnan(ecq):
                         assert np.isclose(ecq, rcq, atol=1e-6)
+                assert all(w.get("Sample_Type") is not None for w in r_wells), "Expected RDML export Sample_Type populated"
+                e_role_by_w = {w["Well"]: w["Control_Role"] for w in e_wells}
+                r_role_by_w = {w["Well"]: w["Control_Role"] for w in r_wells}
+                role_mismatches = [
+                    f"{wid}:eds={e_role_by_w[wid]}!=rdml={r_role_by_w[wid]}"
+                    for wid in sorted(e_role_by_w)
+                    if e_role_by_w[wid] != r_role_by_w[wid]
+                ]
+                assert not role_mismatches, f"Control_Role mismatch between EDS and RDML export: {role_mismatches}"
 
 
 def test_cli_output_dir_for_eds_and_rdml(tmp_path, monkeypatch):

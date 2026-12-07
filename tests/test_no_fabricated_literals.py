@@ -12,6 +12,11 @@ PARSER_FILES = [
     Path("qpcr_pipeline/eds_v2_parser.py"),
 ]
 ALL_EDS_FILES = PARSER_FILES + [Path("qpcr_pipeline/eds_params.py")]
+AUDITED_EXTRA_FILES = [
+    Path("qpcr_pipeline/pptx_builder.py"),
+    Path("qpcr_pipeline/pptx_helpers.py"),
+    Path("qpcr_pipeline/control_roles.py"),
+]
 
 # Reviewed allowlist of numeric constants permitted in parser modules (outside eds_params.py).
 ALLOWED_NUMBERS = {
@@ -88,7 +93,7 @@ def test_r3_findtext_and_get_defaults_empty_only():
 
 
 def test_r4_no_vendor_brand_strings_outside_logs_and_paths():
-    for path in ALL_EDS_FILES:
+    for path in ALL_EDS_FILES + AUDITED_EXTRA_FILES:
         src = path.read_text(encoding="utf-8")
         tree = ast.parse(src, filename=str(path))
         parent_map = {}
@@ -139,4 +144,22 @@ def test_r6_no_dye_name_literals_in_parsers():
                 assert node.value.strip().upper() not in DYE_NAMES, (
                     f"{path}:{node.lineno}: forbidden dye name literal {node.value!r} "
                     "(only eds_params.py may define dye names)"
+                )
+
+
+FORBIDDEN_ROLE_LITERALS = {"Unkn", "UNKNOWN", "NTC", "POSITIVE_CONTROL", "STANDARD", "ntc", "pos", "unkn"}
+
+
+def test_r7_no_task_or_sample_type_literals_outside_control_roles():
+    pkg_files = sorted(Path("qpcr_pipeline").glob("*.py"))
+    audited = sorted(set(pkg_files) | set(AUDITED_EXTRA_FILES))
+    for path in audited:
+        if path.name == "control_roles.py":
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                assert node.value not in FORBIDDEN_ROLE_LITERALS, (
+                    f"{path}:{node.lineno}: forbidden task/type literal {node.value!r} "
+                    "(only control_roles.py may define raw task/type constants)"
                 )
