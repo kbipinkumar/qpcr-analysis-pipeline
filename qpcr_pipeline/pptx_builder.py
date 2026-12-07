@@ -96,7 +96,9 @@ def build_pptx(
     p = tf1.paragraphs[0]
     p.text = exp_title; p.font.size = Pt(34); p.font.bold = True; p.font.color.rgb = RGB_NAVY
     p2 = tf1.add_paragraph()
-    p2.text = f"\n{run_date}   |   Gradient qPCR Analysis" if run_date else "\nqPCR Analysis"
+    is_gradient = summary_df["Annealing_Temp_C"].dropna().nunique() > 1
+    subtitle_label = "Gradient qPCR Analysis" if is_gradient else "qPCR Analysis"
+    p2.text = f"\n{run_date}   |   {subtitle_label}" if run_date else f"\n{subtitle_label}"
     p2.font.size = Pt(18); p2.font.color.rgb = RGB_DARK
     p3 = tf1.add_paragraph()
     inst_short = format_meta_value(meta.get("instrument")).split(",")[0]

@@ -48,8 +48,10 @@ def plot_cq_comparison(
 
     fig, axes = plt.subplots(1, n_oligos, figsize=(max(10.5, 4.0 * n_oligos), 4.6), sharey=True, squeeze=False)
     axes_1d = axes[0]
+    is_gradient = summary_df["Annealing_Temp_C"].dropna().nunique() > 1
+    prefix = "Gradient qPCR" if is_gradient else "qPCR"
     fig.suptitle(
-        f"Gradient qPCR Cq Comparison Across Oligo Combinations & Samples\n(Undetermined = {thresholds.undetermined_cq:.1f} for display)",
+        f"{prefix} Cq Comparison Across Oligo Combinations & Samples\n(Undetermined = {thresholds.undetermined_cq:.1f} for display)",
         fontsize=13, fontweight="bold", y=0.98,
     )
 

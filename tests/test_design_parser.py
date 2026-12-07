@@ -251,3 +251,51 @@ def test_eds_v2_metadata_and_slide2_numbered_oligos_no_overlap(tmp_path, monkeyp
     assert "5. FP3FAMdT-FRP2 (T5)" in oligo_cell_text
     assert "6. FP3FAMdT-FRP2 (T6)" in oligo_cell_text
     assert "62 °C" in oligo_shape.table.cell(1, 1).text
+
+
+def test_gradient_label_only_when_multiple_annealing_temps(tmp_path, monkeypatch):
+    from pptx import Presentation
+    from tests.conftest import write_minimal_rdml
+
+    # 1) Single-temperature run -> omits "Gradient"
+    eds = tmp_path / "06-12-2026 - SingleTemp.eds"
+    with zipfile.ZipFile(eds, "w") as zf:
+        zf.writestr("summary.json", json.dumps({"name": "SingleTemp", "blockType": "BLOCK_96W"}))
+        zf.writestr("setup/plate_setup.json", json.dumps({
+            "blockType": "BLOCK_96W",
+            "samples": [{"name": "S1", "type": "POSITIVE_CONTROL"}],
+            "wells": [{"index": 0, "sampleName": "S1"}],
+        }))
+        zf.writestr("setup/run_method.json", json.dumps({
+            "stages": [{"repeat": 40, "steps": [{"ramp": {"temperature": 60.0}, "hold": {"duration": 60, "collectionProfile": {"processing": "QUANT"}}}]}]
+        }))
+        zf.writestr("primary/analysis_result.json", json.dumps({
+            "wellResults": [{"wellIndex": 0, "reactionResults": [{"targetName": "T1", "amplificationResult": {"cq": 20.0, "deltaRn": [0.1] * 10}, "meltResult": {}}]}]
+        }))
+
+    monkeypatch.setattr("sys.argv", ["qpcr-analyze", str(eds), "--stage", "all"])
+    cli.main()
+    out1 = cli.output_dir_for(eds)
+    svg1 = (out1 / "svg" / "06-12-2026 - SingleTemp - Cq_Comparison.svg").read_text(encoding="utf-8")
+    tex1 = (out1 / "latex" / "06-12-2026 - SingleTemp.tex").read_text(encoding="utf-8")
+    prs1 = Presentation(str(out1 / "pptx" / "06-12-2026 - SingleTemp.pptx"))
+    s1_text = "\n".join(sh.text for sh in prs1.slides[0].shapes if sh.has_text_frame)
+    assert "Gradient qPCR" not in svg1 and "qPCR Cq Comparison" in svg1
+    assert "Gradient qPCR Analysis Summary" not in tex1 and "qPCR Analysis Summary" in tex1
+    assert "Gradient qPCR Analysis" not in s1_text and "qPCR Analysis" in s1_text
+
+    # 2) Multi-temperature gradient RDML -> retains "Gradient qPCR"
+    rdml = write_minimal_rdml(tmp_path / "15-01-2026 - MultiTemp.rdml", wells=[
+        (1, "S1", "T1", 20.0),
+        (25, "S1", "T1", 21.0),
+    ])
+    monkeypatch.setattr("sys.argv", ["qpcr-analyze", str(rdml), "--stage", "all"])
+    cli.main()
+    out2 = cli.output_dir_for(rdml)
+    svg2 = (out2 / "svg" / "15-01-2026 - MultiTemp - Cq_Comparison.svg").read_text(encoding="utf-8")
+    tex2 = (out2 / "latex" / "15-01-2026 - MultiTemp.tex").read_text(encoding="utf-8")
+    prs2 = Presentation(str(out2 / "pptx" / "15-01-2026 - MultiTemp.pptx"))
+    s2_text = "\n".join(sh.text for sh in prs2.slides[0].shapes if sh.has_text_frame)
+    assert "Gradient qPCR Cq Comparison" in svg2
+    assert "Gradient qPCR Analysis Summary" in tex2
+    assert "Gradient qPCR Analysis" in s2_text

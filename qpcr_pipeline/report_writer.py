@@ -348,6 +348,8 @@ def build_latex_and_pdf(
     date_tex = run_date or format_meta_value(meta.get("date_made"), "")[:10] or "not recorded"
     lid_tex_val = format_meta_value(meta.get("lid_temp_c"), "")
     lid_tex = f"{tex_escape(lid_tex_val)} $^\\circ$C" if lid_tex_val else "not recorded"
+    is_gradient = summary_df["Annealing_Temp_C"].dropna().nunique() > 1
+    tex_subtitle = "Gradient qPCR Analysis Summary" if is_gradient else "qPCR Analysis Summary"
     tex_src = rf"""\documentclass[10pt,a4paper]{{article}}
 \usepackage[margin=0.6in]{{geometry}}
 \usepackage{{booktabs}}
@@ -356,7 +358,7 @@ def build_latex_and_pdf(
 \usepackage{{graphicx}}
 \usepackage{{hyperref}}
 
-\title{{\textbf{{{tex_escape(exp_title)}}}\\[4pt]\large Gradient qPCR Analysis Summary}}
+\title{{\textbf{{{tex_escape(exp_title)}}}\\[4pt]\large {tex_subtitle}}}
 \author{{Operator: {tex_escape(format_meta_value(operator))} \quad|\quad {tex_escape(format_meta_value(meta.get('plate_format')))}}}
 \date{{{tex_escape(date_tex)}}}
 

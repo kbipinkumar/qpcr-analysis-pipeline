@@ -8,7 +8,7 @@ from qpcr_pipeline.report_writer import build_latex_and_pdf, build_markdown
 from tests.conftest import make_wells_df
 
 EXPECTED_MD_SHA256 = "bb5ac467f0c5df2c67a7ecaa76acfb9abf6cb47bdd6a698156659cab751c7d15"
-EXPECTED_TEX_SHA256 = "73efeae10146761ef793f49954f8d5b54b5354008debeca061ed751c9e3b3939"
+EXPECTED_TEX_SHA256 = "a3e51b561e7847e11e95b6395a5a5260c9b05228a760b782c4b57b27842d8f05"
 
 
 def test_default_markdown_and_latex_byte_identical(tmp_path, monkeypatch):
