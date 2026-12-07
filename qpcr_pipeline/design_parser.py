@@ -22,6 +22,86 @@ def parse_run_name(stem: str) -> Tuple[str, str]:
     return "", stem.strip()
 
 
+def _extract_section_body(text: str, heading_pattern: str) -> str:
+    """Return markdown lines under a ## or ### heading matching heading_pattern until the next heading."""
+    lines = text.splitlines()
+    start_re = re.compile(rf"^\s*#{{2,3}}\s+{heading_pattern}\s*$", re.IGNORECASE)
+    stop_re = re.compile(r"^\s*#{1,3}\s+\S")
+    in_section = False
+    collected: List[str] = []
+    for ln in lines:
+        if not in_section:
+            if start_re.match(ln):
+                in_section = True
+            continue
+        if stop_re.match(ln):
+            break
+        collected.append(ln)
+    return "\n".join(collected)
+
+
+def _parse_md_table(section_text: str) -> Tuple[List[str], List[List[str]]]:
+    """Parse the first markdown pipe table found in section_text into (cols, rows)."""
+    tbl_lines = [ln.strip() for ln in section_text.splitlines() if ln.strip().startswith("|") and ln.strip().endswith("|")]
+    cols: List[str] = []
+    rows: List[List[str]] = []
+    if len(tbl_lines) < 3:
+        return cols, rows
+    for ln in tbl_lines:
+        cells = [re.sub(r"<[^>]+>", "", c).strip() for c in ln.strip("|").split("|")]
+        if all(set(c) <= set("-: ") for c in cells):
+            continue
+        if not cols:
+            cols = cells
+        else:
+            rows.append(cells)
+    return cols, rows
+
+
+def _parse_target_primer_map(section_text: str) -> Dict[str, str]:
+    """Parse Oligos Combinations Tested table into {Target: Primer1-Primer2}, disambiguating collisions."""
+    cols, rows = _parse_md_table(section_text)
+    if not cols or not rows:
+        return {}
+    norm_cols = [c.strip().lower() for c in cols]
+    try:
+        t_idx = norm_cols.index("target")
+        p1_idx = norm_cols.index("primer 1")
+        p2_idx = norm_cols.index("primer 2")
+    except ValueError:
+        return {}
+    sno_idx = next((i for i, c in enumerate(norm_cols) if c in ("s. no", "s.no", "sno")), None)
+
+    entries: List[Tuple[str, str, Optional[str]]] = []
+    combo_counts: Dict[str, int] = {}
+    for row in rows:
+        if max(t_idx, p1_idx, p2_idx) >= len(row):
+            continue
+        target = row[t_idx].strip()
+        p1 = row[p1_idx].strip()
+        p2 = row[p2_idx].strip()
+        if not (target and p1 and p2):
+            continue
+        combo = f"{p1}-{p2}"
+        m_num = re.search(r"(\d+)\s*$", target)
+        t_num = m_num.group(1) if m_num else None
+        if t_num is None and sno_idx is not None and sno_idx < len(row):
+            sno_val = row[sno_idx].strip()
+            if re.fullmatch(r"\d+", sno_val):
+                t_num = sno_val
+        entries.append((target, combo, t_num))
+        combo_counts[combo] = combo_counts.get(combo, 0) + 1
+
+    mapped: Dict[str, str] = {}
+    for target, combo, t_num in entries:
+        if combo_counts[combo] > 1:
+            suffix = f"T{t_num}" if t_num else target
+            mapped[target] = f"{combo} ({suffix})"
+        else:
+            mapped[target] = combo
+    return mapped
+
+
 def parse_md_design(md_path: Optional[Path]) -> Dict:
     """Extract operator, objective, temperatures, specificity request, and notes from .md."""
     info: Dict = {
@@ -32,6 +112,10 @@ def parse_md_design(md_path: Optional[Path]) -> Dict:
         "template_input": "",
         "request_specificity": False,
         "raw_text": "",
+        "md_recipe_cols": [],
+        "md_recipe_rows": [],
+        "md_total_vol": "",
+        "target_primer_map": {},
     }
     if not md_path or not md_path.exists():
         return info
@@ -61,20 +145,15 @@ def parse_md_design(md_path: Optional[Path]) -> Dict:
     if re.search(r"specificity\s+assessment", text, re.IGNORECASE):
         info["request_specificity"] = True
 
-    # Parse embedded markdown setup recipe table if present
-    tbl_lines = [ln.strip() for ln in text.splitlines() if ln.strip().startswith("|") and ln.strip().endswith("|")]
-    md_cols, md_rows, md_vol = [], [], ""
-    if len(tbl_lines) >= 3:
-        for idx_l, ln in enumerate(tbl_lines):
-            cells = [re.sub(r"<[^>]+>", "", c).strip() for c in ln.strip("|").split("|")]
-            if all(set(c) <= set("-: ") for c in cells):
-                continue
-            if not md_cols:
-                md_cols = cells
-            else:
-                md_rows.append(cells)
-                if "total" in cells[0].lower() and len(cells) > 1:
-                    md_vol = cells[1]
+    oligo_sec = _extract_section_body(text, r"Oligos\s+Combinations\s+Tested")
+    info["target_primer_map"] = _parse_target_primer_map(oligo_sec)
+
+    mm_sec = _extract_section_body(text, r"PCR\s+Master\s+Mix")
+    md_cols, md_rows = _parse_md_table(mm_sec)
+    md_vol = ""
+    for cells in md_rows:
+        if cells and "total" in cells[0].lower() and len(cells) > 1:
+            md_vol = cells[1]
     info["md_recipe_cols"] = md_cols
     info["md_recipe_rows"] = md_rows
     info["md_total_vol"] = md_vol

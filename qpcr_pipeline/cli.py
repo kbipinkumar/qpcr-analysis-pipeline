@@ -242,6 +242,12 @@ def _run(args: argparse.Namespace) -> None:
                 else:
                     meta, wells_raw = parse_rdml(in_path, md_temps=design_info.get("temps_mentioned"), thresholds=DEFAULT_THRESHOLDS)
                 run_meta = meta
+                target_primer_map = design_info.get("target_primer_map") or {}
+                if target_primer_map:
+                    for w in wells_raw:
+                        orig_target = w.get("Oligo_Combination")
+                        if orig_target in target_primer_map:
+                            w["Oligo_Combination"] = target_primer_map[orig_target]
                 apply_cli_control_overrides(
                     wells_raw,
                     ntc_samples=getattr(args, "ntc_sample", None),
