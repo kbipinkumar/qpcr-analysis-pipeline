@@ -18,7 +18,7 @@ from qpcr_pipeline.control_chart import plot_control_summary
 from qpcr_pipeline.control_roles import apply_cli_control_overrides
 from qpcr_pipeline.crossvalidation import crossvalidate_eds_with_rdml
 from qpcr_pipeline.cycle_diagram import plot_cycle_diagram
-from qpcr_pipeline.design_parser import parse_md_design, parse_run_name, parse_xlsx_recipe
+from qpcr_pipeline.design_parser import parse_md_design, parse_run_name, parse_xlsx_recipe, resolve_target_name
 from qpcr_pipeline.eds_params import DEFAULT_EDS_PARAMS
 from qpcr_pipeline.eds_parser import parse_eds
 from qpcr_pipeline.errors import InputError
@@ -246,8 +246,10 @@ def _run(args: argparse.Namespace) -> None:
                 if target_primer_map:
                     for w in wells_raw:
                         orig_target = w.get("Oligo_Combination")
-                        if orig_target in target_primer_map:
-                            w["Oligo_Combination"] = target_primer_map[orig_target]
+                        if orig_target:
+                            w["Oligo_Combination"] = resolve_target_name(str(orig_target), target_primer_map)
+                    if recipe_cols:
+                        recipe_cols = [resolve_target_name(c, target_primer_map) for c in recipe_cols]
                 apply_cli_control_overrides(
                     wells_raw,
                     ntc_samples=getattr(args, "ntc_sample", None),

@@ -102,6 +102,29 @@ def _parse_target_primer_map(section_text: str) -> Dict[str, str]:
     return mapped
 
 
+_GENERIC_TARGET_RE = re.compile(r"^(?:target|t)\s*(\d+)$", re.IGNORECASE)
+
+
+def resolve_target_name(raw_name: str, target_primer_map: Dict[str, str]) -> str:
+    """Resolve raw target/column name to oligo combination, preserving unique proper names."""
+    if not target_primer_map or not raw_name:
+        return raw_name
+    if raw_name in target_primer_map:
+        return target_primer_map[raw_name]
+    norm = raw_name.strip().lower()
+    for k, v in target_primer_map.items():
+        if k.strip().lower() == norm:
+            return v
+    m_raw = _GENERIC_TARGET_RE.match(raw_name.strip())
+    if m_raw:
+        raw_num = m_raw.group(1)
+        for k, v in target_primer_map.items():
+            m_key = _GENERIC_TARGET_RE.match(k.strip())
+            if m_key and m_key.group(1) == raw_num:
+                return v
+    return raw_name
+
+
 def parse_md_design(md_path: Optional[Path]) -> Dict:
     """Extract operator, objective, temperatures, specificity request, and notes from .md."""
     info: Dict = {
