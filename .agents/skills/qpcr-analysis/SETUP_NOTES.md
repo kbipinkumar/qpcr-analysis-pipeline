@@ -12,25 +12,40 @@ These steps are for you to run manually to provision a locked-down, non-editable
 Keep any editable development clone separate from the operator environment.
 
 ```powershell
-# 1. Create a fresh clone checked out at the desired release tag (replace vX.Y.Z)
+# Windows (PowerShell)
 git clone https://github.com/kbipinkumar/qpcr-analysis-pipeline.git C:\path\to\qpcr-release-checkout
 cd C:\path\to\qpcr-release-checkout
 git checkout vX.Y.Z
 
-# 2. Create a dedicated venv for the operator role and install non-editably
 python -m venv C:\path\to\qpcr-operator-venv
 C:\path\to\qpcr-operator-venv\Scripts\python.exe -m pip install .
+```
+
+```bash
+# Linux (bash)
+git clone https://github.com/kbipinkumar/qpcr-analysis-pipeline.git ~/qpcr-release-checkout
+cd ~/qpcr-release-checkout
+git checkout vX.Y.Z
+
+python3 -m venv ~/qpcr-operator-venv
+~/qpcr-operator-venv/bin/python -m pip install .
 ```
 
 ## 2. Configure `LOCAL_CONFIG.md` and `expected_release.json`
 
 In your `qpcr-analysis` skill folder:
-1. Copy `LOCAL_CONFIG.example.md` to `LOCAL_CONFIG.md` (gitignored) and set `PYTHON_EXE` to `C:\path\to\qpcr-operator-venv\Scripts\python.exe`.
+1. Copy `LOCAL_CONFIG.example.md` to `LOCAL_CONFIG.md` (gitignored) and set `PYTHON_EXE` to `C:\path\to\qpcr-operator-venv\Scripts\python.exe` (Windows) or `/home/<user>/qpcr-operator-venv/bin/python` (Linux).
 2. Copy `expected_release.example.json` to `expected_release.json` (gitignored), or download `expected_release.json` directly from the GitHub Release assets for tag `vX.Y.Z` to verify independently.
 3. Alternatively, compute the hash locally with:
 
 ```powershell
+# Windows (PowerShell)
 C:\path\to\qpcr-operator-venv\Scripts\python.exe scripts/verify_unmodified.py --print-hash
+```
+
+```bash
+# Linux (bash)
+~/qpcr-operator-venv/bin/python scripts/verify_unmodified.py --print-hash
 ```
 
 Paste the printed `version` and `tree_sha256` into `expected_release.json` (leave `"allow_editable": false`).

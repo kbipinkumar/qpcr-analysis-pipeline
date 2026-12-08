@@ -45,10 +45,15 @@ logger = logging.getLogger("qpcr_pipeline")
 
 
 def auto_discover(input_path: Path, ext: str) -> Optional[Path]:
-    """Find companion file with exact matching stem (`input_path.with_suffix(ext)`)."""
+    """Find companion file with matching stem (exact match first, then case-insensitive extension)."""
     candidate = input_path.with_suffix(ext)
     if candidate.exists():
         return candidate
+    if input_path.parent.is_dir():
+        ext_low = ext.lower()
+        for entry in sorted(input_path.parent.iterdir(), key=lambda p: p.name):
+            if entry.is_file() and entry.stem == input_path.stem and entry.suffix.lower() == ext_low:
+                return entry
     logger.info("No companion %s file (%s); skipping.", ext, candidate.name)
     return None
 

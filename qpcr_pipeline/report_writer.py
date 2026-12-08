@@ -9,6 +9,7 @@ from qpcr_pipeline.io_utils import (
     atomic_write_text,
     format_meta_value,
     format_temp_label,
+    safe_filename_part,
     unique_temps_sorted,
 )
 from qpcr_pipeline.report_sections import (
@@ -161,8 +162,9 @@ def build_markdown(
             row_ch = sub_t["Row"].iloc[0]
             t_str = "na" if pd.isna(temp) else (f"{int(temp)}" if float(temp).is_integer() else f"{temp}")
             t_hdr = "n/a" if pd.isna(temp) else f"{t_str}.0 °C"
-            amp_url = f"../png/{base_name}%20-%20{oligo}_{t_str}C_Row{row_ch}_amp.png".replace(" ", "%20")
-            melt_url = f"../png/{base_name}%20-%20{oligo}_{t_str}C_Row{row_ch}_melt.png".replace(" ", "%20")
+            safe_oligo = safe_filename_part(oligo)
+            amp_url = f"../png/{base_name}%20-%20{safe_oligo}_{t_str}C_Row{row_ch}_amp.png".replace(" ", "%20")
+            melt_url = f"../png/{base_name}%20-%20{safe_oligo}_{t_str}C_Row{row_ch}_melt.png".replace(" ", "%20")
             lines.extend([
                 f"#### {oligo} — {t_hdr} (Row {row_ch})",
                 "",
@@ -299,8 +301,9 @@ def build_latex_and_pdf(
             row_ch = sub_t["Row"].iloc[0]
             t_str = "na" if pd.isna(temp) else (f"{int(temp)}" if float(temp).is_integer() else f"{temp}")
             t_hdr = "n/a" if pd.isna(temp) else f"{t_str}.0 $^\\circ$C"
-            p_amp = (png_dir / f"{base_name} - {oligo}_{t_str}C_Row{row_ch}_amp.png").as_posix()
-            p_melt = (png_dir / f"{base_name} - {oligo}_{t_str}C_Row{row_ch}_melt.png").as_posix()
+            safe_oligo = safe_filename_part(oligo)
+            p_amp = (png_dir / f"{base_name} - {safe_oligo}_{t_str}C_Row{row_ch}_amp.png").as_posix()
+            p_melt = (png_dir / f"{base_name} - {safe_oligo}_{t_str}C_Row{row_ch}_melt.png").as_posix()
             oligo_figs.append(
                 f"\\subsubsection*{{{tex_escape(oligo)} --- {t_hdr} (Row {row_ch})}}\n"
                 f"\\begin{{center}}\n\\includegraphics[width=0.48\\textwidth]{{{p_amp}}}\\hfill\n"
@@ -311,10 +314,12 @@ def build_latex_and_pdf(
 
     qc_table = ""
     if qc_flags:
-        qc_rows = [
-            f"{tex_escape(q['Oligo'])} & {('---' if q['Temp'] in (None, '—') else str(q['Temp']) + r' $^\circ$C')} & {tex_escape(q['Template'])} & {tex_escape(q['Flag'])} \\\\"
-            for q in qc_flags
-        ]
+        qc_rows = []
+        for q in qc_flags:
+            q_temp = "---" if q["Temp"] in (None, "—") else f"{q['Temp']} $^\\circ$C"
+            qc_rows.append(
+                f"{tex_escape(q['Oligo'])} & {q_temp} & {tex_escape(q['Template'])} & {tex_escape(q['Flag'])} \\\\"
+            )
         qc_table = (
             "\\footnotesize\n\\begin{longtable}{p{2.2cm} c p{1.6cm} p{10.5cm}}\n\\toprule\n"
             "\\textbf{Oligo} & \\textbf{Temp} & \\textbf{Template} & \\textbf{QC Callout} \\\\\n\\midrule\n\\endhead\n"
@@ -350,6 +355,16 @@ def build_latex_and_pdf(
     lid_tex = f"{tex_escape(lid_tex_val)} $^\\circ$C" if lid_tex_val else "not recorded"
     is_gradient = summary_df["Annealing_Temp_C"].dropna().nunique() > 1
     tex_subtitle = "Gradient qPCR Analysis Summary" if is_gradient else "qPCR Analysis Summary"
+    read_step_tex = (
+        f"Read Step Temp ($^\\circ$C) & {tex_escape(str(meta['read_step_temp_c']))} \\\\\n"
+        if meta.get("read_step_temp_c") is not None
+        else ""
+    )
+    anneal_note_tex = (
+        "Annealing Temp Note & linear gradient across rows, orientation unverified \\\\\n"
+        if (meta.get("_sources") or {}).get("annealing_temp_c") == "assumed"
+        else ""
+    )
     tex_src = rf"""\documentclass[10pt,a4paper]{{article}}
 \usepackage[margin=0.6in]{{geometry}}
 \usepackage{{booktabs}}
@@ -378,7 +393,7 @@ Plate Format & {tex_escape(format_meta_value(meta.get('plate_format')))} ({len(w
 Software & {tex_escape(_meta_disp(meta, 'software'))} \\
 Thermal Protocol & {tex_escape(_meta_disp(meta, 'thermal_protocol'))} (Lid: {lid_tex}) \\
 Baseline / Cq Method & {tex_escape(_meta_disp(meta, 'bg_method'))} / {tex_escape(_meta_disp(meta, 'cq_method'))} \\
-{('Read Step Temp ($^\\circ$C) & ' + tex_escape(str(meta['read_step_temp_c'])) + r' \\' + chr(10)) if meta.get('read_step_temp_c') is not None else ''}{('Annealing Temp Note & linear gradient across rows, orientation unverified \\\\' + chr(10)) if (meta.get('_sources') or {}).get('annealing_temp_c') == 'assumed' else ''}\bottomrule
+{read_step_tex}{anneal_note_tex}\bottomrule
 \end{{tabular}}
 
 {recipe_section}{cycle_tex}

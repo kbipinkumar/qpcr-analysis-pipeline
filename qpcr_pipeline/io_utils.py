@@ -3,6 +3,7 @@
 import math
 import os
 from pathlib import Path
+import re
 import stat
 import tempfile
 import threading
@@ -53,6 +54,15 @@ def atomic_write_text(target: Path, content: str) -> None:
     except OSError:
         tmp_path.unlink(missing_ok=True)
         raise
+
+
+_UNSAFE_FILENAME_RE = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+
+
+def safe_filename_part(name: str) -> str:
+    """Sanitize a dynamic label (e.g. oligo name) for safe filenames on Windows and Linux."""
+    cleaned = _UNSAFE_FILENAME_RE.sub("_", str(name)).rstrip(". ")
+    return cleaned or "unnamed"
 
 
 def format_meta_value(val: Any, default: str = "not recorded") -> str:

@@ -6,9 +6,14 @@ Unified qPCR analysis and multi-format reporting pipeline supporting:
 
 ## Installation
 
+Works on **Windows** and **Linux** (Python `>= 3.10`):
+
 ```powershell
+# Windows (PowerShell) or Linux (bash)
 pip install -e . --no-build-isolation --no-deps
 ```
+
+For optional PDF compilation, install `pdflatex` (`texlive-latex-base` / `texlive-latex-extra` on Debian/Ubuntu, or MiKTeX on Windows); if `pdflatex` is absent, all other deliverables still generate and PDF compilation is skipped with a warning.
 
 Package versions are derived automatically from Git tags (`vX.Y.Z`) via `setuptools-scm` (generating `qpcr_pipeline/_version.py` on build) and live `git describe` in editable checkouts. Create a release tag with:
 
@@ -69,8 +74,14 @@ python -m pytest -v
 To also run the opt-in structural real-data tests against a local directory containing `.eds` files, set `QPCR_EXAMPLE_DATA_DIR`:
 
 ```powershell
+# Windows (PowerShell)
 $env:QPCR_EXAMPLE_DATA_DIR = "C:\path\to\local\eds-dir"
 python -m pytest -v tests/test_real_data_optin.py
+```
+
+```bash
+# Linux (bash)
+QPCR_EXAMPLE_DATA_DIR="/path/to/local/eds-dir" python -m pytest -v tests/test_real_data_optin.py
 ```
 
 Guard tests (`test_eds_characterisation.py`, `test_eds_blank_canary.py`, `test_eds_sentinel_propagation.py`, `test_eds_parameters_wired.py`, `test_no_fabricated_literals.py`, `test_eds_vendor_cq.py`, `test_docs_match_code.py`, `test_check_test_delta.py`) enforce anti-fabrication invariants, parameter wiring, and documentation consistency. GitHub Actions CI (`.github/workflows/tests.yml`) runs `pytest`, skill lint/unit tests, and `scripts/check_test_delta.py` on pull requests, and `.github/CODEOWNERS` assigns review on core parser/QC/test/skill files. Note: `CODEOWNERS` only takes effect when branch protection requiring code-owner review is enabled in GitHub repository settings (alongside CI checks; it cannot be enforced from the repo alone).

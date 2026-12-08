@@ -9,7 +9,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from qpcr_pipeline.io_utils import format_temp_label, unique_temps_sorted
+from qpcr_pipeline.io_utils import format_temp_label, safe_filename_part, unique_temps_sorted
 from qpcr_pipeline.thresholds import DEFAULT_THRESHOLDS, QCThresholds
 
 plt.rcParams["svg.fonttype"] = "none"
@@ -147,7 +147,8 @@ def plot_single_panel(
         ax_a.legend(fontsize=8, loc="upper left", frameon=True, framealpha=0.88)
     fig_a.tight_layout()
     t_str = "na" if pd.isna(temp) else (f"{int(temp)}" if float(temp).is_integer() else f"{temp}")
-    amp_png = save_dual(fig_a, png_dir, svg_dir, base_name, f"{oligo}_{t_str}C_Row{row_ch}_amp")
+    safe_oligo = safe_filename_part(oligo)
+    amp_png = save_dual(fig_a, png_dir, svg_dir, base_name, f"{safe_oligo}_{t_str}C_Row{row_ch}_amp")
 
     fig_m, ax_m = plt.subplots(figsize=(5.1, 3.35))
     seen_m = set()
@@ -169,7 +170,7 @@ def plot_single_panel(
     if seen_m:
         ax_m.legend(fontsize=8, loc="lower right", frameon=True, framealpha=0.88)
     fig_m.tight_layout()
-    melt_png = save_dual(fig_m, png_dir, svg_dir, base_name, f"{oligo}_{t_str}C_Row{row_ch}_melt")
+    melt_png = save_dual(fig_m, png_dir, svg_dir, base_name, f"{safe_oligo}_{t_str}C_Row{row_ch}_melt")
 
     return amp_png, melt_png
 
@@ -226,4 +227,4 @@ def plot_oligo_combined(
         ax_melt.legend(fontsize=8, loc="upper left")
 
     fig.tight_layout(rect=[0, 0, 1, 0.95])
-    return save_dual(fig, png_dir, svg_dir, base_name, oligo)
+    return save_dual(fig, png_dir, svg_dir, base_name, safe_filename_part(oligo))
