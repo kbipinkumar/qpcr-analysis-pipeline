@@ -1,7 +1,8 @@
 """Dual PNG (240 DPI) and Inkscape-editable SVG (svg.fonttype = 'none') plotting."""
 
+import math
 from pathlib import Path
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 import matplotlib
 matplotlib.use("Agg")
@@ -33,6 +34,30 @@ def save_dual(fig, png_dir: Path, svg_dir: Path, base_name: str, stem: str) -> P
     return png_path
 
 
+def _cq_comparison_grid(n_oligos: int, max_temps: int) -> Tuple[int, int, float, float]:
+    """Choose (nrows, ncols, fig_w, fig_h) matching 16:9 slide aspect (~2.19) for any oligo count."""
+    if n_oligos <= 3 or (n_oligos == 4 and max_temps >= 3):
+        return 1, n_oligos, max(10.5, 4.0 * n_oligos), 4.6
+
+    target_aspect = 12.23 / 5.58
+    sub_w = max(2.8, min(4.0, 1.7 + 1.0 * max(1, max_temps)))
+    sub_h = 3.0
+    overhead_h = 1.1
+
+    best: Optional[Tuple[float, int, int, int, float, float]] = None
+    for ncols in range(2, min(n_oligos, 6) + 1):
+        nrows = math.ceil(n_oligos / ncols)
+        fig_w = max(10.5, ncols * sub_w)
+        fig_h = max(4.6, nrows * sub_h + overhead_h)
+        empty = nrows * ncols - n_oligos
+        score = abs((fig_w / fig_h) - target_aspect) + 1.5 * (empty / (nrows * ncols))
+        cand = (score, empty, nrows, ncols, fig_w, fig_h)
+        if best is None or cand < best:
+            best = cand
+    assert best is not None
+    return best[2], best[3], best[4], best[5]
+
+
 def plot_cq_comparison(
     summary_df: pd.DataFrame,
     png_dir: Path,
@@ -45,9 +70,14 @@ def plot_cq_comparison(
     oligos = list(dict.fromkeys(summary_df["Oligo_Combination"]))
     samples = list(dict.fromkeys(summary_df["Template"]))
     n_oligos = max(1, len(oligos))
+    max_temps = max(
+        (summary_df[summary_df["Oligo_Combination"] == o]["Annealing_Temp_C"].nunique(dropna=False) for o in oligos),
+        default=1,
+    )
+    nrows, ncols, fig_w, fig_h = _cq_comparison_grid(n_oligos, max_temps)
 
-    fig, axes = plt.subplots(1, n_oligos, figsize=(max(10.5, 4.0 * n_oligos), 4.6), sharey=True, squeeze=False)
-    axes_1d = axes[0]
+    fig, axes = plt.subplots(nrows, ncols, figsize=(fig_w, fig_h), sharey=True, squeeze=False)
+    axes_flat = axes.ravel()
     is_gradient = summary_df["Annealing_Temp_C"].dropna().nunique() > 1
     prefix = "Gradient qPCR" if is_gradient else "qPCR"
     fig.suptitle(
@@ -58,7 +88,7 @@ def plot_cq_comparison(
     n_s = max(1, len(samples))
     width = min(0.36, 0.72 / n_s)
 
-    for ax, oligo in zip(axes_1d, oligos):
+    for ax, oligo in zip(axes_flat, oligos):
         sub = summary_df[summary_df["Oligo_Combination"] == oligo].sort_values("Annealing_Temp_C")
         temps = unique_temps_sorted(sub["Annealing_Temp_C"])
         x = np.arange(len(temps))
@@ -99,14 +129,19 @@ def plot_cq_comparison(
         ax.set_ylim(0, max(52.0, thresholds.undetermined_cq + 7.0))
         ax.grid(axis="y", linestyle=":", alpha=0.5)
 
-    axes_1d[0].set_ylabel("Mean Cq (cycles)", fontsize=10, fontweight="bold")
-    handles, labels = axes_1d[0].get_legend_handles_labels()
+    for ax in axes_flat[n_oligos:]:
+        ax.set_visible(False)
+    for r_idx in range(nrows):
+        axes[r_idx, 0].set_ylabel("Mean Cq (cycles)", fontsize=10, fontweight="bold")
+    handles, labels = axes_flat[0].get_legend_handles_labels()
+    leg_y = 0.89 if nrows == 1 else max(0.86, 1.0 - 0.60 / fig_h)
+    top_rect = 0.83 if nrows == 1 else max(0.80, 1.0 - 1.10 / fig_h)
     fig.legend(
         handles, labels,
-        loc="upper center", bbox_to_anchor=(0.5, 0.89),
+        loc="upper center", bbox_to_anchor=(0.5, leg_y),
         ncol=min(4, max(1, len(samples))), frameon=True, fontsize=9.5,
     )
-    fig.tight_layout(rect=[0, 0, 1, 0.83])
+    fig.tight_layout(rect=[0, 0, 1, top_rect])
     return save_dual(fig, png_dir, svg_dir, base_name, "Cq_Comparison")
 
 

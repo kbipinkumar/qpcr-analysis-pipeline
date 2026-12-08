@@ -69,3 +69,33 @@ def test_no_backslashes_inside_fstring_expressions_for_py310_compat():
                         assert "\\" not in seg, (
                             f"{path}:{val.lineno}: backslash in f-string expression breaks Python 3.10/3.11: {seg!r}"
                         )
+
+
+def test_cq_comparison_grid_scales_to_2d_for_many_oligos(tmp_path):
+    import pandas as pd
+    from PIL import Image
+    from qpcr_pipeline.plotting import _cq_comparison_grid, get_sample_color_map, plot_cq_comparison
+
+    assert _cq_comparison_grid(2, 1)[:2] == (1, 2)
+    assert _cq_comparison_grid(6, 1)[:2] == (2, 3)
+    assert _cq_comparison_grid(10, 1)[:2] == (2, 5)
+
+    rows = []
+    for i in range(10):
+        for tmpl, cq in [("NTC", float("nan")), ("PC", 18.0 + i * 0.2)]:
+            rows.append({
+                "Oligo_Combination": f"Oligo_{i+1}",
+                "Annealing_Temp_C": 60.0,
+                "Template": tmpl,
+                "Mean_Cq_Adj": 45.0 if tmpl == "NTC" else cq,
+                "SD_Cq": 0.2,
+                "Mean_Cq": cq,
+            })
+    summary_df = pd.DataFrame(rows)
+    png_dir, svg_dir = tmp_path / "png", tmp_path / "svg"
+    png_dir.mkdir(); svg_dir.mkdir()
+    out_png = plot_cq_comparison(summary_df, png_dir, svg_dir, "Test", get_sample_color_map(["NTC", "PC"]))
+    with Image.open(out_png) as im:
+        w, h = im.size
+    # 2x5 layout should have aspect ratio near ~2.0, not >5.0 (single-row squished)
+    assert 1.4 <= (w / h) <= 2.6
