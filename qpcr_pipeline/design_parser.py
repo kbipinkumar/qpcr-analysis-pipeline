@@ -219,50 +219,114 @@ def parse_xlsx_recipe(xlsx_path: Optional[Path]) -> Tuple[List[str], List[List[s
             return [], [], ""
 
         # Locate numeric mix columns to the right of comp_col
-        mix_cols = []
+        candidate_mix_cols = []
         for c in range(comp_col + 1, ws.max_column):
             num_count = sum(
                 1 for _, v in raw_rows
                 if c < len(v) and isinstance(v[c], (int, float))
             )
             if num_count >= 3:
-                mix_cols.append(c)
+                candidate_mix_cols.append(c)
 
-        if not mix_cols:
+        if not candidate_mix_cols:
             logger.warning("setup recipe omitted: could not locate component table in %s", xlsx_path)
+            return [], [], ""
+
+        # --- Identify Total Row and Target Volume ---
+        total_row_index = -1
+        for r_idx, v in enumerate(raw_rows):
+            comp = v[comp_col] if comp_col < len(v) else None
+            if isinstance(comp, str) and "total" in comp.lower():
+                total_row_index = r_idx
+                # The total volume is typically in the next column if it's the component row
+                # or in the cell adjacent to the component name if the table structure is consistent.
+                # We will rely on the row value at the first numeric column (which should be the volume)
+                if candidate_mix_cols:
+                    total_vol = raw_rows[r_idx][candidate_mix_cols[0]]
+                break
+        
+        if total_row_index == -1:
+            logger.warning("setup recipe omitted: Total row not found in %s", xlsx_path)
+            return [], [], ""
+
+        # --- Filter Mix Columns (Requirement 2) ---
+        
+        # Keep a mix_col if:
+        # 1. It has a non-empty header label (from raw_rows[:4])
+        # 2. OR it has a valid numeric value on the Total row matching total_vol
+        
+        def is_valid_mixer(c):
+            # Check header condition (first 4 rows)
+            header_parts = []
+            for r_idx in range(min(4, len(raw_rows))):
+                _, v = raw_rows[r_idx]
+                if c < len(v) and v[c] is not None and not isinstance(v[c], (int, float)):
+                    header_parts.append(str(v[c]).strip())
+            
+            if header_parts:
+                return True
+
+            # Check Total row condition
+            total_val = raw_rows[total_row_index][c] if total_row_index < len(raw_rows) and c < len(raw_rows[total_row_index]) else None
+            if isinstance(total_val, (int, float)):
+                # Check if the numeric value matches the target volume (must be string/float comparison)
+                try:
+                    return float(total_val) == float(total_vol)
+                except (ValueError, TypeError):
+                    pass
+            return False
+
+        final_mix_cols = [c for c in candidate_mix_cols if is_valid_mixer(c)]
+        
+        if not final_mix_cols:
+            logger.warning("setup recipe omitted: no valid mix columns found in %s", xlsx_path)
             return [], [], ""
 
         # Build column headers from rows above component list
         headers = ["Component"]
-        for idx, c in enumerate(mix_cols, start=1):
+        for idx, c in enumerate(final_mix_cols, start=1):
             parts = []
             for r_idx, v in raw_rows[:4]:
                 if c < len(v) and v[c] is not None and not isinstance(v[c], (int, float)):
                     parts.append(str(v[c]).strip())
             label = "-".join(parts) if parts else f"Mix {idx}"
             headers.append(f"{idx}: {label} (µL)")
-
-        # Build recipe rows
+        
+        # Build recipe rows (Requirement 1 implemented here)
         recipe_rows: List[List[str]] = []
-        total_vol = ""
+        stop_after_total = False
         for _, v in raw_rows:
             comp = v[comp_col] if comp_col < len(v) else None
             if not isinstance(comp, str) or not comp.strip():
                 continue
             comp_str = comp.strip()
+
+            # Requirement 1: Stop scanning rows after the first 'Total' row is processed
+            if stop_after_total:
+                continue
+            
             row_vals = [comp_str]
             has_any = False
-            for c in mix_cols:
+            for c in final_mix_cols:
                 val = v[c] if c < len(v) else None
                 if isinstance(val, (int, float)):
                     has_any = True
                     row_vals.append(f"{round(float(val), 2):g}")
                 else:
                     row_vals.append("—")
+            
             if has_any:
                 if "total" in comp_str.lower():
-                    total_vol = row_vals[1]
-                recipe_rows.append(row_vals)
+                    # If we found the total row, record the volume and set the stop flag
+                    stop_after_total = True
+                    # Ensure we still capture the total row itself
+                    row_vals[0] = "Total" # Ensure component name is clean
+                    recipe_rows.append(row_vals)
+                else:
+                    # Append non-total rows
+                    recipe_rows.append(row_vals)
+        
+        return headers, recipe_rows, total_vol
 
         return headers, recipe_rows, total_vol
     finally:
