@@ -219,50 +219,80 @@ def parse_xlsx_recipe(xlsx_path: Optional[Path]) -> Tuple[List[str], List[List[s
             return [], [], ""
 
         # Locate numeric mix columns to the right of comp_col
-        mix_cols = []
+        candidate_mix_cols = []
         for c in range(comp_col + 1, ws.max_column):
             num_count = sum(
                 1 for _, v in raw_rows
                 if c < len(v) and isinstance(v[c], (int, float))
             )
             if num_count >= 3:
-                mix_cols.append(c)
+                candidate_mix_cols.append(c)
 
-        if not mix_cols:
+        if not candidate_mix_cols:
             logger.warning("setup recipe omitted: could not locate component table in %s", xlsx_path)
+            return [], [], ""
+
+        # Identify Total row and target volume (if present)
+        total_row_index = -1
+        total_vol_num: Optional[float] = None
+        for r_idx, (_, vals) in enumerate(raw_rows):
+            comp = vals[comp_col] if comp_col < len(vals) else None
+            if isinstance(comp, str) and "total" in comp.lower():
+                total_row_index = r_idx
+                first_col = candidate_mix_cols[0]
+                raw_tv = vals[first_col] if first_col < len(vals) else None
+                if isinstance(raw_tv, (int, float)) and not isinstance(raw_tv, bool):
+                    total_vol_num = float(raw_tv)
+                break
+
+        def _is_valid_mix_col(c: int) -> bool:
+            for _, vals in raw_rows[:4]:
+                if c < len(vals) and vals[c] is not None and not isinstance(vals[c], (int, float)):
+                    return True
+            if total_row_index != -1 and total_vol_num is not None:
+                t_vals = raw_rows[total_row_index][1]
+                t_val = t_vals[c] if c < len(t_vals) else None
+                if isinstance(t_val, (int, float)) and not isinstance(t_val, bool):
+                    return float(t_val) == total_vol_num
+            return False
+
+        final_mix_cols = [c for c in candidate_mix_cols if _is_valid_mix_col(c)]
+        if not final_mix_cols:
+            logger.warning("setup recipe omitted: no valid mix columns found in %s", xlsx_path)
             return [], [], ""
 
         # Build column headers from rows above component list
         headers = ["Component"]
-        for idx, c in enumerate(mix_cols, start=1):
+        for idx, c in enumerate(final_mix_cols, start=1):
             parts = []
-            for r_idx, v in raw_rows[:4]:
-                if c < len(v) and v[c] is not None and not isinstance(v[c], (int, float)):
-                    parts.append(str(v[c]).strip())
+            for _, vals in raw_rows[:4]:
+                if c < len(vals) and vals[c] is not None and not isinstance(vals[c], (int, float)):
+                    parts.append(str(vals[c]).strip())
             label = "-".join(parts) if parts else f"Mix {idx}"
             headers.append(f"{idx}: {label} (µL)")
 
-        # Build recipe rows
+        # Build recipe rows, stopping after the first Total row
         recipe_rows: List[List[str]] = []
         total_vol = ""
-        for _, v in raw_rows:
-            comp = v[comp_col] if comp_col < len(v) else None
+        for _, vals in raw_rows:
+            comp = vals[comp_col] if comp_col < len(vals) else None
             if not isinstance(comp, str) or not comp.strip():
                 continue
             comp_str = comp.strip()
             row_vals = [comp_str]
             has_any = False
-            for c in mix_cols:
-                val = v[c] if c < len(v) else None
-                if isinstance(val, (int, float)):
+            for c in final_mix_cols:
+                val = vals[c] if c < len(vals) else None
+                if isinstance(val, (int, float)) and not isinstance(val, bool):
                     has_any = True
                     row_vals.append(f"{round(float(val), 2):g}")
                 else:
                     row_vals.append("—")
             if has_any:
+                recipe_rows.append(row_vals)
                 if "total" in comp_str.lower():
                     total_vol = row_vals[1]
-                recipe_rows.append(row_vals)
+                    break
 
         return headers, recipe_rows, total_vol
     finally:
