@@ -287,8 +287,9 @@ def parse_xlsx_recipe(xlsx_path: Optional[Path]) -> Tuple[List[str], List[List[s
         for idx, c in enumerate(final_mix_cols, start=1):
             parts = []
             for r_idx, v in raw_rows[:4]:
-                if c < len(v) and v[c] is not None and not isinstance(v[c], (int, float)):
-                    parts.append(str(v[c]).strip())
+                vals = v[1]
+                if c < len(vals) and vals[c] is not None and not isinstance(vals[c], (int, float)):
+                    parts.append(str(vals[c]).strip())
             label = "-".join(parts) if parts else f"Mix {idx}"
             headers.append(f"{idx}: {label} (µL)")
         
@@ -296,7 +297,8 @@ def parse_xlsx_recipe(xlsx_path: Optional[Path]) -> Tuple[List[str], List[List[s
         recipe_rows: List[List[str]] = []
         stop_after_total = False
         for _, v in raw_rows:
-            comp = v[comp_col] if comp_col < len(v) else None
+            vals = v[1]
+            comp = vals[comp_col] if comp_col < len(vals) else None
             if not isinstance(comp, str) or not comp.strip():
                 continue
             comp_str = comp.strip()
@@ -308,7 +310,7 @@ def parse_xlsx_recipe(xlsx_path: Optional[Path]) -> Tuple[List[str], List[List[s
             row_vals = [comp_str]
             has_any = False
             for c in final_mix_cols:
-                val = v[c] if c < len(v) else None
+                val = vals[c] if c < len(vals) else None
                 if isinstance(val, (int, float)):
                     has_any = True
                     row_vals.append(f"{round(float(val), 2):g}")
@@ -325,6 +327,9 @@ def parse_xlsx_recipe(xlsx_path: Optional[Path]) -> Tuple[List[str], List[List[s
                 else:
                     # Append non-total rows
                     recipe_rows.append(row_vals)
+
+        return headers, recipe_rows, total_vol
+
         
         return headers, recipe_rows, total_vol
 
