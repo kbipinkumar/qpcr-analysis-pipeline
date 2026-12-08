@@ -223,3 +223,81 @@ def test_rdml_blank_canary_and_sentinel_propagation(tmp_path):
     assert meta_s["software"] == "SENTINEL-SW 1.0"
     assert meta_s["bg_method"] == "SENTINEL-BG"
     assert meta_s["cq_method"] == "SENTINEL-CQ"
+
+
+def test_rdml_multi_run_cfx_channels_sparse_data_and_single_md_temp(tmp_path, monkeypatch):
+    from qpcr_pipeline import cli
+    import pandas as pd
+
+    sybr_targets = ["Target1", "Target2"]
+    fam_targets = ["Target3", "Target4", "Target5", "Target6", "Target7", "Target8"]
+    all_targets = sybr_targets + fam_targets
+    samples = ["Sample1", "Sample2"]
+
+    # Build 48 wells: 8 targets x 2 samples x 3 replicates
+    sybr_reacts = []
+    fam_reacts = []
+    rid = 1
+    for t in all_targets:
+        for s in samples:
+            for _rep in range(3):
+                if t in sybr_targets:
+                    sybr_reacts.append(
+                        f'<react id="{rid}"><sample id="{s}"/><data><tar id="{t}"/><cq>20.5</cq>'
+                        '<adp><cyc>1</cyc><fluor>100</fluor></adp><adp><cyc>2</cyc><fluor>200</fluor></adp>'
+                        '<mdp><tmp>75</tmp><fluor>500</fluor></mdp><mdp><tmp>82</tmp><fluor>100</fluor></mdp></data></react>'
+                    )
+                    # Sparse / empty <data> in FAM run for SYBR well (missing <tar> and empty <data>)
+                    fam_reacts.append(f'<react id="{rid}"><sample id="{s}"/><data/></react>')
+                else:
+                    fam_reacts.append(
+                        f'<react id="{rid}"><sample id="{s}"/><data><tar id="{t}"/><cq>22.1</cq>'
+                        '<adp><cyc>1</cyc><fluor>100</fluor></adp><adp><cyc>2</cyc><fluor>250</fluor></adp>'
+                        '<mdp><tmp>75</tmp><fluor>500</fluor></mdp><mdp><tmp>82</tmp><fluor>100</fluor></mdp></data></react>'
+                    )
+                    sybr_reacts.append(f'<react id="{rid}"><sample id="{s}"/><data><tar id="{t}"/></data></react>')
+                rid += 1
+
+    xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<rdml xmlns="http://www.rdml.org" version="1.1">'
+        '<dye id="SYBR"/><dye id="FAM"/>'
+        + "".join(f'<sample id="{s}"><type>unkn</type></sample>' for s in samples)
+        + "".join(f'<target id="{t}"><dyeId/></target>' for t in all_targets)
+        + '<thermalCyclingConditions id="P1"><step><temperature><temperature>95</temperature><duration>10</duration></temperature></step></thermalCyclingConditions>'
+        + '<experiment id="MultiRunExp">'
+        + '<run id="Amp Step 3_SYBR"><pcrFormat><rows>16</rows><columns>24</columns></pcrFormat>'
+        + "".join(sybr_reacts)
+        + '</run>'
+        + '<run id="Amp Step 3_FAM"><pcrFormat><rows>16</rows><columns>24</columns></pcrFormat>'
+        + "".join(fam_reacts)
+        + '</run>'
+        + '<run id="Melt Curve"><pcrFormat><rows>16</rows><columns>24</columns></pcrFormat></run>'
+        + '</experiment></rdml>'
+    )
+    stem = "15-01-2026 - MultiRun"
+    rdml_path = _write_rdml(tmp_path / f"{stem}.rdml", xml)
+    md_path = tmp_path / f"{stem}.md"
+    md_path.write_text("# MultiRun\n\n### Annealing Temperatures Tested\n\n- 60 °C\n", encoding="utf-8")
+
+    monkeypatch.setattr("sys.argv", ["qpcr-analyze", str(rdml_path), "--stage", "all"])
+    cli.main()
+
+    out_dir = cli.output_dir_for(rdml_path)
+    df_wells = pd.read_csv(out_dir / "csv" / f"{stem}.csv", keep_default_na=False)
+    assert len(df_wells) == 48
+    assert set(df_wells["Oligo_Combination"]) == set(all_targets)
+    assert set(df_wells["Template"]) == set(samples)
+    assert (df_wells["Annealing_Temp_C"] == 60.0).all()
+
+    fluor_by_target = df_wells.groupby("Oligo_Combination")["Fluor"].unique().to_dict()
+    for t in sybr_targets:
+        assert list(fluor_by_target[t]) == ["SYBR"]
+    for t in fam_targets:
+        assert list(fluor_by_target[t]) == ["FAM"]
+
+    meta_json = json.loads((out_dir / "csv" / f"{stem}_metadata.json").read_text(encoding="utf-8"))
+    assert meta_json["run_id"] == "Amp Step 3_SYBR, Amp Step 3_FAM"
+    assert (out_dir / "pptx" / f"{stem}.pptx").is_file()
+    assert (out_dir / "markdown" / f"{stem}.md").is_file()
+    assert (out_dir / "latex" / f"{stem}.tex").is_file()
