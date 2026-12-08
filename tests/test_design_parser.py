@@ -299,3 +299,33 @@ def test_gradient_label_only_when_multiple_annealing_temps(tmp_path, monkeypatch
     assert "Gradient qPCR Cq Comparison" in svg2
     assert "Gradient qPCR Analysis Summary" in tex2
     assert "Gradient qPCR Analysis" in s2_text
+
+
+def test_parse_xlsx_recipe_stops_at_total_and_filters_extra_columns(tmp_path):
+    import openpyxl
+    from qpcr_pipeline.design_parser import parse_xlsx_recipe
+
+    xlsx_path = tmp_path / "setup.xlsx"
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    # Header row + 5 component rows + Total row + trailing extra table + extra numeric-only column without header or matching Total
+    rows = [
+        ["Component", "Mix A", "Mix B", None],
+        ["Buffer", 2.0, 2.0, 99.0],
+        ["Primer F", 0.4, 0.4, 98.0],
+        ["Primer R", 0.4, 0.4, 97.0],
+        ["Polymerase", 0.2, 0.2, 96.0],
+        ["Water", 7.0, 7.0, 95.0],
+        ["Total Volume", 10.0, 10.0, 500.0],
+        ["Trailing Note Row", 1.0, 2.0, 3.0],
+    ]
+    for r in rows:
+        ws.append(r)
+    wb.save(xlsx_path)
+
+    headers, recipe_rows, total_vol = parse_xlsx_recipe(xlsx_path)
+    assert headers == ["Component", "1: Mix A (µL)", "2: Mix B (µL)"]
+    assert total_vol == "10"
+    assert isinstance(total_vol, str)
+    assert recipe_rows[-1][0] == "Total Volume"
+    assert all(r[0] != "Trailing Note Row" for r in recipe_rows)
