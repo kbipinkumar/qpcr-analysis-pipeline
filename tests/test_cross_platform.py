@@ -10,10 +10,10 @@ from qpcr_pipeline.io_utils import safe_filename_part
 
 
 def test_safe_filename_part_sanitizes_reserved_chars():
-    assert safe_filename_part("FP3/FRP2:404*") == "FP3_FRP2_404_"
+    assert safe_filename_part("PrimerB/PrimerA:404*") == "PrimerB_PrimerA_404_"
     assert safe_filename_part('a<b>c"d|e?f.') == "a_b_c_d_e_f"
     assert safe_filename_part("...") == "unnamed"
-    assert safe_filename_part("FP3FAMdT-FRP2 (T5)") == "FP3FAMdT-FRP2 (T5)"
+    assert safe_filename_part("PrimerB-F1-PrimerA (T5)") == "PrimerB-F1-PrimerA (T5)"
 
 
 def test_auto_discover_case_insensitive_extension(tmp_path):

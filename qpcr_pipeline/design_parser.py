@@ -188,6 +188,20 @@ def parse_md_design(md_path: Optional[Path]) -> Dict:
     return info
 
 
+def _is_total_row_label(label: object) -> bool:
+    """Return True for summary total-volume labels, excluding component names like 'Total RNA input'."""
+    if not isinstance(label, str):
+        return False
+    s = re.sub(r"\s+", " ", label.strip())
+    return bool(
+        re.fullmatch(
+            r"(?:(?:rxn|reaction)\s+)?total(?:\s+(?:rxn|reaction))?(?:\s+vol(?:ume)?\.?)?(?:\s*\([^)]*\))?:?",
+            s,
+            re.IGNORECASE,
+        )
+    )
+
+
 def parse_xlsx_recipe(xlsx_path: Optional[Path]) -> Tuple[List[str], List[List[str]], str]:
     """Extract per-reaction setup recipe from Sheet1 of companion .xlsx."""
     if not xlsx_path or not xlsx_path.exists():
@@ -232,23 +246,33 @@ def parse_xlsx_recipe(xlsx_path: Optional[Path]) -> Tuple[List[str], List[List[s
             logger.warning("setup recipe omitted: could not locate component table in %s", xlsx_path)
             return [], [], ""
 
-        # Identify Total row and target volume (if present)
+        def _has_non_numeric_header(c: int) -> bool:
+            return any(
+                c < len(vals) and vals[c] is not None and not isinstance(vals[c], (int, float))
+                for _, vals in raw_rows[:4]
+            )
+
+        headered_cols = [c for c in candidate_mix_cols if _has_non_numeric_header(c)]
+        ref_cols = headered_cols or candidate_mix_cols
+
+        # Identify Total row and target volume from trusted (headered) columns first
         total_row_index = -1
         total_vol_num: Optional[float] = None
         for r_idx, (_, vals) in enumerate(raw_rows):
             comp = vals[comp_col] if comp_col < len(vals) else None
-            if isinstance(comp, str) and "total" in comp.lower():
+            if _is_total_row_label(comp):
                 total_row_index = r_idx
-                first_col = candidate_mix_cols[0]
-                raw_tv = vals[first_col] if first_col < len(vals) else None
-                if isinstance(raw_tv, (int, float)) and not isinstance(raw_tv, bool):
-                    total_vol_num = float(raw_tv)
+                for c in ref_cols:
+                    raw_tv = vals[c] if c < len(vals) else None
+                    if isinstance(raw_tv, (int, float)) and not isinstance(raw_tv, bool):
+                        total_vol_num = float(raw_tv)
+                        break
                 break
 
         def _is_valid_mix_col(c: int) -> bool:
-            for _, vals in raw_rows[:4]:
-                if c < len(vals) and vals[c] is not None and not isinstance(vals[c], (int, float)):
-                    return True
+            # Require either a non-numeric header in upper rows or a matching Total volume
+            if _has_non_numeric_header(c):
+                return True
             if total_row_index != -1 and total_vol_num is not None:
                 t_vals = raw_rows[total_row_index][1]
                 t_val = t_vals[c] if c < len(t_vals) else None
@@ -290,7 +314,7 @@ def parse_xlsx_recipe(xlsx_path: Optional[Path]) -> Tuple[List[str], List[List[s
                     row_vals.append("—")
             if has_any:
                 recipe_rows.append(row_vals)
-                if "total" in comp_str.lower():
+                if _is_total_row_label(comp_str):
                     total_vol = row_vals[1]
                     break
 
