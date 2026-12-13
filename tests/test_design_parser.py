@@ -381,3 +381,30 @@ def test_parse_xlsx_recipe_total_rna_input_does_not_stop_collection(tmp_path):
     assert headers == ["Component", "1: Mix A (µL)", "2: Mix B (µL)"]
     assert total_vol == "10"
     assert [r[0] for r in recipe_rows] == ["Buffer", "Primer F", "Primer R", "Total RNA input", "Water", "Total Volume"]
+
+
+def test_parse_xlsx_recipe_accepts_bracketed_unit_total_label(tmp_path):
+    import openpyxl
+    from qpcr_pipeline.design_parser import parse_xlsx_recipe
+
+    xlsx_path = tmp_path / "setup_bracket_total.xlsx"
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    rows = [
+        ["Component", "Mix A", "Mix B"],
+        ["Buffer", 2.0, 2.0],
+        ["Primer F", 0.4, 0.4],
+        ["Primer R", 0.4, 0.4],
+        ["Total RNA input", 1.0, 1.0],
+        ["Water", 6.2, 6.2],
+        ["Total Volume [µL]", 10.0, 10.0],
+        ["Trailing Note", 99.0, 99.0],
+    ]
+    for r in rows:
+        ws.append(r)
+    wb.save(xlsx_path)
+
+    headers, recipe_rows, total_vol = parse_xlsx_recipe(xlsx_path)
+    assert headers == ["Component", "1: Mix A (µL)", "2: Mix B (µL)"]
+    assert total_vol == "10"
+    assert [r[0] for r in recipe_rows] == ["Buffer", "Primer F", "Primer R", "Total RNA input", "Water", "Total Volume [µL]"]

@@ -195,7 +195,7 @@ def _is_total_row_label(label: object) -> bool:
     s = re.sub(r"\s+", " ", label.strip())
     return bool(
         re.fullmatch(
-            r"(?:(?:rxn|reaction)\s+)?total(?:\s+(?:rxn|reaction))?(?:\s+vol(?:ume)?\.?)?(?:\s*\([^)]*\))?:?",
+            r"(?:(?:rxn|reaction)\s+)?total(?:\s+(?:rxn|reaction))?(?:\s+vol(?:ume)?\.?)?(?:\s*(?:\([^)]*\)|\[[^\]]*\]))?:?",
             s,
             re.IGNORECASE,
         )
