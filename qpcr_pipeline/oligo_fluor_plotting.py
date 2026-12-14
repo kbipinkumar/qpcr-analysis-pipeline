@@ -52,26 +52,33 @@ def plot_grouped_stages(
     axes_flat = axes.ravel()
     fig.suptitle(title, fontsize=12.5, fontweight="bold", y=0.98)
 
-    n_s = max(1, len(samples))
+    series_df = summary_df[["Sample_Name", "Dye"]].drop_duplicates()
+    series_keys = [(str(r["Sample_Name"]), str(r["Dye"])) for _, r in series_df.iterrows()]
+    dyes_per_sample: Dict[str, int] = {}
+    for _sn, _dy in series_keys:
+        dyes_per_sample[_sn] = dyes_per_sample.get(_sn, 0) + 1
+
+    n_s = max(1, len(series_keys))
     width = min(0.22, 0.78 / n_s)
     x = np.arange(len(targets))
 
     for ax, (_, rk) in zip(axes_flat, reads.iterrows()):
         sub_r = summary_df[summary_df["Read_Index"] == int(rk["Read_Index"])]
-        for s_idx, sample in enumerate(samples):
+        for s_idx, (sample, dye) in enumerate(series_keys):
             offset = (s_idx - (n_s - 1) / 2.0) * width
             xs_plot, means, sds = [], [], []
             for t_idx, tgt in enumerate(targets):
-                row = sub_r[(sub_r["Target"] == tgt) & (sub_r["Sample_Name"] == sample)]
+                row = sub_r[(sub_r["Target"] == tgt) & (sub_r["Sample_Name"] == sample) & (sub_r["Dye"] == dye)]
                 if len(row) and pd.notna(row["Mean"].iloc[0]):
                     xs_plot.append(x[t_idx] + offset)
                     means.append(float(row["Mean"].iloc[0]))
                     sds.append(0.0 if pd.isna(row["SD"].iloc[0]) else float(row["SD"].iloc[0]))
-            col = cmap[sample]
+            col = cmap[sample] if dyes_per_sample.get(sample, 1) <= 1 else SAMPLE_PALETTE[s_idx % len(SAMPLE_PALETTE)]
+            lbl_text = cond_labels[sample] if dyes_per_sample.get(sample, 1) <= 1 else f"{cond_labels[sample]} ({dye})"
             if not xs_plot:
-                ax.bar([], [], width, color=col, alpha=0.9, label=cond_labels[sample])
+                ax.bar([], [], width, color=col, alpha=0.9, label=lbl_text)
                 continue
-            bars = ax.bar(xs_plot, means, width, yerr=sds, capsize=2.5, color=col, alpha=0.9, label=cond_labels[sample])
+            bars = ax.bar(xs_plot, means, width, yerr=sds, capsize=2.5, color=col, alpha=0.9, label=lbl_text)
             for rect, mv, sv in zip(bars, means, sds):
                 lbl = f"{mv/1e6:.2f}M" if mv >= 1e6 else (f"{mv/1e3:.0f}k" if mv >= 1e4 else f"{mv:.0f}")
                 ax.text(
@@ -87,7 +94,7 @@ def plot_grouped_stages(
 
     handles, labels = axes_flat[0].get_legend_handles_labels()
     if handles:
-        fig.legend(handles, labels, loc="upper center", bbox_to_anchor=(0.5, 0.91), ncol=min(5, len(samples)), frameon=True, fontsize=8.5)
+        fig.legend(handles, labels, loc="upper center", bbox_to_anchor=(0.5, 0.91), ncol=min(5, len(series_keys)), frameon=True, fontsize=8.5)
     fig.tight_layout(rect=[0, 0, 1, 0.85])
     return save_dual(fig, png_dir, svg_dir, base_name, stem, written_files=written_files)
 
