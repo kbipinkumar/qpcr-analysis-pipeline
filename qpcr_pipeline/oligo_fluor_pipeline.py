@@ -25,6 +25,8 @@ from qpcr_pipeline.oligo_fluor_plotting import (
 from qpcr_pipeline.oligo_fluor_pptx import build_oligo_pptx
 from qpcr_pipeline.oligo_fluor_reports import build_oligo_latex_and_pdf, build_oligo_markdown
 
+logger = logging.getLogger("qpcr_pipeline")
+
 
 def run_oligo_fluorescence(
     in_path: Path,
@@ -56,7 +58,7 @@ def run_oligo_fluorescence(
     meta_json = dirs["csv"] / f"{base_name}_metadata.json"
 
     if not records:
-        logging.warning("Oligo fluorescence archive %s yielded 0 well records; skipping summary, plots, and reports.", in_path.name)
+        logger.warning("Oligo fluorescence archive %s yielded 0 well records; skipping summary, plots, and reports.", in_path.name)
         df_wells = pd.DataFrame()
         atomic_write_text(wells_csv, df_wells.to_csv(index=False))
         written_files.append(wells_csv)
@@ -75,7 +77,7 @@ def run_oligo_fluorescence(
 
     has_assigned_signal = bool((df_wells["Assigned"] & df_wells["Signal"].notna()).any())
     if not has_assigned_signal:
-        logging.warning("All assigned wells in %s have missing/null fluorescence signals; skipping summary, plots, and reports.", in_path.name)
+        logger.warning("All assigned wells in %s have missing/null fluorescence signals; skipping summary, plots, and reports.", in_path.name)
         atomic_write_text(wells_csv, df_wells.to_csv(index=False))
         written_files.append(wells_csv)
         atomic_write_text(meta_json, json.dumps(meta, indent=2))
@@ -87,7 +89,10 @@ def run_oligo_fluorescence(
     has_q = has_any_quencher(df_wells, plate_samples)
 
     summary_primary = summarize_oligo_fluorescence(df_wells, has_quencher=has_q, plate_samples=plate_samples)
-    comp_df = build_cross_stage_comparison(df_wells, summary_primary, has_quencher=has_q, plate_samples=plate_samples)
+    comp_df = build_cross_stage_comparison(
+        df_wells, summary_primary, has_quencher=has_q, plate_samples=plate_samples,
+        reads_meta=meta.get("reads"),
+    )
 
     sum_csv = dirs["csv"] / f"{base_name}_summary.csv"
     comp_csv = dirs["csv"] / f"{base_name}_comparison.csv"
@@ -105,7 +110,7 @@ def run_oligo_fluorescence(
     if has_n3:
         summary_n3 = summarize_oligo_fluorescence(df_wells, has_quencher=has_q, plate_samples=plate_samples, only_selected_n3=True)
         summary_n3["Selected_Wells"] = [
-            ", ".join(selected_map.get((str(r["Target"]), str(r["Sample_Name"])), []))
+            ", ".join(selected_map.get((str(r["Target"]), str(r["Sample_Name"]), str(r["Dye"])), []))
             for _, r in summary_n3.iterrows()
         ]
         n3_csv = dirs["csv"] / f"{base_name}_summary_n3.csv"
