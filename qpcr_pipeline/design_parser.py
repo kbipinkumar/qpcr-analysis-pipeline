@@ -139,6 +139,10 @@ def parse_md_design(md_path: Optional[Path]) -> Dict:
         "md_recipe_rows": [],
         "md_total_vol": "",
         "target_primer_map": {},
+        "fluorescent_oligos": [],
+        "complement_oligos": [],
+        "plate_samples": [],
+        "read_temperatures": [],
     }
     if not md_path or not md_path.exists():
         return info
@@ -184,6 +188,28 @@ def parse_md_design(md_path: Optional[Path]) -> Dict:
     info["md_recipe_cols"] = md_cols
     info["md_recipe_rows"] = md_rows
     info["md_total_vol"] = md_vol
+
+    fo_sec = _extract_section_body(text, r"Fluorescent\s+Oligos")
+    if fo_sec.strip():
+        info["fluorescent_oligos"] = [
+            re.sub(r"^[-*\d.)\s]+", "", ln).strip()
+            for ln in fo_sec.splitlines()
+            if ln.strip().startswith(("-", "*")) or re.match(r"^\d+[.)]\s+", ln.strip())
+        ]
+
+    co_sec = _extract_section_body(text, r"Complement\s+Oligos")
+    co_cols, co_rows = _parse_md_table(co_sec)
+    if co_cols and co_rows:
+        info["complement_oligos"] = [dict(zip(co_cols, r)) for r in co_rows if len(r) == len(co_cols)]
+
+    ps_sec = _extract_section_body(text, r"Plate\s+Samples")
+    ps_cols, ps_rows = _parse_md_table(ps_sec)
+    if ps_cols and ps_rows:
+        info["plate_samples"] = [dict(zip(ps_cols, r)) for r in ps_rows if len(r) == len(ps_cols)]
+
+    rt_sec = _extract_section_body(text, r"Temperatures")
+    if rt_sec.strip():
+        info["read_temperatures"] = [int(t) for t in re.findall(r"(\d{2,3})\s*°?\s*C", rt_sec)]
 
     return info
 
