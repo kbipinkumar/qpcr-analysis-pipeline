@@ -162,9 +162,9 @@ def test_oligo_fluor_v1_xml_fallback(tmp_path):
         '<?xml version="1.0" encoding="UTF-8"?><MulticomponentData>'
         '<TCStageFlags>[3]</TCStageFlags><SampleTemperatures>25.0</SampleTemperatures>'
         '<DyeData WellIndex="0"><DyeList>[FAM, ROX]</DyeList></DyeData>'
-        '<SignalData WellIndex="0"><ChannelData>[[100000.0], [10000.0]]</ChannelData></SignalData>'
+        '<SignalData WellIndex="0"><ChannelData>[100000.0]</ChannelData><ChannelData>[10000.0]</ChannelData></SignalData>'
         '<DyeData WellIndex="1"><DyeList>[FAM, ROX]</DyeList></DyeData>'
-        '<SignalData WellIndex="1"><ChannelData>[[300000.0], [10000.0]]</ChannelData></SignalData>'
+        '<SignalData WellIndex="1"><ChannelData>[300000.0]</ChannelData><ChannelData>[10000.0]</ChannelData></SignalData>'
         '</MulticomponentData>'
     )
     with zipfile.ZipFile(eds, "w") as zf:
@@ -175,6 +175,8 @@ def test_oligo_fluor_v1_xml_fallback(tmp_path):
     assert is_oligo_fluorescence_eds(eds) is True
     meta, records = parse_oligo_fluor_eds(eds)
     assert meta["total_timepoints"] == 1
+    assert meta["reads"][0]["stage_type"] is None
+    assert meta["_sources"]["reads_stage_type"] == "not_recorded"
     assert len(records) == 2
     assert records[0]["Signal"] == 100000.0
     assert records[1]["Signal"] == 300000.0
@@ -216,7 +218,7 @@ def test_n3_selection_requires_complete_reads_and_same_temp_keys():
     df = assign_plate_qc(pd.DataFrame(records))
     df, selected_map, has_n3 = select_best_n3(df)
     assert has_n3 is True
-    assert selected_map[("P1", "Oligo")] == ["A2", "A3", "A4"]
+    assert selected_map[("P1", "Oligo", "FAM")] == ["A2", "A3", "A4"]
     summary = summarize_oligo_fluorescence(df, has_quencher=False)
     comp = build_cross_stage_comparison(df, summary, has_quencher=False)
     assert "r0_Mean" in comp.columns and "r1_Mean" in comp.columns
@@ -329,3 +331,72 @@ def test_oligo_fluor_all_null_signals_handled_cleanly(tmp_path, monkeypatch):
     out_dir = cli.output_dir_for(eds)
     assert (out_dir / "csv" / "14-12-2026 - NullSig.csv").is_file()
     assert (out_dir / "csv" / "14-12-2026 - NullSig_metadata.json").is_file()
+
+
+def test_multi_dye_separation_across_n3_comparison_and_plots(tmp_path):
+    records = []
+    for dye, base_sig in (("FAM", 1000.0), ("VIC", 2000.0)):
+        for i, w in enumerate(["A1", "A2", "A3", "A4"]):
+            for ri in (0, 1):
+                records.append({
+                    "Well": f"{w}_{dye}", "Row": "A", "Col": i + 1, "Target": "P1", "Dye": dye,
+                    "Sample_Name": "Oligo", "Read_Index": ri, "Read_Label": f"Read {ri + 1}",
+                    "Read_Short": f"R{ri + 1}", "Temp_C": 25.0, "Signal": base_sig + i * 10.0 + ri * 100.0,
+                    "ROX_Signal": 100.0, "Bubble_Found": False, "Assigned": True,
+                })
+    df = assign_plate_qc(pd.DataFrame(records))
+    df, selected_map, has_n3 = select_best_n3(df)
+    assert has_n3 is True
+    assert ("P1", "Oligo", "FAM") in selected_map
+    assert ("P1", "Oligo", "VIC") in selected_map
+
+    summary = summarize_oligo_fluorescence(df, has_quencher=False)
+    comp = build_cross_stage_comparison(df, summary, has_quencher=False)
+    assert set(comp["Dye"]) == {"FAM", "VIC"}
+    assert len(comp) == 2
+
+    from qpcr_pipeline.oligo_fluor_plotting import plot_grouped_stages
+    plot_grouped_stages(summary, tmp_path, tmp_path, "multi", "Primary", "Multi-Dye")
+    svg_txt = (tmp_path / "multi - Primary.svg").read_text(encoding="utf-8")
+    assert "(FAM)" in svg_txt and "(VIC)" in svg_txt
+
+
+def test_cross_stage_comparison_preserves_missing_pre_and_mid_reads():
+    # Pre-read (ri=0) is missing for CompA; mid-read (ri=1) has all-NaN signals across all rows
+    reads_meta = [
+        {"read_index": 0, "label": "Read 1", "short_label": "R1"},
+        {"read_index": 1, "label": "Read 2", "short_label": "R2"},
+        {"read_index": 2, "label": "Read 3", "short_label": "R3"},
+    ]
+    records = [
+        {"Well": "A1", "Row": "A", "Col": 1, "Target": "P1", "Dye": "FAM", "Sample_Name": "Oligo",
+         "Read_Index": 0, "Read_Label": "Read 1", "Read_Short": "R1", "Temp_C": 25.0, "Signal": 100.0, "ROX_Signal": 10.0, "Bubble_Found": False, "Assigned": True},
+        {"Well": "A1", "Row": "A", "Col": 1, "Target": "P1", "Dye": "FAM", "Sample_Name": "Oligo",
+         "Read_Index": 2, "Read_Label": "Read 3", "Read_Short": "R3", "Temp_C": 25.0, "Signal": 200.0, "ROX_Signal": 10.0, "Bubble_Found": False, "Assigned": True},
+        {"Well": "A2", "Row": "A", "Col": 2, "Target": "P1", "Dye": "FAM", "Sample_Name": "CompA",
+         "Read_Index": 2, "Read_Label": "Read 3", "Read_Short": "R3", "Temp_C": 25.0, "Signal": 400.0, "ROX_Signal": 10.0, "Bubble_Found": False, "Assigned": True},
+    ]
+    df = assign_plate_qc(pd.DataFrame(records))
+    summary = summarize_oligo_fluorescence(df, has_quencher=False)
+    comp = build_cross_stage_comparison(df, summary, has_quencher=False, reads_meta=reads_meta)
+    assert "r1_Mean" in comp.columns
+    comp_a = comp[comp["Sample_Name"] == "CompA"].iloc[0]
+    assert np.isnan(comp_a["r0_Mean"])
+    assert np.isnan(comp_a["Post_vs_Pre_Pct"])
+    assert np.isnan(comp_a["Mid_vs_Pre_Pct"])
+
+
+def test_markdown_image_url_encodes_hash_and_spaces(tmp_path):
+    from pathlib import Path
+    df_w = pd.DataFrame([{"Well": "A1", "Target": "P1", "Sample_Name": "S1", "Condition": "S1", "Read_Label": "R1", "Signal": 100.0, "QC_Flag": "OK", "Selected_n3": True, "Assigned": True, "Read_Index": 0}])
+    df_s = pd.DataFrame([{"Target": "P1", "Dye": "FAM", "Sample_Name": "S1", "Condition": "S1", "Read_Index": 0, "Read_Label": "R1", "Read_Short": "R1", "Temp_C": 25.0, "N": 1, "Mean": 100.0, "SD": 0.0, "CV_Pct": 0.0, "Ratio_vs_Oligo": 1.0, "Delta_vs_Oligo": 0.0}])
+    df_c = pd.DataFrame([{"Target": "P1", "Dye": "FAM", "Sample_Name": "S1", "Condition": "S1", "r0_Mean": 100.0, "r0_Ratio": 1.0}])
+    md = build_oligo_markdown(
+        "b", "2026-12-14", "T", "Op",
+        {"n_rows": 8, "n_cols": 12, "reads": [{"read_index": 0, "label": "R1"}]},
+        {}, [], [], "10 uL", df_w, df_s, df_c,
+        has_quencher=False, has_n3=False,
+        plot_paths={"combined_primary": Path("png/run #1 - Primary.png")},
+        provenance_footer="footer",
+    )
+    assert "](../png/run%20%231%20-%20Primary.png)" in md
