@@ -21,6 +21,14 @@ def _fmt_num(val: Any, fmt: str = ",.0f") -> str:
     return format(float(val), fmt)
 
 
+def _md_cell(val: Any) -> str:
+    return str(val).replace("\r\n", " ").replace("\n", " ").replace("|", "\\|")
+
+
+def _tex_graphics_path(path: Path) -> str:
+    return path.as_posix().replace("%", "\\%").replace("#", "\\#")
+
+
 def _split_tables_md(summary_df: pd.DataFrame, has_quencher: bool) -> List[str]:
     lines: List[str] = []
     reads = summary_df[["Read_Index", "Read_Label"]].drop_duplicates().sort_values("Read_Index")
@@ -37,7 +45,7 @@ def _split_tables_md(summary_df: pd.DataFrame, has_quencher: bool) -> List[str]:
             cv_s = "—" if pd.isna(r["CV_Pct"]) else f"{r['CV_Pct']:.1f}%"
             rat_s = "—" if pd.isna(r["Ratio_vs_Oligo"]) else f"{r['Ratio_vs_Oligo']:.2f}x"
             row = [
-                str(r["Dye"]), str(r["Target"]), str(r.get("Condition") or r["Sample_Name"]), str(int(r["N"])),
+                _md_cell(r["Dye"]), _md_cell(r["Target"]), _md_cell(r.get("Condition") or r["Sample_Name"]), str(int(r["N"])),
                 f"{_fmt_num(r['Mean'])} ± {_fmt_num(r['SD'])}", cv_s, rat_s, _fmt_num(r["Delta_vs_Oligo"]),
             ]
             if has_quencher:
@@ -76,20 +84,20 @@ def build_oligo_markdown(
         "",
         "| Parameter | Value |",
         "| :--- | :--- |",
-        f"| **Instrument** | {format_meta_value(meta.get('instrument'))} |",
-        f"| **Serial / Firmware** | {format_meta_value(meta.get('instrument_serial'))} / {format_meta_value(meta.get('firmware'))} |",
-        f"| **Plate Format** | {format_meta_value(meta.get('plate_format'))} ({n_assigned} assigned wells) |",
-        f"| **Dyes / Passive Ref** | {', '.join(meta.get('active_dyes') or [])} / {format_meta_value(meta.get('passive_reference'))} |",
-        f"| **Lid / Sample Vol** | {format_meta_value(meta.get('lid_temp_c'))} °C / {format_meta_value(meta.get('sample_volume'))} µL |",
-        f"| **Thermal Reads** | {' -> '.join(r['label'] for r in (meta.get('reads') or []))} |",
+        f"| **Instrument** | {_md_cell(format_meta_value(meta.get('instrument')))} |",
+        f"| **Serial / Firmware** | {_md_cell(format_meta_value(meta.get('instrument_serial')))} / {_md_cell(format_meta_value(meta.get('firmware')))} |",
+        f"| **Plate Format** | {_md_cell(format_meta_value(meta.get('plate_format')))} ({n_assigned} assigned wells) |",
+        f"| **Dyes / Passive Ref** | {_md_cell(', '.join(meta.get('active_dyes') or []))} / {_md_cell(format_meta_value(meta.get('passive_reference')))} |",
+        f"| **Lid / Sample Vol** | {_md_cell(format_meta_value(meta.get('lid_temp_c')))} °C / {_md_cell(format_meta_value(meta.get('sample_volume')))} µL |",
+        f"| **Thermal Reads** | {_md_cell(' -> '.join(r['label'] for r in (meta.get('reads') or [])))} |",
     ]
 
     if recipe_cols and recipe_rows:
         lines.extend(["", f"## 2. Reaction Setup Recipe ({total_vol} µL)", ""])
-        lines.append("| " + " | ".join(recipe_cols) + " |")
+        lines.append("| " + " | ".join(_md_cell(c) for c in recipe_cols) + " |")
         lines.append("| " + " | ".join([":---"] + [":---:"] * (len(recipe_cols) - 1)) + " |")
         for r in recipe_rows:
-            lines.append("| " + " | ".join(r) + " |")
+            lines.append("| " + " | ".join(_md_cell(c) for c in r) + " |")
 
     lines.extend(["", "## 3. Stage-Wise Fluorescence Summary (Primary)"])
     lines.extend(_split_tables_md(summary_primary, has_quencher))
@@ -117,7 +125,7 @@ def build_oligo_markdown(
                     else:
                         vals.append(_fmt_num(v))
                 else:
-                    vals.append(str(v))
+                    vals.append(_md_cell(v))
             lines.append("| " + " | ".join(vals) + " |")
 
     lines.extend(["", "## 5. Graphical Overview", ""])
@@ -218,7 +226,7 @@ def build_oligo_latex_and_pdf(
         if p is not None:
             figs_tex_parts.append(
                 f"\\subsection*{{{tex_escape(title)}}}\n"
-                f"\\begin{{center}}\\includegraphics[width=0.95\\textwidth]{{{p.as_posix()}}}\\end{{center}}\n"
+                f"\\begin{{center}}\\includegraphics[width=0.95\\textwidth]{{{_tex_graphics_path(p)}}}\\end{{center}}\n"
             )
 
     figs_tex = "\n".join(figs_tex_parts)

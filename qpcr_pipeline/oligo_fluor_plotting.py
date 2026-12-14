@@ -15,8 +15,8 @@ plt.rcParams["svg.fonttype"] = "none"
 plt.rcParams["font.family"] = "DejaVu Sans"
 
 
-def _condition_colors(samples: List[str]) -> Dict[str, str]:
-    return {s: SAMPLE_PALETTE[i % len(SAMPLE_PALETTE)] for i, s in enumerate(samples)}
+def _condition_colors(keys: List[str]) -> Dict[str, str]:
+    return {k: SAMPLE_PALETTE[i % len(SAMPLE_PALETTE)] for i, k in enumerate(keys)}
 
 
 def plot_grouped_stages(
@@ -28,8 +28,9 @@ def plot_grouped_stages(
     title: str,
     *,
     vertical_stack: bool = False,
+    written_files: Optional[List[Path]] = None,
 ) -> Path:
-    """Plot Mean +/- SD grouped by Target across thermal reads."""
+    """Plot Mean +/- SD grouped by Target across thermal reads, skipping absent cells."""
     reads = summary_df[["Read_Index", "Read_Label", "Read_Short"]].drop_duplicates().sort_values("Read_Index")
     n_reads = max(1, len(reads))
     targets = list(dict.fromkeys(summary_df["Target"]))
@@ -59,25 +60,25 @@ def plot_grouped_stages(
         sub_r = summary_df[summary_df["Read_Index"] == int(rk["Read_Index"])]
         for s_idx, sample in enumerate(samples):
             offset = (s_idx - (n_s - 1) / 2.0) * width
-            means, sds = [], []
-            for tgt in targets:
+            xs_plot, means, sds = [], [], []
+            for t_idx, tgt in enumerate(targets):
                 row = sub_r[(sub_r["Target"] == tgt) & (sub_r["Sample_Name"] == sample)]
-                if len(row):
+                if len(row) and pd.notna(row["Mean"].iloc[0]):
+                    xs_plot.append(x[t_idx] + offset)
                     means.append(float(row["Mean"].iloc[0]))
                     sds.append(0.0 if pd.isna(row["SD"].iloc[0]) else float(row["SD"].iloc[0]))
-                else:
-                    means.append(0.0)
-                    sds.append(0.0)
             col = cmap[sample]
-            bars = ax.bar(x + offset, means, width, yerr=sds, capsize=2.5, color=col, alpha=0.9, label=cond_labels[sample])
+            if not xs_plot:
+                ax.bar([], [], width, color=col, alpha=0.9, label=cond_labels[sample])
+                continue
+            bars = ax.bar(xs_plot, means, width, yerr=sds, capsize=2.5, color=col, alpha=0.9, label=cond_labels[sample])
             for rect, mv, sv in zip(bars, means, sds):
-                if mv > 0:
-                    lbl = f"{mv/1e6:.2f}M" if mv >= 1e6 else (f"{mv/1e3:.0f}k" if mv >= 1e4 else f"{mv:.0f}")
-                    ax.text(
-                        rect.get_x() + rect.get_width() / 2.0,
-                        rect.get_height() + sv,
-                        lbl, ha="center", va="bottom", fontsize=6.5, color=col, fontweight="bold",
-                    )
+                lbl = f"{mv/1e6:.2f}M" if mv >= 1e6 else (f"{mv/1e3:.0f}k" if mv >= 1e4 else f"{mv:.0f}")
+                ax.text(
+                    rect.get_x() + rect.get_width() / 2.0,
+                    rect.get_height() + sv,
+                    lbl, ha="center", va="bottom", fontsize=6.5, color=col, fontweight="bold",
+                )
         ax.set_title(str(rk["Read_Label"]), fontsize=10.5, fontweight="bold")
         ax.set_xticks(x)
         ax.set_xticklabels(targets, fontsize=9, fontweight="bold")
@@ -88,7 +89,7 @@ def plot_grouped_stages(
     if handles:
         fig.legend(handles, labels, loc="upper center", bbox_to_anchor=(0.5, 0.91), ncol=min(5, len(samples)), frameon=True, fontsize=8.5)
     fig.tight_layout(rect=[0, 0, 1, 0.85])
-    return save_dual(fig, png_dir, svg_dir, base_name, stem)
+    return save_dual(fig, png_dir, svg_dir, base_name, stem, written_files=written_files)
 
 
 def plot_single_stage(
@@ -99,10 +100,12 @@ def plot_single_stage(
     base_name: str,
     stem: str,
     title: str,
+    *,
+    written_files: Optional[List[Path]] = None,
 ) -> Path:
     """Plot a single thermal read Mean +/- SD grouped by Target (for PPTX addendum slides)."""
     sub = summary_df[summary_df["Read_Index"] == read_index]
-    return plot_grouped_stages(sub, png_dir, svg_dir, base_name, stem, title, vertical_stack=False)
+    return plot_grouped_stages(sub, png_dir, svg_dir, base_name, stem, title, vertical_stack=False, written_files=written_files)
 
 
 def plot_quenching_summary(
@@ -111,8 +114,10 @@ def plot_quenching_summary(
     svg_dir: Path,
     base_name: str,
     stem: str = "Quenching_Efficiency",
+    *,
+    written_files: Optional[List[Path]] = None,
 ) -> Optional[Path]:
-    """Plot conditional quenching efficiency (%) and residual background fluorescence."""
+    """Plot conditional quenching efficiency (%) and residual background by (Target, Dye, Sample)."""
     if "Quenching_Eff_Pct" not in summary_df.columns:
         return None
     q_df = summary_df[summary_df["Quenching_Eff_Pct"].notna()].copy()
@@ -120,53 +125,71 @@ def plot_quenching_summary(
         return None
 
     reads = q_df[["Read_Index", "Read_Short"]].drop_duplicates().sort_values("Read_Index")
-    q_samples = list(dict.fromkeys(q_df["Sample_Name"]))
-    cond_labels = {
-        s: str(q_df.loc[q_df["Sample_Name"] == s, "Condition"].iloc[0])
-        if "Condition" in q_df.columns
-        else str(s)
-        for s in q_samples
-    }
-    cmap = _condition_colors(q_samples)
+    series_keys = list(dict.fromkeys((str(r["Target"]), str(r["Dye"]), str(r["Sample_Name"])) for _, r in q_df.iterrows()))
+    multi_target = len({k[0] for k in series_keys}) > 1
+    multi_dye = len({k[1] for k in series_keys}) > 1
+    series_labels: Dict[tuple, str] = {}
+    for tgt, dye, sample in series_keys:
+        sub_lbl = q_df[(q_df["Target"] == tgt) & (q_df["Dye"] == dye) & (q_df["Sample_Name"] == sample)]
+        cond = str(sub_lbl["Condition"].iloc[0]) if "Condition" in sub_lbl.columns else sample
+        prefix_parts = []
+        if multi_target:
+            prefix_parts.append(tgt)
+        if multi_dye:
+            prefix_parts.append(dye)
+        series_labels[(tgt, dye, sample)] = f"{'/'.join(prefix_parts)}: {cond}" if prefix_parts else cond
+
+    cmap = _condition_colors([str(k) for k in series_keys])
 
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.5, 4.6))
     fig.suptitle("Quenching Efficiency & Residual Background Signal", fontsize=12.5, fontweight="bold", y=0.98)
 
     x = np.arange(len(reads))
-    width = min(0.32, 0.72 / max(1, len(q_samples)))
-    for s_idx, sample in enumerate(q_samples):
-        offset = (s_idx - (len(q_samples) - 1) / 2.0) * width
-        effs, rfu_m, rfu_sd = [], [], []
-        for _, rk in reads.iterrows():
-            row = q_df[(q_df["Read_Index"] == int(rk["Read_Index"])) & (q_df["Sample_Name"] == sample)]
+    width = min(0.32, 0.72 / max(1, len(series_keys)))
+    all_effs: List[float] = []
+    for s_idx, skey in enumerate(series_keys):
+        tgt, dye, sample = skey
+        offset = (s_idx - (len(series_keys) - 1) / 2.0) * width
+        xs_e, effs, rfu_m, rfu_sd = [], [], [], []
+        for r_pos, (_, rk) in enumerate(reads.iterrows()):
+            row = q_df[(q_df["Read_Index"] == int(rk["Read_Index"])) & (q_df["Target"] == tgt) & (q_df["Dye"] == dye) & (q_df["Sample_Name"] == sample)]
             if len(row):
-                effs.append(float(row["Quenching_Eff_Pct"].iloc[0]))
+                ev = float(row["Quenching_Eff_Pct"].iloc[0])
+                xs_e.append(x[r_pos] + offset)
+                effs.append(ev)
+                all_effs.append(ev)
                 rfu_m.append(float(row["Mean"].iloc[0]))
                 rfu_sd.append(0.0 if pd.isna(row["SD"].iloc[0]) else float(row["SD"].iloc[0]))
-            else:
-                effs.append(0.0); rfu_m.append(0.0); rfu_sd.append(0.0)
-        col = cmap[sample]
-        b1 = ax1.bar(x + offset, effs, width, color=col, alpha=0.9, label=cond_labels[sample])
+        if not xs_e:
+            continue
+        col = cmap[str(skey)]
+        lbl = series_labels[skey]
+        b1 = ax1.bar(xs_e, effs, width, color=col, alpha=0.9, label=lbl)
         for r, ev in zip(b1, effs):
-            ax1.text(r.get_x() + r.get_width() / 2, r.get_height() + 0.8, f"{ev:.1f}%", ha="center", va="bottom", fontsize=7.5, fontweight="bold", color=col)
-        b2 = ax2.bar(x + offset, rfu_m, width, yerr=rfu_sd, capsize=3, color=col, alpha=0.9, label=cond_labels[sample])
+            va = "bottom" if ev >= 0 else "top"
+            dy = 0.8 if ev >= 0 else -0.8
+            ax1.text(r.get_x() + r.get_width() / 2, ev + dy, f"{ev:.1f}%", ha="center", va=va, fontsize=7.5, fontweight="bold", color=col)
+        b2 = ax2.bar(xs_e, rfu_m, width, yerr=rfu_sd, capsize=3, color=col, alpha=0.9, label=lbl)
         for r, mv, sv in zip(b2, rfu_m, rfu_sd):
-            lbl = f"{mv/1e3:.0f}k" if mv >= 1e4 else f"{mv:.0f}"
-            ax2.text(r.get_x() + r.get_width() / 2, r.get_height() + sv, lbl, ha="center", va="bottom", fontsize=7.5, fontweight="bold", color=col)
+            rlbl = f"{mv/1e3:.0f}k" if mv >= 1e4 else f"{mv:.0f}"
+            ax2.text(r.get_x() + r.get_width() / 2, r.get_height() + sv, rlbl, ha="center", va="bottom", fontsize=7.5, fontweight="bold", color=col)
 
     x_lbls = [str(r["Read_Short"]) for _, r in reads.iterrows()]
+    y_lo = min(0.0, min(all_effs) - 8.0) if all_effs else 0.0
+    y_hi = max(108.0, max(all_effs) + 8.0) if all_effs else 108.0
+    ax1.axhline(0.0, color="#666666", linestyle="--", linewidth=0.8, alpha=0.7)
     ax1.set_title("Quenching Efficiency vs Oligo (%)", fontsize=10.5, fontweight="bold")
     ax1.set_xticks(x); ax1.set_xticklabels(x_lbls, fontsize=9)
-    ax1.set_ylim(0, 108); ax1.set_ylabel("Quenching (%)", fontsize=9, fontweight="bold")
-    ax1.grid(axis="y", linestyle=":", alpha=0.5); ax1.legend(fontsize=8.5, loc="lower right")
+    ax1.set_ylim(y_lo, y_hi); ax1.set_ylabel("Quenching (%)", fontsize=9, fontweight="bold")
+    ax1.grid(axis="y", linestyle=":", alpha=0.5); ax1.legend(fontsize=8.0, loc="lower right")
 
     ax2.set_title("Residual Fluorescence (Zoomed)", fontsize=10.5, fontweight="bold")
     ax2.set_xticks(x); ax2.set_xticklabels(x_lbls, fontsize=9)
     ax2.set_ylabel("Mean Fluorescence (RFU)", fontsize=9, fontweight="bold")
-    ax2.grid(axis="y", linestyle=":", alpha=0.5); ax2.legend(fontsize=8.5, loc="upper left")
+    ax2.grid(axis="y", linestyle=":", alpha=0.5); ax2.legend(fontsize=8.0, loc="upper left")
 
     fig.tight_layout(rect=[0, 0, 1, 0.90])
-    return save_dual(fig, png_dir, svg_dir, base_name, stem)
+    return save_dual(fig, png_dir, svg_dir, base_name, stem, written_files=written_files)
 
 
 def plot_plate_qc_heatmap(
@@ -177,6 +200,8 @@ def plot_plate_qc_heatmap(
     svg_dir: Path,
     base_name: str,
     read_index: int = 0,
+    *,
+    written_files: Optional[List[Path]] = None,
 ) -> Path:
     """Plot log10 full-plate QC heatmap across n_rows x n_cols."""
     mat = np.full((n_rows, n_cols), np.nan, dtype=float)
@@ -184,9 +209,10 @@ def plot_plate_qc_heatmap(
     for _, r in sub.iterrows():
         ri = int(r["Well_Index"]) // n_cols
         ci = int(r["Well_Index"]) % n_cols
-        val = float(r["Signal"]) if pd.notna(r["Signal"]) else np.nan
-        if not np.isnan(val) and val > 0:
-            mat[ri, ci] = np.log10(val)
+        if 0 <= ri < n_rows and 0 <= ci < n_cols:
+            val = float(r["Signal"]) if pd.notna(r["Signal"]) else np.nan
+            if not np.isnan(val) and val > 0:
+                mat[ri, ci] = np.log10(val)
 
     fig, ax = plt.subplots(figsize=(max(9.0, n_cols * 0.45), max(4.5, n_rows * 0.35)))
     cmap = plt.cm.viridis.with_extremes(bad="#F1F5F9")
@@ -201,4 +227,4 @@ def plot_plate_qc_heatmap(
     cbar = fig.colorbar(im, ax=ax, shrink=0.85)
     cbar.set_label("log10(RFU)", fontsize=9)
     fig.tight_layout()
-    return save_dual(fig, png_dir, svg_dir, base_name, "Plate_QC_Heatmap")
+    return save_dual(fig, png_dir, svg_dir, base_name, "Plate_QC_Heatmap", written_files=written_files)

@@ -52,7 +52,16 @@ def build_oligo_pptx(
 
     reads = meta.get("reads") or []
     n_assigned = int(df_wells[df_wells["Read_Index"] == 0]["Assigned"].sum()) if not df_wells.empty else 0
-    active_n_max = int(df_wells[df_wells["Assigned"]].groupby(["Read_Index", "Target", "Sample_Name"])["Well"].nunique().max()) if not df_wells.empty else 0
+    usable_ns = sorted({
+        int(cnt)
+        for cnt in df_wells[df_wells["Assigned"] & df_wells["Signal"].notna()].groupby(["Read_Index", "Target", "Sample_Name"])["Well"].nunique()
+    }) if not df_wells.empty else []
+    if len(usable_ns) == 1:
+        n_label = f"n = {usable_ns[0]}"
+    elif len(usable_ns) > 1:
+        n_label = f"n = {usable_ns[0]}–{usable_ns[-1]} (varies)"
+    else:
+        n_label = "n = 0"
 
     # Slide 1: Title Slide
     s1 = prs.slides.add_slide(layout)
@@ -66,7 +75,7 @@ def build_oligo_pptx(
     p2.text = "\nSingle-File Acquisition: " + " | ".join(r["label"] for r in reads)
     p2.font.size = Pt(15); p2.font.color.rgb = RGB_DARK
     p3 = tf1.add_paragraph()
-    n_desc = f"Primary (n = {active_n_max})" + (" & Secondary (n = 3)" if has_n3 else "")
+    n_desc = f"Primary ({n_label})" + (" & Secondary (n = 3)" if has_n3 else "")
     p3.text = f"\nDate: {run_date or 'not recorded'} | {format_meta_value(meta.get('instrument'))} (SN {format_meta_value(meta.get('instrument_serial'))}) | {n_desc}"
     p3.font.size = Pt(13); p3.font.color.rgb = RGB_MUTED
 
@@ -103,14 +112,14 @@ def build_oligo_pptx(
     # Slide 3: Combined Primary Fluorescence
     if plot_paths.get("combined_primary") is not None:
         s3 = prs.slides.add_slide(layout)
-        add_title(s3, f"Fluorescence Across Thermal Stages (Primary, n = {active_n_max})", "Mean +/- SD grouped by target")
+        add_title(s3, f"Fluorescence Across Thermal Stages (Primary, {n_label})", "Mean +/- SD grouped by target")
         add_footer(s3, slide_num, run_date, meta, operator); slide_num += 1
         _add_picture_fit(s3, plot_paths["combined_primary"], 0.55, 1.22, 12.23, 5.58)
 
     # Slide 4: Conditional Quenching Chart
     if has_quencher and plot_paths.get("quenching") is not None:
         s4 = prs.slides.add_slide(layout)
-        add_title(s4, f"Quenching Efficiency & Residual Signal (n = {active_n_max})", "Conditional quencher analysis vs Oligo baseline")
+        add_title(s4, f"Quenching Efficiency & Residual Signal ({n_label})", "Conditional quencher analysis vs Oligo baseline")
         add_footer(s4, slide_num, run_date, meta, operator); slide_num += 1
         _add_picture_fit(s4, plot_paths["quenching"], 0.55, 1.22, 12.23, 5.58)
 
@@ -124,9 +133,10 @@ def build_oligo_pptx(
     # Slide 6: Cross-Stage Comparison Summary Table
     if not comp_df.empty:
         s6 = prs.slides.add_slide(layout)
-        add_title(s6, f"Cross-Stage Comparison Summary (Primary, n = {active_n_max})", "Mean fluorescence, F/F0 ratio, and stage % change")
+        add_title(s6, f"Cross-Stage Comparison Summary (Primary, {n_label})", "Mean fluorescence, F/F0 ratio, and stage % change")
         add_footer(s6, slide_num, run_date, meta, operator); slide_num += 1
 
+        read_ids = [int(r["read_index"]) for r in reads]
         read_shorts = [str(r["short_label"]) for r in reads]
         cols = ["Target", "Sample"] + [f"{rs} (F/F0)" for rs in read_shorts]
         if len(reads) >= 3:
@@ -143,9 +153,9 @@ def build_oligo_pptx(
         for i, (_, r) in enumerate(comp_df.iterrows(), start=1):
             bg = RGB_ALT_ROW if i % 2 == 1 else RGB_WHITE
             row_vals = [str(r["Target"]), str(r.get("Condition") or r["Sample_Name"])]
-            for rs in read_shorts:
-                m_v = _fmt_rfu(r.get(f"{rs}_Mean"))
-                rat_v = r.get(f"{rs}_Ratio")
+            for ri in read_ids:
+                m_v = _fmt_rfu(r.get(f"r{ri}_Mean"))
+                rat_v = r.get(f"r{ri}_Ratio")
                 rat_s = f" ({float(rat_v):.2f}x)" if rat_v is not None and pd.notna(rat_v) else ""
                 row_vals.append(f"{m_v}{rat_s}")
             if len(reads) >= 3:
@@ -171,7 +181,7 @@ def build_oligo_pptx(
     # Addendum Slides: Per-stage Primary (left) vs Secondary n=3 (right)
     for sp in stage_plots:
         sa = prs.slides.add_slide(layout)
-        sub_txt = f"Primary (n = {active_n_max}, left) vs Secondary (n = 3, right)" if sp.get("secondary") else f"Primary (n = {active_n_max})"
+        sub_txt = f"Primary ({n_label}, left) vs Secondary (n = 3, right)" if sp.get("secondary") else f"Primary ({n_label})"
         add_title(sa, f"Addendum: {sp['label']}", sub_txt)
         add_footer(sa, slide_num, run_date, meta, operator); slide_num += 1
         if sp.get("secondary") is not None:

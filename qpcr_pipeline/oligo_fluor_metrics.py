@@ -1,6 +1,7 @@
 """Plate QC, replicate statistics, conditional quenching, and n=3 selection."""
 
 import itertools
+import logging
 import math
 import re
 from typing import Any, Dict, List, Optional, Tuple
@@ -8,17 +9,28 @@ from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 import pandas as pd
 
+logger = logging.getLogger("qpcr_pipeline")
+
 _QUENCHER_RE = re.compile(r"(?:bhq|quench|iad|eclipse|mgb)", re.IGNORECASE)
+_NEG_QUENCHER_RE = re.compile(r"(?:\b(?:no|without|non[-\s]?|un)\s*quench(?:er|ed)?\b|quencher[-\s]?free)", re.IGNORECASE)
+MAX_N3_COMBINATIONS = 5000
 
 
 def is_quencher_sample(sample_name: str, plate_samples: Optional[List[Dict[str, str]]] = None) -> bool:
-    """Return True if sample_name or its .md Plate Samples description indicates a quencher."""
-    if _QUENCHER_RE.search(sample_name or ""):
+    """Return True if sample_name or its description indicates a quencher (excluding negatives)."""
+    sname = sample_name or ""
+    if _NEG_QUENCHER_RE.search(sname):
+        return False
+    if _QUENCHER_RE.search(sname):
         return True
     for row in plate_samples or []:
         s = str(row.get("Sample") or "").strip()
-        if s == sample_name and _QUENCHER_RE.search(str(row.get("Description") or "")):
-            return True
+        if s == sample_name:
+            desc = str(row.get("Description") or "")
+            if _NEG_QUENCHER_RE.search(desc):
+                return False
+            if _QUENCHER_RE.search(desc):
+                return True
     return False
 
 
@@ -105,12 +117,12 @@ def _betainc(a: float, b: float, x: float) -> float:
     return 1.0 - bt * _betacf(b, a, 1.0 - x) / b
 
 
-def _find_baseline_sample(sub_target: pd.DataFrame) -> str:
-    samples = list(dict.fromkeys(sub_target["Sample_Name"]))
-    for s in samples:
+def _find_baseline_sample(sub_target: pd.DataFrame) -> Optional[str]:
+    """Return explicit 'Oligo' reference sample name if present, else None (never fall back)."""
+    for s in dict.fromkeys(sub_target["Sample_Name"]):
         if str(s).strip().lower() == "oligo":
-            return s
-    return samples[0]
+            return str(s)
+    return None
 
 
 def _sample_desc_map(plate_samples: Optional[List[Dict[str, str]]]) -> Dict[str, str]:
@@ -128,31 +140,40 @@ def summarize_oligo_fluorescence(
     plate_samples: Optional[List[Dict[str, str]]] = None,
     only_selected_n3: bool = False,
 ) -> pd.DataFrame:
-    """Compute per-(Read, Dye, Target, Sample_Name) summary statistics and F/F0."""
+    """Compute per-(Read_Index, Dye, Target, Sample_Name) summary statistics and F/F0."""
     desc_map = _sample_desc_map(plate_samples)
     active = df_wells[df_wells["Assigned"] & df_wells["Signal"].notna()].copy()
     if only_selected_n3 and "Selected_N3" in active.columns:
         active = active[active["Selected_N3"]]
+    if active.empty:
+        return pd.DataFrame()
 
     rows: List[Dict[str, Any]] = []
-    read_keys = (
-        active[["Read_Index", "Read_Label", "Read_Short", "Temp_C"]]
-        .drop_duplicates()
-        .sort_values("Read_Index")
-    )
-    for _, rk in read_keys.iterrows():
-        ri = int(rk["Read_Index"])
+    missing_oligo_targets: set[str] = set()
+
+    for ri in sorted(int(x) for x in active["Read_Index"].unique()):
         sub_r = active[active["Read_Index"] == ri]
+        read_lbl = str(sub_r["Read_Label"].iloc[0])
+        read_short = str(sub_r["Read_Short"].iloc[0])
+        u_temps = sub_r["Temp_C"].dropna().unique()
+        read_temp = float(u_temps[0]) if len(u_temps) == 1 else float("nan")
+
         for dye in list(dict.fromkeys(sub_r["Dye"])):
             sub_d = sub_r[sub_r["Dye"] == dye]
             for target in list(dict.fromkeys(sub_d["Target"])):
                 sub_t = sub_d[sub_d["Target"] == target]
                 base_sample = _find_baseline_sample(sub_t)
-                f0_vals = sub_t.loc[sub_t["Sample_Name"] == base_sample, "Signal"].dropna()
-                f0 = float(f0_vals.mean()) if len(f0_vals) else float("nan")
+                if base_sample is None:
+                    missing_oligo_targets.add(str(target))
+                    f0 = float("nan")
+                else:
+                    f0_vals = sub_t.loc[sub_t["Sample_Name"] == base_sample, "Signal"].dropna()
+                    f0 = float(f0_vals.mean()) if len(f0_vals) else float("nan")
                 for sample in list(dict.fromkeys(sub_t["Sample_Name"])):
                     sigs = sub_t.loc[sub_t["Sample_Name"] == sample, "Signal"].dropna()
                     n = int(len(sigs))
+                    if only_selected_n3 and n < 3:
+                        continue
                     mean_v = float(sigs.mean()) if n > 0 else float("nan")
                     sd_v = float(sigs.std(ddof=1)) if n > 1 else 0.0
                     cv_v = (100.0 * sd_v / mean_v) if (n > 1 and mean_v and not math.isnan(mean_v)) else float("nan")
@@ -160,9 +181,9 @@ def summarize_oligo_fluorescence(
                     delta = (mean_v - f0) if (not math.isnan(f0) and not math.isnan(mean_v)) else float("nan")
                     rec: Dict[str, Any] = {
                         "Read_Index": ri,
-                        "Read_Label": rk["Read_Label"],
-                        "Read_Short": rk["Read_Short"],
-                        "Temp_C": rk["Temp_C"],
+                        "Read_Label": read_lbl,
+                        "Read_Short": read_short,
+                        "Temp_C": read_temp,
                         "Dye": dye,
                         "Target": target,
                         "Sample_Name": sample,
@@ -182,40 +203,63 @@ def summarize_oligo_fluorescence(
                             else float("nan")
                         )
                     rows.append(rec)
+
+    if missing_oligo_targets:
+        logger.warning(
+            "No explicit 'Oligo' baseline sample for target(s) %s; Ratio_vs_Oligo/Delta_vs_Oligo set to NaN.",
+            ", ".join(sorted(missing_oligo_targets)),
+        )
     return pd.DataFrame(rows)
 
 
 def select_best_n3(df_wells: pd.DataFrame) -> Tuple[pd.DataFrame, Dict[Tuple[str, str], List[str]], bool]:
-    """Select best 3 replicates minimizing max %CV across reads when any condition has n > 3."""
+    """Select best 3 replicates with complete measurements across all reads minimizing max %CV."""
     out = df_wells.copy()
     active = out[out["Assigned"] & out["Signal"].notna()]
-    max_n = int(active.groupby(["Read_Index", "Target", "Sample_Name"])["Well"].nunique().max()) if not active.empty else 0
+    if active.empty:
+        out["Selected_N3"] = False
+        return out, {}, False
+
+    max_n = int(active.groupby(["Read_Index", "Target", "Sample_Name"])["Well"].nunique().max())
     if max_n <= 3:
         out["Selected_N3"] = out["Assigned"] & out["Signal"].notna()
         return out, {}, False
 
+    all_reads = sorted(int(r) for r in out["Read_Index"].unique())
     selected_map: Dict[Tuple[str, str], List[str]] = {}
     selected_wells_set = set()
+    has_any_complete_n3 = False
+
     for (target, sample), grp in active.groupby(["Target", "Sample_Name"], sort=False):
-        wells = list(dict.fromkeys(grp["Well"]))
-        if len(wells) <= 3:
-            chosen = wells
-        else:
-            best_key = None
-            chosen = wells[:3]
-            for comb in itertools.combinations(wells, 3):
-                sub_c = grp[grp["Well"].isin(comb)]
-                cvs, sds = [], []
-                for _, rg in sub_c.groupby("Read_Index"):
-                    vals = rg["Signal"].dropna().to_numpy(dtype=float)
-                    if len(vals) == 3 and float(np.mean(vals)) > 0:
-                        sd = float(np.std(vals, ddof=1))
-                        cvs.append(100.0 * sd / float(np.mean(vals)))
-                        sds.append(sd)
-                key = (max(cvs) if cvs else float("inf"), max(sds) if sds else float("inf"))
-                if best_key is None or key < best_key:
-                    best_key = key
-                    chosen = list(comb)
+        piv = grp.pivot_table(index="Well", columns="Read_Index", values="Signal", aggfunc="first")
+        piv = piv.reindex(columns=all_reads)
+        complete_wells = [str(w) for w, row in piv.iterrows() if row.notna().all()]
+        if len(complete_wells) < 3:
+            selected_map[(str(target), str(sample))] = []
+            continue
+
+        mat = piv.loc[complete_wells].to_numpy(dtype=float)
+        n_cand = math.comb(len(complete_wells), 3)
+        if n_cand > MAX_N3_COMBINATIONS:
+            logger.warning(
+                "Target %s / %s has %d combinations (> %d limit); evaluating first %d triples.",
+                target, sample, n_cand, MAX_N3_COMBINATIONS, MAX_N3_COMBINATIONS,
+            )
+
+        best_key: Optional[Tuple[float, float]] = None
+        best_idx: Tuple[int, int, int] = (0, 1, 2)
+        for comb in itertools.islice(itertools.combinations(range(len(complete_wells)), 3), MAX_N3_COMBINATIONS):
+            sub_m = mat[list(comb), :]
+            means = np.mean(sub_m, axis=0)
+            sds = np.std(sub_m, axis=0, ddof=1)
+            cvs = np.where(means > 0, 100.0 * sds / means, np.inf)
+            key = (float(np.max(cvs)), float(np.max(sds)))
+            if best_key is None or key < best_key:
+                best_key = key
+                best_idx = comb
+
+        chosen = [complete_wells[i] for i in best_idx]
+        has_any_complete_n3 = True
         selected_map[(str(target), str(sample))] = chosen
         for w in chosen:
             selected_wells_set.add((str(target), str(sample), w))
@@ -224,7 +268,7 @@ def select_best_n3(df_wells: pd.DataFrame) -> Tuple[pd.DataFrame, Dict[Tuple[str
         bool(r["Assigned"] and pd.notna(r["Signal"]) and (str(r["Target"]), str(r["Sample_Name"]), str(r["Well"])) in selected_wells_set)
         for _, r in out.iterrows()
     ]
-    return out, selected_map, True
+    return out, selected_map, has_any_complete_n3
 
 
 def build_cross_stage_comparison(
@@ -234,7 +278,9 @@ def build_cross_stage_comparison(
     has_quencher: bool,
     plate_samples: Optional[List[Dict[str, str]]] = None,
 ) -> pd.DataFrame:
-    """Build cross-stage comparison table with F/F0 ratios, % changes, and paired p-values."""
+    """Build cross-stage comparison table keyed by Read_Index (preserving same-temp reads)."""
+    if summary_df.empty:
+        return pd.DataFrame()
     reads = summary_df[["Read_Index", "Read_Short"]].drop_duplicates().sort_values("Read_Index")
     read_list = [(int(r["Read_Index"]), str(r["Read_Short"])) for _, r in reads.iterrows()]
     active = df_wells[df_wells["Assigned"] & df_wells["Signal"].notna()]
@@ -249,13 +295,13 @@ def build_cross_stage_comparison(
             "Condition": desc_map.get(str(sample), str(sample)),
         }
         means_by_r: Dict[int, float] = {}
-        for ri, rshort in read_list:
+        for ri, _rshort in read_list:
             row = by_r.get(ri)
             m_val = float(row["Mean"]) if row is not None and pd.notna(row["Mean"]) else float("nan")
             rat = float(row["Ratio_vs_Oligo"]) if row is not None and pd.notna(row["Ratio_vs_Oligo"]) else float("nan")
             means_by_r[ri] = m_val
-            rec[f"{rshort}_Mean"] = m_val
-            rec[f"{rshort}_Ratio"] = rat
+            rec[f"r{ri}_Mean"] = m_val
+            rec[f"r{ri}_Ratio"] = rat
 
         if len(read_list) >= 2:
             r0 = read_list[0][0]

@@ -171,6 +171,7 @@ def _run(args: argparse.Namespace) -> None:
             "crossval_tol": getattr(args, "crossval_tol", None),
             "telemetry": getattr(args, "telemetry", "off"),
             "mode": getattr(args, "mode", "auto"),
+            "effective_mode": None,
         }
 
         run_meta: Optional[dict] = None
@@ -203,7 +204,7 @@ def _run(args: argparse.Namespace) -> None:
                 status=status,
                 error=err,
                 timestamp_utc=start_ts,
-                analysis_params=asdict(DEFAULT_EDS_PARAMS) if in_path.suffix.lower() == ".eds" else None,
+                analysis_params=asdict(DEFAULT_EDS_PARAMS) if (in_path.suffix.lower() == ".eds" and resolved_args.get("effective_mode") != "oligo-fluorescence") else None,
                 run_file_metadata_sources=run_meta.get("_sources") if run_meta else None,
                 cq_source_counts=cq_source_counts,
                 omitted_wells_excluded=omitted_wells_excluded,
@@ -232,12 +233,22 @@ def _run(args: argparse.Namespace) -> None:
                 use_oligo_fluor = (req_mode == "oligo-fluorescence") or (
                     req_mode == "auto" and is_oligo_fluorescence_eds(in_path)
                 )
+                resolved_args["effective_mode"] = "oligo-fluorescence" if use_oligo_fluor else "qpcr"
                 if use_oligo_fluor:
-                    operator, operator_source = _resolve_operator(args.operator, {}, design_info, "eds")
-                    run_meta, df_wells, summary_df, qc_cnt = run_oligo_fluorescence(
-                        in_path, base_name, run_date, exp_title, operator, design_info,
+                    unsupported = []
+                    if getattr(args, "pptx", None):
+                        unsupported.append("--pptx")
+                    if getattr(args, "crossvalidate", None):
+                        unsupported.append("--crossvalidate")
+                    if getattr(args, "telemetry", "off") == "on":
+                        unsupported.append("--telemetry on")
+                    if unsupported:
+                        raise InputError(f"Unsupported option(s) in oligo-fluorescence mode: {', '.join(unsupported)}")
+                    run_meta, df_wells, summary_df, qc_cnt, operator, operator_source = run_oligo_fluorescence(
+                        in_path, base_name, run_date, exp_title, args.operator, design_info,
                         recipe_cols, recipe_rows, total_vol, dirs, args.stage,
                         provenance_footer, written_files,
+                        resolve_operator_fn=_resolve_operator,
                     )
                     qc_flags = [{}] * qc_cnt
                 elif in_path.suffix.lower() == ".eds":

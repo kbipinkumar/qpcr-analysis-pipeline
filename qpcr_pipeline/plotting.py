@@ -24,13 +24,26 @@ def get_sample_color_map(samples: List[str]) -> Dict[str, str]:
     return {s: SAMPLE_PALETTE[i % len(SAMPLE_PALETTE)] for i, s in enumerate(samples)}
 
 
-def save_dual(fig, png_dir: Path, svg_dir: Path, base_name: str, stem: str) -> Path:
-    """Save both PNG and Inkscape-editable SVG."""
+def save_dual(
+    fig,
+    png_dir: Path,
+    svg_dir: Path,
+    base_name: str,
+    stem: str,
+    written_files: Optional[List[Path]] = None,
+) -> Path:
+    """Save both PNG and Inkscape-editable SVG, closing fig even on error."""
     png_path = png_dir / f"{base_name} - {stem}.png"
     svg_path = svg_dir / f"{base_name} - {stem}.svg"
-    fig.savefig(png_path, dpi=240, bbox_inches="tight")
-    fig.savefig(svg_path, format="svg", bbox_inches="tight")
-    plt.close(fig)
+    try:
+        fig.savefig(png_path, dpi=240, bbox_inches="tight")
+        if written_files is not None:
+            written_files.append(png_path)
+        fig.savefig(svg_path, format="svg", bbox_inches="tight")
+        if written_files is not None:
+            written_files.append(svg_path)
+    finally:
+        plt.close(fig)
     return png_path
 
 

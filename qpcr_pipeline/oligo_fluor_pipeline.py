@@ -1,8 +1,9 @@
 """End-to-end orchestration for non-qPCR oligo fluorescence .eds acquisitions."""
 
 import json
+import logging
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import pandas as pd
 
@@ -30,7 +31,7 @@ def run_oligo_fluorescence(
     base_name: str,
     run_date: str,
     exp_title: str,
-    operator: str,
+    operator: Optional[str],
     design_info: Dict[str, Any],
     recipe_cols: List[str],
     recipe_rows: List[List[str]],
@@ -39,10 +40,29 @@ def run_oligo_fluorescence(
     stage: str,
     provenance_footer: str,
     written_files: List[Path],
-) -> Tuple[Dict[str, Any], pd.DataFrame, pd.DataFrame, int]:
+    resolve_operator_fn: Optional[Callable[[Optional[str], Dict[str, Any], Dict[str, Any], str], Tuple[str, str]]] = None,
+) -> Tuple[Dict[str, Any], pd.DataFrame, pd.DataFrame, int, str, str]:
     """Execute oligo fluorescence extraction, QC, plots, PPTX, and reports."""
     meta, records = parse_oligo_fluor_eds(in_path)
+    if resolve_operator_fn is not None:
+        resolved_op, operator_source = resolve_operator_fn(operator, meta, design_info, "eds")
+    else:
+        resolved_op = (operator or "").strip() or str(meta.get("experimenter_id") or "Unknown")
+        operator_source = "cli" if (operator or "").strip() else "file"
+
     preflight_output_dirs(dirs, stage)
+
+    wells_csv = dirs["csv"] / f"{base_name}.csv"
+    meta_json = dirs["csv"] / f"{base_name}_metadata.json"
+
+    if not records:
+        logging.warning("Oligo fluorescence archive %s yielded 0 well records; skipping summary, plots, and reports.", in_path.name)
+        df_wells = pd.DataFrame()
+        atomic_write_text(wells_csv, df_wells.to_csv(index=False))
+        written_files.append(wells_csv)
+        atomic_write_text(meta_json, json.dumps(meta, indent=2))
+        written_files.append(meta_json)
+        return meta, df_wells, pd.DataFrame(), 0, resolved_op, operator_source
 
     plate_samples = design_info.get("plate_samples") or []
     desc_map = {
@@ -52,22 +72,34 @@ def run_oligo_fluorescence(
     }
     df_wells = assign_plate_qc(pd.DataFrame(records))
     df_wells["Condition"] = [desc_map.get(str(s), str(s)) for s in df_wells["Sample_Name"]]
+
+    has_assigned_signal = bool((df_wells["Assigned"] & df_wells["Signal"].notna()).any())
+    if not has_assigned_signal:
+        logging.warning("All assigned wells in %s have missing/null fluorescence signals; skipping summary, plots, and reports.", in_path.name)
+        atomic_write_text(wells_csv, df_wells.to_csv(index=False))
+        written_files.append(wells_csv)
+        atomic_write_text(meta_json, json.dumps(meta, indent=2))
+        written_files.append(meta_json)
+        qc_cnt = int((df_wells["Assigned"] & (df_wells["QC_Flag"] != "OK")).sum())
+        return meta, df_wells, pd.DataFrame(), qc_cnt, resolved_op, operator_source
+
     df_wells, selected_map, has_n3 = select_best_n3(df_wells)
     has_q = has_any_quencher(df_wells, plate_samples)
 
     summary_primary = summarize_oligo_fluorescence(df_wells, has_quencher=has_q, plate_samples=plate_samples)
     comp_df = build_cross_stage_comparison(df_wells, summary_primary, has_quencher=has_q, plate_samples=plate_samples)
 
-    wells_csv = dirs["csv"] / f"{base_name}.csv"
     sum_csv = dirs["csv"] / f"{base_name}_summary.csv"
     comp_csv = dirs["csv"] / f"{base_name}_comparison.csv"
-    meta_json = dirs["csv"] / f"{base_name}_metadata.json"
 
     atomic_write_text(wells_csv, df_wells.to_csv(index=False))
+    written_files.append(wells_csv)
     atomic_write_text(sum_csv, summary_primary.to_csv(index=False))
+    written_files.append(sum_csv)
     atomic_write_text(comp_csv, comp_df.to_csv(index=False))
+    written_files.append(comp_csv)
     atomic_write_text(meta_json, json.dumps(meta, indent=2))
-    written_files.extend([wells_csv, sum_csv, comp_csv, meta_json])
+    written_files.append(meta_json)
 
     summary_n3 = pd.DataFrame()
     if has_n3:
@@ -93,59 +125,60 @@ def run_oligo_fluorescence(
         p_comb = plot_grouped_stages(
             summary_primary, dirs["png"], dirs["svg"], base_name,
             "Fluorescence_Primary", "Fluorescence Across Thermal Stages (Primary)",
+            written_files=written_files,
         )
         plot_paths["combined_primary"] = p_comb
-        written_files.extend([p_comb, dirs["svg"] / f"{p_comb.stem}.svg"])
 
         if len(meta.get("reads") or []) > 1:
             p_stk = plot_grouped_stages(
                 summary_primary, dirs["png"], dirs["svg"], base_name,
                 "Fluorescence_Primary_Stacked", "Fluorescence Across Thermal Stages (Primary)",
-                vertical_stack=True,
+                vertical_stack=True, written_files=written_files,
             )
             plot_paths["combined_stacked"] = p_stk
-            written_files.extend([p_stk, dirs["svg"] / f"{p_stk.stem}.svg"])
 
         if has_q:
-            p_q = plot_quenching_summary(summary_primary, dirs["png"], dirs["svg"], base_name)
+            p_q = plot_quenching_summary(
+                summary_primary, dirs["png"], dirs["svg"], base_name,
+                written_files=written_files,
+            )
             if p_q is not None:
                 plot_paths["quenching"] = p_q
-                written_files.extend([p_q, dirs["svg"] / f"{p_q.stem}.svg"])
 
         if has_n3 and not summary_n3.empty:
             p_n3 = plot_grouped_stages(
                 summary_n3, dirs["png"], dirs["svg"], base_name,
                 "Fluorescence_Secondary_n3", "Fluorescence Across Thermal Stages (Secondary, n = 3)",
+                written_files=written_files,
             )
             plot_paths["combined_n3"] = p_n3
-            written_files.extend([p_n3, dirs["svg"] / f"{p_n3.stem}.svg"])
 
         p_hm = plot_plate_qc_heatmap(
             df_wells, int(meta["n_rows"]), int(meta["n_cols"]),
             dirs["png"], dirs["svg"], base_name,
+            written_files=written_files,
         )
         plot_paths["heatmap"] = p_hm
-        written_files.extend([p_hm, dirs["svg"] / f"{p_hm.stem}.svg"])
 
         for r_info in meta.get("reads") or []:
             ri = int(r_info["read_index"])
             p_s1 = plot_single_stage(
                 summary_primary, ri, dirs["png"], dirs["svg"], base_name,
                 f"Stage_{ri + 1}_Primary", f"{r_info['label']} — Primary",
+                written_files=written_files,
             )
-            written_files.extend([p_s1, dirs["svg"] / f"{p_s1.stem}.svg"])
             p_s2: Optional[Path] = None
             if has_n3 and not summary_n3.empty:
                 p_s2 = plot_single_stage(
                     summary_n3, ri, dirs["png"], dirs["svg"], base_name,
                     f"Stage_{ri + 1}_Secondary_n3", f"{r_info['label']} — Secondary (n = 3)",
+                    written_files=written_files,
                 )
-                written_files.extend([p_s2, dirs["svg"] / f"{p_s2.stem}.svg"])
             stage_plots.append({"label": r_info["label"], "primary": p_s1, "secondary": p_s2})
 
     if stage in ("all", "pptx", "reports"):
         out_pptx = build_oligo_pptx(
-            base_name, run_date, exp_title, operator, meta, df_wells, comp_df, dirs["pptx"],
+            base_name, run_date, exp_title, resolved_op, meta, df_wells, comp_df, dirs["pptx"],
             has_quencher=has_q, has_n3=has_n3, plot_paths=plot_paths, stage_plots=stage_plots,
             provenance_footer=provenance_footer,
         )
@@ -154,7 +187,7 @@ def run_oligo_fluorescence(
 
     if stage in ("all", "reports"):
         md_text = build_oligo_markdown(
-            base_name, run_date, exp_title, operator, meta, design_info,
+            base_name, run_date, exp_title, resolved_op, meta, design_info,
             recipe_cols, recipe_rows, total_vol, df_wells, summary_primary, comp_df,
             has_quencher=has_q, has_n3=has_n3, plot_paths=plot_paths,
             provenance_footer=provenance_footer,
@@ -163,7 +196,7 @@ def run_oligo_fluorescence(
         atomic_write_text(md_out, md_text)
         written_files.append(md_out)
         pdf_out = build_oligo_latex_and_pdf(
-            base_name, run_date, exp_title, operator, meta,
+            base_name, run_date, exp_title, resolved_op, meta,
             recipe_cols, recipe_rows, total_vol, df_wells, summary_primary,
             dirs["latex"], dirs["pdf"],
             has_quencher=has_q, plot_paths=plot_paths,
@@ -174,4 +207,4 @@ def run_oligo_fluorescence(
             print("PDF:", pdf_out)
 
     qc_cnt = int((df_wells["Assigned"] & (df_wells["QC_Flag"] != "OK")).sum())
-    return meta, df_wells, summary_primary, qc_cnt
+    return meta, df_wells, summary_primary, qc_cnt, resolved_op, operator_source

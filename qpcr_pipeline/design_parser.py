@@ -192,7 +192,7 @@ def parse_md_design(md_path: Optional[Path]) -> Dict:
     fo_sec = _extract_section_body(text, r"Fluorescent\s+Oligos")
     if fo_sec.strip():
         info["fluorescent_oligos"] = [
-            re.sub(r"^[-*\d.)\s]+", "", ln).strip()
+            re.sub(r"^\s*(?:[-*]|\d+[.)])\s+", "", ln).strip()
             for ln in fo_sec.splitlines()
             if ln.strip().startswith(("-", "*")) or re.match(r"^\d+[.)]\s+", ln.strip())
         ]
@@ -207,9 +207,13 @@ def parse_md_design(md_path: Optional[Path]) -> Dict:
     if ps_cols and ps_rows:
         info["plate_samples"] = [dict(zip(ps_cols, r)) for r in ps_rows if len(r) == len(ps_cols)]
 
-    rt_sec = _extract_section_body(text, r"Temperatures")
+    rt_sec = _extract_section_body(text, r"(?:Read\s+)?Temperatures")
     if rt_sec.strip():
-        info["read_temperatures"] = [int(t) for t in re.findall(r"(\d{2,3})\s*°?\s*C", rt_sec)]
+        parsed_temps: List[float] = []
+        for m_t in re.finditer(r"(?<![\w.])([+-]?\d+(?:\.\d+)?)\s*°?\s*C", rt_sec):
+            val = float(m_t.group(1))
+            parsed_temps.append(int(val) if val.is_integer() else val)
+        info["read_temperatures"] = parsed_temps
 
     return info
 

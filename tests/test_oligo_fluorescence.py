@@ -1,13 +1,28 @@
 """Tests for non-qPCR oligo fluorescence extraction, QC, quenching, plots, PPTX, and reports."""
 
 import json
+import logging
 import zipfile
 
+import matplotlib.pyplot as plt
+import numpy as np
 import pandas as pd
+import pytest
 from pptx import Presentation
 
 from qpcr_pipeline import cli
+from qpcr_pipeline.design_parser import parse_md_design
+from qpcr_pipeline.errors import InputError
+from qpcr_pipeline.oligo_fluor_metrics import (
+    assign_plate_qc,
+    build_cross_stage_comparison,
+    has_any_quencher,
+    select_best_n3,
+    summarize_oligo_fluorescence,
+)
 from qpcr_pipeline.oligo_fluor_parser import is_oligo_fluorescence_eds, parse_oligo_fluor_eds
+from qpcr_pipeline.oligo_fluor_reports import build_oligo_markdown
+from qpcr_pipeline.plotting import save_dual
 
 
 def _write_synthetic_oligo_v2(path, *, with_quencher=True, n_rep=4, single_read=False):
@@ -163,3 +178,154 @@ def test_oligo_fluor_v1_xml_fallback(tmp_path):
     assert len(records) == 2
     assert records[0]["Signal"] == 100000.0
     assert records[1]["Signal"] == 300000.0
+
+
+def test_negative_quencher_not_classified_as_quenched():
+    df = pd.DataFrame([{"Target": "P1", "Sample_Name": "S1", "Condition": "No quencher", "Assigned": True}])
+    plate_samples = [{"Sample": "S1", "Description": "No quencher"}]
+    assert has_any_quencher(df, plate_samples) is False
+    plate_samples_pos = [{"Sample": "S1", "Description": "Quencher complement"}]
+    assert has_any_quencher(df, plate_samples_pos) is True
+
+
+def test_missing_oligo_baseline_emits_nan_and_warning(caplog):
+    records = [
+        {"Well": "A1", "Row": "A", "Col": 1, "Target": "P1", "Dye": "FAM", "Sample_Name": "CompA",
+         "Read_Index": 0, "Read_Label": "Read 1", "Read_Short": "R1", "Temp_C": 25.0,
+         "Signal": 1000.0, "ROX_Signal": 100.0, "Bubble_Found": False, "Assigned": True},
+    ]
+    df = assign_plate_qc(pd.DataFrame(records))
+    with caplog.at_level(logging.WARNING):
+        summary = summarize_oligo_fluorescence(df, has_quencher=False)
+    assert np.isnan(summary["Ratio_vs_Oligo"].iloc[0])
+    assert any("No explicit 'Oligo' baseline" in m for m in caplog.messages)
+
+
+def test_n3_selection_requires_complete_reads_and_same_temp_keys():
+    records = []
+    # 4 wells across 2 same-temp reads (25.0 C), well A1 missing Read 1
+    for i, w in enumerate(["A1", "A2", "A3", "A4"]):
+        for ri in (0, 1):
+            sig = np.nan if (w == "A1" and ri == 0) else 1000.0 + i * 10.0 + ri * 50.0
+            records.append({
+                "Well": w, "Row": "A", "Col": i + 1, "Target": "P1", "Dye": "FAM",
+                "Sample_Name": "Oligo", "Read_Index": ri, "Read_Label": f"Read {ri+1}",
+                "Read_Short": f"R{ri+1}", "Temp_C": 25.0, "Signal": sig,
+                "ROX_Signal": 100.0, "Bubble_Found": False, "Assigned": True,
+            })
+    df = assign_plate_qc(pd.DataFrame(records))
+    df, selected_map, has_n3 = select_best_n3(df)
+    assert has_n3 is True
+    assert selected_map[("P1", "Oligo")] == ["A2", "A3", "A4"]
+    summary = summarize_oligo_fluorescence(df, has_quencher=False)
+    comp = build_cross_stage_comparison(df, summary, has_quencher=False)
+    assert "r0_Mean" in comp.columns and "r1_Mean" in comp.columns
+
+
+def test_design_parser_bullet_and_decimal_temps(tmp_path):
+    md = tmp_path / "design.md"
+    md.write_text(
+        "### Fluorescent Oligos\n- -5'-Probe\n- 5'-ProbeB\n\n"
+        "### Read Temperatures\n- 37.5 °C\n- -2.5 °C\n",
+        encoding="utf-8",
+    )
+    info = parse_md_design(md)
+    assert info["fluorescent_oligos"] == ["-5'-Probe", "5'-ProbeB"]
+    assert info["read_temperatures"] == [37.5, -2.5]
+
+
+def test_v1_missing_signal_and_out_of_range_well(tmp_path):
+    eds = tmp_path / "14-12-2026 - V1Missing.eds"
+    exp_xml = '<?xml version="1.0" encoding="UTF-8"?><Experiment><Name>V1</Name><Operator>Op1</Operator></Experiment>'
+    plate_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?><Plate><Rows>8</Rows><Columns>12</Columns>'
+        '<FeatureMap><Feature><Id>sample</Id></Feature>'
+        '<FeatureValue><Index>0</Index><FeatureItem><Sample><Name>Oligo</Name></Sample></FeatureItem></FeatureValue>'
+        '</FeatureMap></Plate>'
+    )
+    mc_xml = '<?xml version="1.0" encoding="UTF-8"?><MulticomponentData><TCStageFlags>[3]</TCStageFlags><SampleTemperatures>25.0</SampleTemperatures></MulticomponentData>'
+    with zipfile.ZipFile(eds, "w") as zf:
+        zf.writestr("apldbio/sds/experiment.xml", exp_xml)
+        zf.writestr("apldbio/sds/plate_setup.xml", plate_xml)
+        zf.writestr("apldbio/sds/multicomponentdata.xml", mc_xml)
+    _, records = parse_oligo_fluor_eds(eds)
+    assert len(records) == 1
+    assert np.isnan(records[0]["Signal"])
+    df = assign_plate_qc(pd.DataFrame(records))
+    assert df["QC_Flag"].iloc[0] == "MISSING_SIGNAL"
+
+    # Out-of-range well index -> InputError
+    plate_bad = plate_xml.replace("<Index>0</Index>", "<Index>999</Index>")
+    with zipfile.ZipFile(eds, "w") as zf:
+        zf.writestr("apldbio/sds/experiment.xml", exp_xml)
+        zf.writestr("apldbio/sds/plate_setup.xml", plate_bad)
+        zf.writestr("apldbio/sds/multicomponentdata.xml", mc_xml)
+    with pytest.raises(InputError):
+        parse_oligo_fluor_eds(eds)
+
+
+def test_save_dual_closes_fig_on_svg_error(tmp_path, monkeypatch):
+    fig, ax = plt.subplots()
+    ax.plot([0, 1], [0, 1])
+    closed = []
+    orig_close = plt.close
+    monkeypatch.setattr(plt, "close", lambda f=None: (closed.append(f), orig_close(f)))
+
+    def fail_svg(*args, **kwargs):
+        if str(args[0]).endswith(".svg"):
+            raise OSError("svg write failed")
+
+    orig_savefig = fig.savefig
+    monkeypatch.setattr(fig, "savefig", lambda p, **kw: fail_svg(p) if str(p).endswith(".svg") else orig_savefig(p, **kw))
+    written = []
+    with pytest.raises(OSError):
+        save_dual(fig, tmp_path, tmp_path, "base", "stem", written_files=written)
+    assert len(closed) == 1
+    assert len(written) == 1 and written[0].suffix == ".png"
+
+
+def test_cli_unsupported_flags_and_provenance_effective_mode(tmp_path, monkeypatch):
+    eds = _write_synthetic_oligo_v2(tmp_path / "14-12-2026 - ProvTest.eds", with_quencher=False, n_rep=3, single_read=True)
+    monkeypatch.setattr("sys.argv", ["qpcr-analyze", str(eds), "--mode", "oligo-fluorescence", "--telemetry", "on"])
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+    assert exc.value.code != 0
+
+    monkeypatch.setattr("sys.argv", ["qpcr-analyze", str(eds), "--mode", "auto", "--stage", "analyze"])
+    cli.main()
+    prov = json.loads((cli.output_dir_for(eds) / "provenance.json").read_text(encoding="utf-8"))
+    assert prov["run"]["args"]["effective_mode"] == "oligo-fluorescence"
+    assert "analysis_params" not in prov
+
+
+def test_markdown_pipe_escaping():
+    df_w = pd.DataFrame([{"Well": "A1", "Target": "P1", "Sample_Name": "S1", "Condition": "A | B", "Read_Label": "R1", "Signal": 100.0, "QC_Flag": "OK", "Selected_n3": True, "Assigned": True, "Read_Index": 0}])
+    df_s = pd.DataFrame([{"Target": "P1", "Dye": "FAM", "Sample_Name": "S1", "Condition": "A | B", "Read_Index": 0, "Read_Label": "R1", "Read_Short": "R1", "Temp_C": 25.0, "N": 1, "Mean": 100.0, "SD": 0.0, "CV_Pct": 0.0, "Ratio_vs_Oligo": 1.0, "Delta_vs_Oligo": 0.0}])
+    df_c = pd.DataFrame([{"Target": "P1", "Dye": "FAM", "Sample_Name": "S1", "Condition": "A | B", "r0_Mean": 100.0, "r0_Ratio": 1.0}])
+    md = build_oligo_markdown(
+        "b", "2026-12-14", "T", "Op",
+        {"n_rows": 8, "n_cols": 12, "reads": [{"read_index": 0, "label": "R1"}]},
+        {}, [], [], "10 uL", df_w, df_s, df_c,
+        has_quencher=False, has_n3=False, plot_paths={}, provenance_footer="footer",
+    )
+    assert "A \\| B" in md
+
+
+def test_oligo_fluor_all_null_signals_handled_cleanly(tmp_path, monkeypatch):
+    eds = tmp_path / "14-12-2026 - NullSig.eds"
+    with zipfile.ZipFile(eds, "w") as zf:
+        zf.writestr("summary.json", json.dumps({"name": "NullSig", "blockType": "BLOCK_96W"}))
+        zf.writestr("setup/run_method.json", json.dumps({"stages": [{"type": "HOLD", "repeat": 1, "steps": [{"ramp": {"temperature": 25.0}, "hold": {"duration": 60, "collectionProfile": {"processing": "QUANT"}}}]}]}))
+        zf.writestr("setup/plate_setup.json", json.dumps({
+            "blockType": "BLOCK_96W",
+            "targets": [{"name": "P1", "reporter": "FAM"}],
+            "samples": [{"name": "Oligo"}],
+            "wells": [{"index": 0, "sampleName": "Oligo", "targetAssignments": [{"targetName": "P1"}]}],
+        }))
+        zf.writestr("primary/multicomponent_data.json", json.dumps({"wellData": [{"wellIndex": 0, "temperatures": [25.0], "dyeData": [{"dyeName": "FAM", "fluorescences": [None]}]}]}))
+
+    monkeypatch.setattr("sys.argv", ["qpcr-analyze", str(eds), "--mode", "oligo-fluorescence", "--stage", "all"])
+    cli.main()
+    out_dir = cli.output_dir_for(eds)
+    assert (out_dir / "csv" / "14-12-2026 - NullSig.csv").is_file()
+    assert (out_dir / "csv" / "14-12-2026 - NullSig_metadata.json").is_file()
