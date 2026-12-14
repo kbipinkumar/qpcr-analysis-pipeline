@@ -226,24 +226,24 @@ def select_best_n3(df_wells: pd.DataFrame) -> Tuple[pd.DataFrame, Dict[Tuple[str
         return out, {}, False
 
     all_reads = sorted(int(r) for r in out["Read_Index"].unique())
-    selected_map: Dict[Tuple[str, str], List[str]] = {}
+    selected_map: Dict[Tuple[str, str, str], List[str]] = {}
     selected_wells_set = set()
     has_any_complete_n3 = False
 
-    for (target, sample), grp in active.groupby(["Target", "Sample_Name"], sort=False):
+    for (target, sample, dye), grp in active.groupby(["Target", "Sample_Name", "Dye"], sort=False):
         piv = grp.pivot_table(index="Well", columns="Read_Index", values="Signal", aggfunc="first")
         piv = piv.reindex(columns=all_reads)
         complete_wells = [str(w) for w, row in piv.iterrows() if row.notna().all()]
         if len(complete_wells) < 3:
-            selected_map[(str(target), str(sample))] = []
+            selected_map[(str(target), str(sample), str(dye))] = []
             continue
 
         mat = piv.loc[complete_wells].to_numpy(dtype=float)
         n_cand = math.comb(len(complete_wells), 3)
         if n_cand > MAX_N3_COMBINATIONS:
             logger.warning(
-                "Target %s / %s has %d combinations (> %d limit); evaluating first %d triples.",
-                target, sample, n_cand, MAX_N3_COMBINATIONS, MAX_N3_COMBINATIONS,
+                "Target %s / %s / %s has %d combinations (> %d limit); evaluating first %d triples.",
+                target, sample, dye, n_cand, MAX_N3_COMBINATIONS, MAX_N3_COMBINATIONS,
             )
 
         best_key: Optional[Tuple[float, float]] = None
@@ -260,12 +260,16 @@ def select_best_n3(df_wells: pd.DataFrame) -> Tuple[pd.DataFrame, Dict[Tuple[str
 
         chosen = [complete_wells[i] for i in best_idx]
         has_any_complete_n3 = True
-        selected_map[(str(target), str(sample))] = chosen
+        selected_map[(str(target), str(sample), str(dye))] = chosen
         for w in chosen:
-            selected_wells_set.add((str(target), str(sample), w))
+            selected_wells_set.add((str(target), str(sample), str(dye), w))
 
     out["Selected_N3"] = [
-        bool(r["Assigned"] and pd.notna(r["Signal"]) and (str(r["Target"]), str(r["Sample_Name"]), str(r["Well"])) in selected_wells_set)
+        bool(
+            r["Assigned"]
+            and pd.notna(r["Signal"])
+            and (str(r["Target"]), str(r["Sample_Name"]), str(r["Dye"]), str(r["Well"])) in selected_wells_set
+        )
         for _, r in out.iterrows()
     ]
     return out, selected_map, has_any_complete_n3
@@ -277,20 +281,28 @@ def build_cross_stage_comparison(
     *,
     has_quencher: bool,
     plate_samples: Optional[List[Dict[str, str]]] = None,
+    reads_meta: Optional[List[Dict[str, Any]]] = None,
 ) -> pd.DataFrame:
-    """Build cross-stage comparison table keyed by Read_Index (preserving same-temp reads)."""
+    """Build cross-stage comparison table keyed by Read_Index (preserving same-temp reads and Dye)."""
     if summary_df.empty:
         return pd.DataFrame()
-    reads = summary_df[["Read_Index", "Read_Short"]].drop_duplicates().sort_values("Read_Index")
-    read_list = [(int(r["Read_Index"]), str(r["Read_Short"])) for _, r in reads.iterrows()]
+    if reads_meta:
+        read_list = sorted(
+            [(int(r["read_index"]), str(r.get("short_label") or r.get("label") or f"Read {int(r['read_index']) + 1}")) for r in reads_meta],
+            key=lambda x: x[0],
+        )
+    else:
+        reads = df_wells[["Read_Index", "Read_Short"]].drop_duplicates().sort_values("Read_Index")
+        read_list = [(int(r["Read_Index"]), str(r["Read_Short"])) for _, r in reads.iterrows()]
     active = df_wells[df_wells["Assigned"] & df_wells["Signal"].notna()]
     desc_map = _sample_desc_map(plate_samples)
 
     rows: List[Dict[str, Any]] = []
-    for (target, sample), grp in summary_df.groupby(["Target", "Sample_Name"], sort=False):
+    for (target, sample, dye), grp in summary_df.groupby(["Target", "Sample_Name", "Dye"], sort=False):
         by_r = {int(r["Read_Index"]): r for _, r in grp.iterrows()}
         rec: Dict[str, Any] = {
             "Target": target,
+            "Dye": dye,
             "Sample_Name": sample,
             "Condition": desc_map.get(str(sample), str(sample)),
         }
@@ -306,12 +318,23 @@ def build_cross_stage_comparison(
         if len(read_list) >= 2:
             r0 = read_list[0][0]
             rl = read_list[-1][0]
+            m0 = means_by_r[r0]
+            ml = means_by_r[rl]
             if len(read_list) >= 3:
                 r1 = read_list[1][0]
-                rec["Mid_vs_Pre_Pct"] = (100.0 * means_by_r[r1] / means_by_r[r0]) if (means_by_r[r0] and not math.isnan(means_by_r[r0])) else float("nan")
-            rec["Post_vs_Pre_Pct"] = (100.0 * means_by_r[rl] / means_by_r[r0]) if (means_by_r[r0] and not math.isnan(means_by_r[r0])) else float("nan")
+                m1 = means_by_r[r1]
+                rec["Mid_vs_Pre_Pct"] = (
+                    (100.0 * m1 / m0)
+                    if (not math.isnan(m0) and m0 != 0.0 and not math.isnan(m1))
+                    else float("nan")
+                )
+            rec["Post_vs_Pre_Pct"] = (
+                (100.0 * ml / m0)
+                if (not math.isnan(m0) and m0 != 0.0 and not math.isnan(ml))
+                else float("nan")
+            )
 
-            w_sub = active[(active["Target"] == target) & (active["Sample_Name"] == sample)]
+            w_sub = active[(active["Target"] == target) & (active["Sample_Name"] == sample) & (active["Dye"] == dye)]
             piv = w_sub.pivot_table(index="Well", columns="Read_Index", values="Signal", aggfunc="first")
             if r0 in piv.columns and rl in piv.columns:
                 rec["p_Post_vs_Pre"] = _paired_ttest_p(piv[r0].to_numpy(dtype=float), piv[rl].to_numpy(dtype=float))
