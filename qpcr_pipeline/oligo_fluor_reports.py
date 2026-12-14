@@ -4,6 +4,7 @@ from pathlib import Path
 import platform
 import sys
 from typing import Any, Dict, List, Optional
+from urllib.parse import quote
 
 import matplotlib
 import numpy as np
@@ -140,7 +141,7 @@ def build_oligo_markdown(
         if p is not None:
             lines.append(f"### {title}")
             lines.append("")
-            lines.append(f"![{title}](../png/{p.name.replace(' ', '%20')})")
+            lines.append(f"![{title}](../png/{quote(p.name)})")
             lines.append("")
 
     lines.extend([
