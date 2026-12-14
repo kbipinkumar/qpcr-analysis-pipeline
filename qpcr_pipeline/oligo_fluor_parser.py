@@ -82,7 +82,7 @@ def _extract_v2_read_stages(stages_raw: Any) -> List[Dict[str, Any]]:
                     "short_label": f"{t_lbl} {suffix}".strip(),
                     "temp_c": temp_c,
                     "duration_s": dur,
-                    "stage_type": stype or "HOLD",
+                    "stage_type": stype or None,
                 })
     return reads
 
@@ -101,8 +101,22 @@ def _parse_v2_oligo_fluor(zf: zipfile.ZipFile, names: Set[str], eds_path: Path) 
     reads_from_method = bool(reads)
 
     inst_type = str(summary.get("instrumentType") or "").strip()
-    block_type = str(summary.get("blockType") or plate.get("blockType") or "").strip()
+    sum_block = str(summary.get("blockType") or "").strip()
+    plate_block = str(plate.get("blockType") or "").strip()
+    block_type = sum_block or plate_block
+    block_src = "summary.json#blockType" if sum_block else ("setup/plate_setup.json#blockType" if plate_block else None)
     instrument = f"{inst_type} ({block_type})" if (inst_type and block_type) else (inst_type or None)
+    inst_src = (
+        f"file:summary.json#instrumentType+{block_src}"
+        if (inst_type and block_src)
+        else ("file:summary.json#instrumentType" if inst_type else "not_recorded")
+    )
+    if block_src:
+        plate_src = f"derived:{block_src}"
+    elif plate.get("rows") is not None and plate.get("columns") is not None:
+        plate_src = "derived:setup/plate_setup.json#rows*columns"
+    else:
+        plate_src = "derived:summary.json#rows*columns"
     passive_ref = str(plate.get("passiveReference") or "").strip() or None
     lid_raw = run_method.get("coverTemperature")
     vol_raw = run_method.get("sampleVolume")
@@ -143,11 +157,17 @@ def _parse_v2_oligo_fluor(zf: zipfile.ZipFile, names: Set[str], eds_path: Path) 
         )
 
     if not reads and n_timepoints > 0:
-        logger.warning("No QUANT stages in setup/run_method.json; synthesizing %d read label(s) from fluorescence arrays.", n_timepoints)
+        msg = f"No QUANT stages in setup/run_method.json; synthesizing {n_timepoints} read label(s) from fluorescence arrays (stage_type unavailable)."
+        logger.warning(msg)
+        warnings.append(msg)
         reads = [
-            {"read_index": i, "label": f"Read {i + 1}", "short_label": f"Read {i + 1}", "temp_c": None, "duration_s": None, "stage_type": "HOLD"}
+            {"read_index": i, "label": f"Read {i + 1}", "short_label": f"Read {i + 1}", "temp_c": None, "duration_s": None, "stage_type": None}
             for i in range(n_timepoints)
         ]
+    elif any(r.get("stage_type") is None for r in reads):
+        msg = "One or more QUANT stages in setup/run_method.json lack an explicit stage type."
+        logger.warning(msg)
+        warnings.append(msg)
 
     setup_by_idx: Dict[int, Dict[str, Any]] = {}
     for w in plate.get("wells") or []:
@@ -249,10 +269,10 @@ def _parse_v2_oligo_fluor(zf: zipfile.ZipFile, names: Set[str], eds_path: Path) 
         "experiment_id": "file:summary.json#name" if summary.get("name") else "file:summary.json#experimentName",
         "run_id": "file:summary.json#runStatus",
         "experimenter_id": "not_recorded",
-        "instrument": "file:summary.json#instrumentType+blockType" if (inst_type and block_type) else "file:summary.json#instrumentType",
+        "instrument": inst_src,
         "date_made": "file:run/run_summary.json#startTime" if run_sum.get("startTime") is not None else "file:summary.json#createdTime",
         "date_updated": "file:run/run_summary.json#endTime" if run_sum.get("endTime") is not None else "file:summary.json#modifiedTime",
-        "plate_format": "derived:blockType" if block_type else "derived:rows*columns",
+        "plate_format": plate_src,
         "software": "file:summary.json#analysis.primary+run/run_summary.json#firmwareVersion",
         "lid_temp_c": "file:setup/run_method.json#coverTemperature",
         "sample_volume": "file:setup/run_method.json#sampleVolume",
@@ -260,6 +280,7 @@ def _parse_v2_oligo_fluor(zf: zipfile.ZipFile, names: Set[str], eds_path: Path) 
         "instrument_serial": "file:run/run_summary.json#instrumentSerialNumber",
         "firmware": "file:run/run_summary.json#firmwareVersion",
         "total_timepoints": "derived:setup/run_method.json#QUANT_steps" if reads_from_method else "derived:primary/multicomponent_data.json#fluorescences",
+        "reads_stage_type": "file:setup/run_method.json#stages[].type" if (reads and all(r.get("stage_type") is not None for r in reads)) else "not_recorded",
     }
     meta["_sources"] = _finalize_sources(meta, sources)
     return meta, records
@@ -306,9 +327,20 @@ def _parse_v1_oligo_fluor(zf: zipfile.ZipFile, names: Set[str], eds_path: Path) 
         w_idx = int(sd.attrib["WellIndex"])
         if not (0 <= w_idx < n_rows * n_cols):
             raise InputError(f"Out-of-range v1 SignalData WellIndex {w_idx} for {n_rows}x{n_cols} plate in {eds_path.name}")
-        sig_data[w_idx] = json.loads(sd.findtext("ChannelData") or "[]")
+        ch_arrays: List[List[float]] = []
+        for ch_el in sd.findall("ChannelData"):
+            vals = json.loads(ch_el.text or "[]")
+            if isinstance(vals, list):
+                if vals and isinstance(vals[0], list):
+                    ch_arrays.extend(vals)
+                else:
+                    ch_arrays.append(vals)
+        sig_data[w_idx] = ch_arrays
 
     n_pts = max((len(arr[0]) for arr in sig_data.values() if arr), default=1)
+    v1_stage_warn = "v1 multicomponentdata.xml lacks thermal stage types; synthesized read stage_type set to None."
+    logger.warning(v1_stage_warn)
+    warnings.append(v1_stage_warn)
     reads = [
         {
             "read_index": i,
@@ -316,7 +348,7 @@ def _parse_v1_oligo_fluor(zf: zipfile.ZipFile, names: Set[str], eds_path: Path) 
             "short_label": f"Read {i + 1}",
             "temp_c": None,
             "duration_s": None,
-            "stage_type": "HOLD",
+            "stage_type": None,
         }
         for i in range(n_pts)
     ]
@@ -374,6 +406,10 @@ def _parse_v1_oligo_fluor(zf: zipfile.ZipFile, names: Set[str], eds_path: Path) 
         logger.warning(msg)
         warnings.append(msg)
 
+    v1_start_txt = exp_xml.findtext("RunStartTime")
+    v1_created_txt = exp_xml.findtext("CreatedTime")
+    v1_end_txt = exp_xml.findtext("RunEndTime")
+    v1_mod_txt = exp_xml.findtext("ModifiedTime")
     meta = {
         "source_type": "eds_oligo_fluorescence",
         "eds_spec_version": (manifest.get("Specification-Version") or "").strip() or None,
@@ -381,8 +417,8 @@ def _parse_v1_oligo_fluor(zf: zipfile.ZipFile, names: Set[str], eds_path: Path) 
         "run_id": (exp_xml.findtext("RunState") or "").strip() or None,
         "experimenter_id": (exp_xml.findtext("Operator") or "").strip() or None,
         "instrument": (exp_xml.findtext("InstrumentTypeId") or "").strip() or None,
-        "date_made": _epoch_ms_to_iso(exp_xml.findtext("RunStartTime") or exp_xml.findtext("CreatedTime")),
-        "date_updated": _epoch_ms_to_iso(exp_xml.findtext("RunEndTime") or exp_xml.findtext("ModifiedTime")),
+        "date_made": _epoch_ms_to_iso(v1_start_txt if (v1_start_txt or "").strip() else v1_created_txt),
+        "date_updated": _epoch_ms_to_iso(v1_end_txt if (v1_end_txt or "").strip() else v1_mod_txt),
         "plate_format": f"{n_rows}x{n_cols} ({n_rows * n_cols}-well)",
         "n_rows": n_rows,
         "n_cols": n_cols,
@@ -404,8 +440,16 @@ def _parse_v1_oligo_fluor(zf: zipfile.ZipFile, names: Set[str], eds_path: Path) 
         "run_id": "file:apldbio/sds/experiment.xml#RunState",
         "experimenter_id": "file:apldbio/sds/experiment.xml#Operator",
         "instrument": "file:apldbio/sds/experiment.xml#InstrumentTypeId",
-        "date_made": "file:apldbio/sds/experiment.xml#RunStartTime",
-        "date_updated": "file:apldbio/sds/experiment.xml#RunEndTime",
+        "date_made": (
+            "file:apldbio/sds/experiment.xml#RunStartTime"
+            if (v1_start_txt or "").strip()
+            else ("file:apldbio/sds/experiment.xml#CreatedTime" if (v1_created_txt or "").strip() else "not_recorded")
+        ),
+        "date_updated": (
+            "file:apldbio/sds/experiment.xml#RunEndTime"
+            if (v1_end_txt or "").strip()
+            else ("file:apldbio/sds/experiment.xml#ModifiedTime" if (v1_mod_txt or "").strip() else "not_recorded")
+        ),
         "plate_format": "derived:Rows*Columns",
         "software": "file:apldbio/sds/Manifest.mf#Implementation-Title+Implementation-Version",
         "lid_temp_c": "not_recorded",
@@ -414,6 +458,7 @@ def _parse_v1_oligo_fluor(zf: zipfile.ZipFile, names: Set[str], eds_path: Path) 
         "instrument_serial": "not_recorded",
         "firmware": "not_recorded",
         "total_timepoints": "derived:apldbio/sds/multicomponentdata.xml#ChannelData",
+        "reads_stage_type": "not_recorded",
     }
     meta["_sources"] = _finalize_sources(meta, sources)
     return meta, records
