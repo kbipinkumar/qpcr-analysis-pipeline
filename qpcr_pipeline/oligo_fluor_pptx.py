@@ -54,7 +54,7 @@ def build_oligo_pptx(
     n_assigned = int(df_wells[df_wells["Read_Index"] == 0]["Assigned"].sum()) if not df_wells.empty else 0
     usable_ns = sorted({
         int(cnt)
-        for cnt in df_wells[df_wells["Assigned"] & df_wells["Signal"].notna()].groupby(["Read_Index", "Target", "Sample_Name"])["Well"].nunique()
+        for cnt in df_wells[df_wells["Assigned"] & df_wells["Signal"].notna()].groupby(["Read_Index", "Target", "Sample_Name", "Dye"])["Well"].nunique()
     }) if not df_wells.empty else []
     if len(usable_ns) == 1:
         n_label = f"n = {usable_ns[0]}"
@@ -138,7 +138,7 @@ def build_oligo_pptx(
 
         read_ids = [int(r["read_index"]) for r in reads]
         read_shorts = [str(r["short_label"]) for r in reads]
-        cols = ["Target", "Sample"] + [f"{rs} (F/F0)" for rs in read_shorts]
+        cols = ["Target", "Dye", "Sample"] + [f"{rs} (F/F0)" for rs in read_shorts]
         if len(reads) >= 3:
             cols.append(f"{read_shorts[1]}/{read_shorts[0]}")
         if len(reads) >= 2:
@@ -148,11 +148,11 @@ def build_oligo_pptx(
         for j, h in enumerate(cols):
             c = ctbl.cell(0, j); c.fill.solid(); c.fill.fore_color.rgb = RGB_HDR; c.vertical_anchor = MSO_ANCHOR.MIDDLE
             p = c.text_frame.paragraphs[0]; p.text = h; p.font.bold = True; p.font.size = Pt(9.5); p.font.color.rgb = RGB_WHITE
-            p.alignment = PP_ALIGN.LEFT if j < 2 else PP_ALIGN.CENTER
+            p.alignment = PP_ALIGN.LEFT if j < 3 else PP_ALIGN.CENTER
 
         for i, (_, r) in enumerate(comp_df.iterrows(), start=1):
             bg = RGB_ALT_ROW if i % 2 == 1 else RGB_WHITE
-            row_vals = [str(r["Target"]), str(r.get("Condition") or r["Sample_Name"])]
+            row_vals = [str(r["Target"]), str(r.get("Dye") or ""), str(r.get("Condition") or r["Sample_Name"])]
             for ri in read_ids:
                 m_v = _fmt_rfu(r.get(f"r{ri}_Mean"))
                 rat_v = r.get(f"r{ri}_Ratio")
@@ -169,7 +169,7 @@ def build_oligo_pptx(
             for j, tv in enumerate(row_vals):
                 c = ctbl.cell(i, j); c.fill.solid(); c.fill.fore_color.rgb = bg; c.vertical_anchor = MSO_ANCHOR.MIDDLE
                 p = c.text_frame.paragraphs[0]; p.text = tv; p.font.size = Pt(9.5); p.font.color.rgb = RGB_DARK
-                p.alignment = PP_ALIGN.LEFT if j < 2 else PP_ALIGN.CENTER
+                p.alignment = PP_ALIGN.LEFT if j < 3 else PP_ALIGN.CENTER
 
     # Slide 7: Full-Plate QC Heatmap
     if plot_paths.get("heatmap") is not None:
