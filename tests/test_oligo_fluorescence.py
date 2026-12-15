@@ -912,3 +912,21 @@ def test_latex_figures_constrain_height_and_keep_aspect_ratio(tmp_path, monkeypa
         has_quencher=False, plot_paths={"combined_primary": tmp_path / "p.png"},
     )
     assert "width=0.95\\textwidth,height=0.78\\textheight,keepaspectratio" in captured["tex"]
+
+
+def test_pptx_comparison_table_paginates_large_runs(tmp_path):
+    from qpcr_pipeline.oligo_fluor_pptx import build_oligo_pptx
+    reads = [{"read_index": 0, "label": "Read 1", "short_label": "R1"}]
+    df_w = pd.DataFrame([{"Well": "A1", "Target": "P1", "Dye": "FAM", "Sample_Name": "S0", "Read_Index": 0, "Signal": 100.0, "Assigned": True}])
+    comp_df = pd.DataFrame([
+        {"Target": "P1", "Dye": "FAM", "Sample_Name": f"S{i}", "Condition": f"S{i}", "r0_Mean": 100.0 + i, "r0_Ratio": 1.0}
+        for i in range(15)
+    ])
+    out_pptx = build_oligo_pptx("b", "2026-12-15", "T", "Op", {"reads": reads}, df_w, comp_df, tmp_path, has_quencher=False, has_n3=False, plot_paths={}, stage_plots=[])
+    prs = Presentation(str(out_pptx))
+    # Title, Setup, + 2 Comparison slides = 4 slides
+    assert len(prs.slides) == 4
+    t1 = next(sh.table for sh in prs.slides[2].shapes if sh.has_table)
+    t2 = next(sh.table for sh in prs.slides[3].shapes if sh.has_table)
+    assert len(t1.rows) == 11  # header + 10 rows
+    assert len(t2.rows) == 6   # header + 5 rows

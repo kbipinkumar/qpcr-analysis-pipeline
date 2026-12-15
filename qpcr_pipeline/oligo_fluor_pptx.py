@@ -130,12 +130,8 @@ def build_oligo_pptx(
         add_footer(s5, slide_num, run_date, meta, operator); slide_num += 1
         _add_picture_fit(s5, plot_paths["combined_n3"], 0.55, 1.22, 12.23, 5.58)
 
-    # Slide 6: Cross-Stage Comparison Summary Table
+    # Slide 6+: Cross-Stage Comparison Summary Table (paginated)
     if not comp_df.empty:
-        s6 = prs.slides.add_slide(layout)
-        add_title(s6, f"Cross-Stage Comparison Summary (Primary, {n_label})", "Mean fluorescence, F/F0 ratio, and % of pre-read")
-        add_footer(s6, slide_num, run_date, meta, operator); slide_num += 1
-
         read_ids = [int(r["read_index"]) for r in reads]
         read_shorts = [str(r["short_label"]) for r in reads]
         cols = ["Target", "Dye", "Sample"] + [f"{rs} (F/F0)" for rs in read_shorts]
@@ -144,32 +140,40 @@ def build_oligo_pptx(
         if len(reads) >= 2:
             cols.extend(["Post vs Pre (%)", "p (Post vs Pre)"])
 
-        ctbl = s6.shapes.add_table(len(comp_df) + 1, len(cols), Inches(0.45), Inches(1.22), Inches(12.43), Inches(min(5.5, 0.48 * (len(comp_df) + 1)))).table
-        for j, h in enumerate(cols):
-            c = ctbl.cell(0, j); c.fill.solid(); c.fill.fore_color.rgb = RGB_HDR; c.vertical_anchor = MSO_ANCHOR.MIDDLE
-            p = c.text_frame.paragraphs[0]; p.text = h; p.font.bold = True; p.font.size = Pt(9.5); p.font.color.rgb = RGB_WHITE
-            p.alignment = PP_ALIGN.LEFT if j < 3 else PP_ALIGN.CENTER
+        _rows_per_slide = 10
+        comp_chunks = [comp_df.iloc[i:i + _rows_per_slide] for i in range(0, len(comp_df), _rows_per_slide)]
+        for p_idx, chunk_df in enumerate(comp_chunks):
+            s6 = prs.slides.add_slide(layout)
+            page_sfx = f" ({p_idx + 1}/{len(comp_chunks)})" if len(comp_chunks) > 1 else ""
+            add_title(s6, f"Cross-Stage Comparison Summary (Primary, {n_label}){page_sfx}", "Mean fluorescence, F/F0 ratio, and % of pre-read")
+            add_footer(s6, slide_num, run_date, meta, operator); slide_num += 1
 
-        for i, (_, r) in enumerate(comp_df.iterrows(), start=1):
-            bg = RGB_ALT_ROW if i % 2 == 1 else RGB_WHITE
-            row_vals = [str(r["Target"]), str(r.get("Dye") or ""), str(r.get("Condition") or r["Sample_Name"])]
-            for ri in read_ids:
-                m_v = _fmt_rfu(r.get(f"r{ri}_Mean"))
-                rat_v = r.get(f"r{ri}_Ratio")
-                rat_s = f" ({float(rat_v):.2f}x)" if rat_v is not None and pd.notna(rat_v) else ""
-                row_vals.append(f"{m_v}{rat_s}")
-            if len(reads) >= 3:
-                mv = r.get("Mid_vs_Pre_Pct")
-                row_vals.append("—" if pd.isna(mv) else f"{float(mv):.1f}%")
-            if len(reads) >= 2:
-                pv = r.get("Post_vs_Pre_Pct")
-                row_vals.append("—" if pd.isna(pv) else f"{float(pv):.1f}%")
-                pval = r.get("p_Post_vs_Pre")
-                row_vals.append("—" if pd.isna(pval) else f"{float(pval):.4f}")
-            for j, tv in enumerate(row_vals):
-                c = ctbl.cell(i, j); c.fill.solid(); c.fill.fore_color.rgb = bg; c.vertical_anchor = MSO_ANCHOR.MIDDLE
-                p = c.text_frame.paragraphs[0]; p.text = tv; p.font.size = Pt(9.5); p.font.color.rgb = RGB_DARK
+            ctbl = s6.shapes.add_table(len(chunk_df) + 1, len(cols), Inches(0.45), Inches(1.22), Inches(12.43), Inches(min(5.5, 0.48 * (len(chunk_df) + 1)))).table
+            for j, h in enumerate(cols):
+                c = ctbl.cell(0, j); c.fill.solid(); c.fill.fore_color.rgb = RGB_HDR; c.vertical_anchor = MSO_ANCHOR.MIDDLE
+                p = c.text_frame.paragraphs[0]; p.text = h; p.font.bold = True; p.font.size = Pt(9.5); p.font.color.rgb = RGB_WHITE
                 p.alignment = PP_ALIGN.LEFT if j < 3 else PP_ALIGN.CENTER
+
+            for i, (_, r) in enumerate(chunk_df.iterrows(), start=1):
+                bg = RGB_ALT_ROW if i % 2 == 1 else RGB_WHITE
+                row_vals = [str(r["Target"]), str(r.get("Dye") or ""), str(r.get("Condition") or r["Sample_Name"])]
+                for ri in read_ids:
+                    m_v = _fmt_rfu(r.get(f"r{ri}_Mean"))
+                    rat_v = r.get(f"r{ri}_Ratio")
+                    rat_s = f" ({float(rat_v):.2f}x)" if rat_v is not None and pd.notna(rat_v) else ""
+                    row_vals.append(f"{m_v}{rat_s}")
+                if len(reads) >= 3:
+                    mv = r.get("Mid_vs_Pre_Pct")
+                    row_vals.append("—" if pd.isna(mv) else f"{float(mv):.1f}%")
+                if len(reads) >= 2:
+                    pv = r.get("Post_vs_Pre_Pct")
+                    row_vals.append("—" if pd.isna(pv) else f"{float(pv):.1f}%")
+                    pval = r.get("p_Post_vs_Pre")
+                    row_vals.append("—" if pd.isna(pval) else f"{float(pval):.4f}")
+                for j, tv in enumerate(row_vals):
+                    c = ctbl.cell(i, j); c.fill.solid(); c.fill.fore_color.rgb = bg; c.vertical_anchor = MSO_ANCHOR.MIDDLE
+                    p = c.text_frame.paragraphs[0]; p.text = tv; p.font.size = Pt(9.5); p.font.color.rgb = RGB_DARK
+                    p.alignment = PP_ALIGN.LEFT if j < 3 else PP_ALIGN.CENTER
 
     # Slide 7: Full-Plate QC Heatmap
     if plot_paths.get("heatmap") is not None:
