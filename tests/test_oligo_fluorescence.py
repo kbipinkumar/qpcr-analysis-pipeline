@@ -719,3 +719,30 @@ def test_explicit_parse_rejects_v1_cycling_or_melt(tmp_path):
         zf.writestr("apldbio/sds/tcprotocol.xml", "<TCProtocol><TCStage><StageFlag>CYCLING</StageFlag><NumOfRepetitions>40</NumOfRepetitions></TCStage></TCProtocol>")
     with pytest.raises(InputError, match="cycling or melt"):
         parse_oligo_fluor_eds(cyc_eds)
+
+
+def test_v1_partial_channel_data_uses_tcstageflags_lower_bound(tmp_path):
+    eds = tmp_path / "14-12-2026 - V1PartialChan.eds"
+    exp_xml = '<?xml version="1.0" encoding="UTF-8"?><Experiment><Name>V1Part</Name></Experiment>'
+    plate_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?><Plate><Rows>8</Rows><Columns>12</Columns>'
+        '<PassiveReferenceDye>ROX</PassiveReferenceDye>'
+        '<FeatureMap><Feature><Id>sample</Id></Feature>'
+        '<FeatureValue><Index>0</Index><FeatureItem><Sample><Name>Oligo</Name></Sample></FeatureItem></FeatureValue>'
+        '</FeatureMap></Plate>'
+    )
+    mc_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?><MulticomponentData><TCStageFlags>[3, 3]</TCStageFlags>'
+        '<DyeData WellIndex="0"><DyeList>[FAM, ROX]</DyeList></DyeData>'
+        '<SignalData WellIndex="0"><ChannelData>[500.0]</ChannelData><ChannelData>[100.0]</ChannelData></SignalData>'
+        '</MulticomponentData>'
+    )
+    with zipfile.ZipFile(eds, "w") as zf:
+        zf.writestr("apldbio/sds/experiment.xml", exp_xml)
+        zf.writestr("apldbio/sds/plate_setup.xml", plate_xml)
+        zf.writestr("apldbio/sds/multicomponentdata.xml", mc_xml)
+
+    meta, recs = parse_oligo_fluor_eds(eds)
+    assert meta["total_timepoints"] == 2
+    assert len(recs) == 2
+    assert recs[0]["Signal"] == 500.0 and np.isnan(recs[1]["Signal"])
