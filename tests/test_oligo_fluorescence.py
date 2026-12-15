@@ -810,3 +810,20 @@ def test_v2_unassigned_multiplex_well_preserves_all_measured_dyes(tmp_path):
         (False, "FAM", 111.0),
         (False, "HEX", 222.0),
     ]
+
+
+def test_pptx_comparison_slide_labels_percentage_columns(tmp_path):
+    from qpcr_pipeline.oligo_fluor_pptx import build_oligo_pptx
+    reads = [
+        {"read_index": 0, "label": "Read 1", "short_label": "R1"},
+        {"read_index": 1, "label": "Read 2", "short_label": "R2"},
+        {"read_index": 2, "label": "Read 3", "short_label": "R3"},
+    ]
+    df_w = pd.DataFrame([{"Well": "A1", "Target": "P1", "Dye": "FAM", "Sample_Name": "Oligo", "Read_Index": 0, "Signal": 100.0, "Assigned": True}])
+    comp_df = pd.DataFrame([{"Target": "P1", "Dye": "FAM", "Sample_Name": "Oligo", "Condition": "Oligo", "r0_Mean": 100.0, "r0_Ratio": 1.0, "r1_Mean": 110.0, "r1_Ratio": 1.1, "r2_Mean": 120.0, "r2_Ratio": 1.2, "Mid_vs_Pre_Pct": 110.0, "Post_vs_Pre_Pct": 120.0, "p_Post_vs_Pre": 0.5}])
+    out_pptx = build_oligo_pptx("b", "2026-12-15", "T", "Op", {"reads": reads}, df_w, comp_df, tmp_path, has_quencher=False, has_n3=False, plot_paths={}, stage_plots=[])
+    prs = Presentation(str(out_pptx))
+    tbl = next(sh.table for sh in prs.slides[2].shapes if sh.has_table)
+    headers = [c.text for c in tbl.rows[0].cells]
+    assert "R2 vs R1 (%)" in headers
+    assert "Post vs Pre (%)" in headers

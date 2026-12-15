@@ -133,16 +133,16 @@ def build_oligo_pptx(
     # Slide 6: Cross-Stage Comparison Summary Table
     if not comp_df.empty:
         s6 = prs.slides.add_slide(layout)
-        add_title(s6, f"Cross-Stage Comparison Summary (Primary, {n_label})", "Mean fluorescence, F/F0 ratio, and stage % change")
+        add_title(s6, f"Cross-Stage Comparison Summary (Primary, {n_label})", "Mean fluorescence, F/F0 ratio, and % of pre-read")
         add_footer(s6, slide_num, run_date, meta, operator); slide_num += 1
 
         read_ids = [int(r["read_index"]) for r in reads]
         read_shorts = [str(r["short_label"]) for r in reads]
         cols = ["Target", "Dye", "Sample"] + [f"{rs} (F/F0)" for rs in read_shorts]
         if len(reads) >= 3:
-            cols.append(f"{read_shorts[1]}/{read_shorts[0]}")
+            cols.append(f"{read_shorts[1]} vs {read_shorts[0]} (%)")
         if len(reads) >= 2:
-            cols.extend(["Post/Pre", "p (Post vs Pre)"])
+            cols.extend(["Post vs Pre (%)", "p (Post vs Pre)"])
 
         ctbl = s6.shapes.add_table(len(comp_df) + 1, len(cols), Inches(0.45), Inches(1.22), Inches(12.43), Inches(min(5.5, 0.48 * (len(comp_df) + 1)))).table
         for j, h in enumerate(cols):
