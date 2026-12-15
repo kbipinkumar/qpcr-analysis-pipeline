@@ -241,6 +241,7 @@ def select_best_n3(df_wells: pd.DataFrame) -> Tuple[pd.DataFrame, Dict[Tuple[str
         return out, {}, False
     selected_map: Dict[Tuple[str, str, str], List[str]] = {}
     selected_wells_set = set()
+    truncated_groups: set[Tuple[str, str, str]] = set()
     has_any_complete_n3 = False
 
     for (target, sample, dye), grp in active.groupby(["Target", "Sample_Name", "Dye"], sort=False):
@@ -254,6 +255,7 @@ def select_best_n3(df_wells: pd.DataFrame) -> Tuple[pd.DataFrame, Dict[Tuple[str
         mat = piv.loc[complete_wells].to_numpy(dtype=float)
         n_cand = math.comb(len(complete_wells), 3)
         if n_cand > MAX_N3_COMBINATIONS:
+            truncated_groups.add((str(target), str(sample), str(dye)))
             logger.warning(
                 "Target %s / %s / %s has %d combinations (> %d limit); evaluating first %d triples.",
                 target, sample, dye, n_cand, MAX_N3_COMBINATIONS, MAX_N3_COMBINATIONS,
@@ -283,6 +285,10 @@ def select_best_n3(df_wells: pd.DataFrame) -> Tuple[pd.DataFrame, Dict[Tuple[str
             and pd.notna(r["Signal"])
             and (str(r["Target"]), str(r["Sample_Name"]), str(r["Dye"]), str(r["Well"])) in selected_wells_set
         )
+        for _, r in out.iterrows()
+    ]
+    out["N3_Search_Truncated"] = [
+        (str(r["Target"]), str(r["Sample_Name"]), str(r["Dye"])) in truncated_groups
         for _, r in out.iterrows()
     ]
     return out, selected_map, has_any_complete_n3

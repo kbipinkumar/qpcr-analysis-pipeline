@@ -930,3 +930,17 @@ def test_pptx_comparison_table_paginates_large_runs(tmp_path):
     t2 = next(sh.table for sh in prs.slides[3].shapes if sh.has_table)
     assert len(t1.rows) == 11  # header + 10 rows
     assert len(t2.rows) == 6   # header + 5 rows
+
+
+def test_n3_truncated_search_flagged_as_approximate():
+    records = [
+        {
+            "Well": f"A{i+1}", "Row": "A", "Column": i + 1, "Target": "P1", "Dye": "FAM",
+            "Sample_Name": "Oligo", "Read_Index": 0, "Read_Label": "R1", "Read_Short": "R1",
+            "Temp_C": 25.0, "Signal": 100.0 + i, "ROX_Signal": 10.0, "Bubble_Found": False, "Assigned": True,
+        }
+        for i in range(33)
+    ]
+    df, _, has_n3 = select_best_n3(assign_plate_qc(pd.DataFrame(records)))
+    assert has_n3 is True
+    assert bool(df["N3_Search_Truncated"].all()) is True

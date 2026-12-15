@@ -107,12 +107,21 @@ def run_oligo_fluorescence(
     written_files.append(meta_json)
 
     summary_n3 = pd.DataFrame()
+    n3_approx = False
     if has_n3:
         summary_n3 = summarize_oligo_fluorescence(df_wells, has_quencher=has_q, plate_samples=plate_samples, only_selected_n3=True)
         summary_n3["Selected_Wells"] = [
             ", ".join(selected_map.get((str(r["Target"]), str(r["Sample_Name"]), str(r["Dye"])), []))
             for _, r in summary_n3.iterrows()
         ]
+        trunc_col = df_wells["N3_Search_Truncated"] if "N3_Search_Truncated" in df_wells.columns else pd.Series(False, index=df_wells.index)
+        modes = []
+        for _, r in summary_n3.iterrows():
+            m = (df_wells["Target"] == r["Target"]) & (df_wells["Sample_Name"] == r["Sample_Name"]) & (df_wells["Dye"] == r["Dye"])
+            is_trunc = bool(trunc_col[m].any())
+            n3_approx = n3_approx or is_trunc
+            modes.append("approximate (capped)" if is_trunc else "exact")
+        summary_n3["N3_Selection_Mode"] = modes
         n3_csv = dirs["csv"] / f"{base_name}_summary_n3.csv"
         atomic_write_text(n3_csv, summary_n3.to_csv(index=False))
         written_files.append(n3_csv)
@@ -184,7 +193,7 @@ def run_oligo_fluorescence(
     if stage in ("all", "pptx", "reports"):
         out_pptx = build_oligo_pptx(
             base_name, run_date, exp_title, resolved_op, meta, df_wells, comp_df, dirs["pptx"],
-            has_quencher=has_q, has_n3=has_n3, plot_paths=plot_paths, stage_plots=stage_plots,
+            has_quencher=has_q, has_n3=has_n3, n3_approx=n3_approx, plot_paths=plot_paths, stage_plots=stage_plots,
             provenance_footer=provenance_footer,
         )
         written_files.append(out_pptx)

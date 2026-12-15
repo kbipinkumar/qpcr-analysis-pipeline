@@ -41,6 +41,7 @@ def build_oligo_pptx(
     *,
     has_quencher: bool,
     has_n3: bool,
+    n3_approx: bool = False,
     plot_paths: Dict[str, Optional[Path]],
     stage_plots: List[Dict[str, Any]],
     provenance_footer: str = "",
@@ -126,7 +127,12 @@ def build_oligo_pptx(
     # Slide 5: Conditional Secondary n=3 Chart
     if has_n3 and plot_paths.get("combined_n3") is not None:
         s5 = prs.slides.add_slide(layout)
-        add_title(s5, "Fluorescence Across Thermal Stages (Secondary, n = 3)", "Best 3 consistent replicates minimizing max %CV")
+        n3_sub = (
+            "Approximate 3 consistent replicates (combination search capped)"
+            if n3_approx
+            else "Best 3 consistent replicates minimizing max %CV"
+        )
+        add_title(s5, "Fluorescence Across Thermal Stages (Secondary, n = 3)", n3_sub)
         add_footer(s5, slide_num, run_date, meta, operator); slide_num += 1
         _add_picture_fit(s5, plot_paths["combined_n3"], 0.55, 1.22, 12.23, 5.58)
 
