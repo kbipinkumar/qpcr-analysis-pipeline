@@ -143,6 +143,10 @@ def _parse_v2_oligo_fluor(zf: zipfile.ZipFile, names: Set[str], eds_path: Path) 
     run_method = json.loads(zf.read("setup/run_method.json").decode("utf-8")) if "setup/run_method.json" in names else {}
     plate = json.loads(zf.read("setup/plate_setup.json").decode("utf-8")) if "setup/plate_setup.json" in names else {}
     multi = json.loads(zf.read("primary/multicomponent_data.json").decode("utf-8")) if "primary/multicomponent_data.json" in names else {}
+    if _has_v2_cycling_or_melt(run_method, multi):
+        raise InputError(
+            f"Archive '{eds_path.name}' contains cycling or continuous melt stages and cannot be parsed as oligo fluorescence."
+        )
 
     n_rows, n_cols = _derive_v2_plate_geometry(plate, summary, eds_path)
     warnings: List[str] = []

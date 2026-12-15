@@ -621,3 +621,15 @@ def test_v1_melt_only_export_not_classified_as_oligo(tmp_path):
         zf.writestr("apldbio/sds/multicomponentdata.xml", "<MulticomponentData><TCStageFlags>[3]</TCStageFlags></MulticomponentData>")
         zf.writestr("apldbio/sds/tcprotocol.xml", "<TCProtocol><TCStage><StageFlag>MELTCURVE</StageFlag><NumOfRepetitions>1</NumOfRepetitions></TCStage></TCProtocol>")
     assert is_oligo_fluorescence_eds(melt_tc_eds) is False
+
+
+def test_explicit_parse_rejects_v2_cycling_or_melt(tmp_path):
+    cyc_eds = tmp_path / "14-12-2026 - ExplicitPCR.eds"
+    with zipfile.ZipFile(cyc_eds, "w") as zf:
+        zf.writestr("summary.json", json.dumps({"name": "PCR", "blockType": "BLOCK_96W"}))
+        zf.writestr("setup/run_method.json", json.dumps({
+            "stages": [{"type": None, "repeat": 40, "steps": [{"ramp": {"temperature": 60.0}, "hold": {"duration": 30, "collectionProfile": {"processing": "QUANT"}}}]}],
+        }))
+        zf.writestr("primary/multicomponent_data.json", json.dumps({"wellData": []}))
+    with pytest.raises(InputError, match="cycling or continuous melt"):
+        parse_oligo_fluor_eds(cyc_eds)
