@@ -198,6 +198,8 @@ def test_negative_quencher_description_overrides_positive_sample_name():
     assert has_any_quencher(df, plate_samples) is False
     assert is_quencher_sample("BHQ_Control", [{"Sample": "BHQ_Control", "Description": "probe control"}]) is True
     assert is_quencher_sample("BHQ_Control") is True
+    assert is_quencher_sample("BHQ_Control", [{"Sample": "BHQ_Control", "Description": "BHQ-free"}]) is False
+    assert is_quencher_sample("S1", [{"Sample": "S1", "Description": "no BHQ"}]) is False
 
 
 def test_missing_oligo_baseline_emits_nan_and_warning(caplog):
