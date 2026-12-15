@@ -492,3 +492,71 @@ def test_v1_inferred_reporter_from_dyelist_included_in_active_dyes(tmp_path):
     comp = build_cross_stage_comparison(df_w, summary, has_quencher=False)
     md = build_oligo_markdown("b", "2026-12-14", "T", "Op", meta, {}, [], [], "10 uL", df_w, summary, comp, has_quencher=False, has_n3=False, plot_paths={})
     assert "FAM / ROX" in md
+
+
+def test_multiplex_well_assignments_v2_and_v1(tmp_path):
+    v2_eds = tmp_path / "14-12-2026 - V2Multiplex.eds"
+    with zipfile.ZipFile(v2_eds, "w") as zf:
+        zf.writestr("summary.json", json.dumps({"name": "V2Mux", "blockType": "BLOCK_96W"}))
+        zf.writestr("setup/run_method.json", json.dumps({
+            "stages": [{"type": "HOLD", "repeat": 1, "steps": [{"ramp": {"temperature": 25.0}, "hold": {"duration": 60, "collectionProfile": {"processing": "QUANT"}}}]}],
+        }))
+        zf.writestr("setup/plate_setup.json", json.dumps({
+            "blockType": "BLOCK_96W",
+            "passiveReference": "ROX",
+            "targets": [{"name": "T1", "reporter": "FAM"}, {"name": "T2", "reporter": "VIC"}],
+            "samples": [{"name": "Oligo"}],
+            "wells": [{"index": 0, "sampleName": "Oligo", "targetAssignments": [{"targetName": "T1"}, {"targetName": "T2"}]}],
+        }))
+        zf.writestr("primary/multicomponent_data.json", json.dumps({
+            "collectionPoints": [{"stage": 1, "step": 1, "cycle": 1, "point": 1}],
+            "wellData": [{
+                "wellIndex": 0,
+                "temperatures": [25.0],
+                "dyeData": [
+                    {"dyeName": "FAM", "fluorescences": [1100.0]},
+                    {"dyeName": "VIC", "fluorescences": [2200.0]},
+                    {"dyeName": "ROX", "fluorescences": [100.0]},
+                ],
+            }],
+        }))
+
+    meta_v2, recs_v2 = parse_oligo_fluor_eds(v2_eds)
+    assert meta_v2["active_dyes"] == ["FAM", "VIC"]
+    assert [(r["Target"], r["Dye"], r["Signal"]) for r in recs_v2] == [
+        ("T1", "FAM", 1100.0),
+        ("T2", "VIC", 2200.0),
+    ]
+
+    v1_eds = tmp_path / "14-12-2026 - V1Multiplex.eds"
+    exp_xml = '<?xml version="1.0" encoding="UTF-8"?><Experiment><Name>V1Mux</Name></Experiment>'
+    plate_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?><Plate><Rows>8</Rows><Columns>12</Columns>'
+        '<PassiveReferenceDye>ROX</PassiveReferenceDye>'
+        '<FeatureMap><Feature><Id>sample</Id></Feature>'
+        '<FeatureValue><Index>0</Index><FeatureItem><Sample><Name>Oligo</Name></Sample></FeatureItem></FeatureValue>'
+        '</FeatureMap>'
+        '<FeatureMap><Feature><Id>detector-task</Id></Feature>'
+        '<FeatureValue><Index>0</Index><FeatureItem><DetectorTaskList>'
+        '<DetectorTask><Detector><Name>T1</Name><Reporter>FAM</Reporter></Detector></DetectorTask>'
+        '<DetectorTask><Detector><Name>T2</Name><Reporter>VIC</Reporter></Detector></DetectorTask>'
+        '</DetectorTaskList></FeatureItem></FeatureValue>'
+        '</FeatureMap></Plate>'
+    )
+    mc_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?><MulticomponentData><TCStageFlags>[3]</TCStageFlags>'
+        '<DyeData WellIndex="0"><DyeList>[FAM, VIC, ROX]</DyeList></DyeData>'
+        '<SignalData WellIndex="0"><ChannelData>[3300.0]</ChannelData><ChannelData>[4400.0]</ChannelData><ChannelData>[100.0]</ChannelData></SignalData>'
+        '</MulticomponentData>'
+    )
+    with zipfile.ZipFile(v1_eds, "w") as zf:
+        zf.writestr("apldbio/sds/experiment.xml", exp_xml)
+        zf.writestr("apldbio/sds/plate_setup.xml", plate_xml)
+        zf.writestr("apldbio/sds/multicomponentdata.xml", mc_xml)
+
+    meta_v1, recs_v1 = parse_oligo_fluor_eds(v1_eds)
+    assert meta_v1["active_dyes"] == ["FAM", "VIC"]
+    assert [(r["Target"], r["Dye"], r["Signal"]) for r in recs_v1] == [
+        ("T1", "FAM", 3300.0),
+        ("T2", "VIC", 4400.0),
+    ]

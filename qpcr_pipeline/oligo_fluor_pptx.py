@@ -51,7 +51,7 @@ def build_oligo_pptx(
     layout = prs.slide_layouts[6]
 
     reads = meta.get("reads") or []
-    n_assigned = int(df_wells[df_wells["Read_Index"] == 0]["Assigned"].sum()) if not df_wells.empty else 0
+    n_assigned = int(df_wells.loc[df_wells["Assigned"], "Well"].nunique()) if not df_wells.empty else 0
     usable_ns = sorted({
         int(cnt)
         for cnt in df_wells[df_wells["Assigned"] & df_wells["Signal"].notna()].groupby(["Read_Index", "Target", "Sample_Name", "Dye"])["Well"].nunique()

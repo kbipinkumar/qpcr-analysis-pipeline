@@ -76,7 +76,7 @@ def build_oligo_markdown(
     provenance_footer: str = "",
 ) -> str:
     """Build Markdown report for non-qPCR oligo fluorescence acquisitions."""
-    n_assigned = int(df_wells[df_wells["Read_Index"] == 0]["Assigned"].sum()) if not df_wells.empty else 0
+    n_assigned = int(df_wells.loc[df_wells["Assigned"], "Well"].nunique()) if not df_wells.empty else 0
     lines = [
         f"# {exp_title} — Oligo Fluorescence Analysis",
         f"**Date:** {run_date or format_meta_value(meta.get('date_made'), '')[:10] or 'not recorded'} | **Operator:** {format_meta_value(operator)}",
@@ -211,7 +211,7 @@ def build_oligo_latex_and_pdf(
     written_files: Optional[List[Path]] = None,
 ) -> Optional[Path]:
     """Generate LaTeX report and compile PDF for oligo fluorescence acquisitions."""
-    n_assigned = int(df_wells[df_wells["Read_Index"] == 0]["Assigned"].sum()) if not df_wells.empty else 0
+    n_assigned = int(df_wells.loc[df_wells["Assigned"], "Well"].nunique()) if not df_wells.empty else 0
     recipe_tex = build_tex_recipe_section(recipe_cols, recipe_rows, total_vol)
     split_tex = _split_tables_tex(summary_primary, has_quencher)
     figs_tex_parts: List[str] = []

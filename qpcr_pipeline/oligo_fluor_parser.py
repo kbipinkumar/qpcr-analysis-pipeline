@@ -189,52 +189,57 @@ def _parse_v2_oligo_fluor(zf: zipfile.ZipFile, names: Set[str], eds_path: Path) 
         assigned = sw is not None
         sample_name = str(sw.get("sampleName") or "").strip() if sw else ""
         ta_list = (sw.get("targetAssignments") or []) if sw else []
-        target_name = str(ta_list[0].get("targetName") or "").strip() if (ta_list and isinstance(ta_list[0], dict)) else ""
+        target_names = list(dict.fromkeys(
+            str(ta.get("targetName") or "").strip()
+            for ta in ta_list
+            if isinstance(ta, dict) and str(ta.get("targetName") or "").strip()
+        )) or [""]
         mw = mc_by_idx.get(idx, {})
         bubble = bool(mw.get("bubbleFound"))
         temps_arr = mw.get("temperatures") or []
         dye_map = {str(dd.get("dyeName") or "").strip(): (dd.get("fluorescences") or []) for dd in (mw.get("dyeData") or [])}
         rox_arr = dye_map.get(passive_ref or "", [])
+        well_non_passive = [dn for dn in dye_map if dn and dn != passive_ref]
 
-        rep_dye: Optional[str] = target_reporter.get(target_name)
-        if not rep_dye:
-            well_non_passive = [dn for dn in dye_map if dn and dn != passive_ref]
-            if len(well_non_passive) == 1:
+        for target_name in target_names:
+            rep_dye: Optional[str] = target_reporter.get(target_name)
+            if not rep_dye and len(well_non_passive) == 1:
                 rep_dye = well_non_passive[0]
-        if not rep_dye:
-            if not assigned and not dye_map:
-                continue
-            unresolved_rep_wells.append(well)
-            sig_arr: List[Any] = []
-        else:
-            sig_arr = dye_map.get(rep_dye, [])
-            if not sig_arr and not assigned:
-                continue
+            if not rep_dye:
+                if not assigned and not dye_map:
+                    continue
+                if well not in unresolved_rep_wells:
+                    unresolved_rep_wells.append(well)
+                sig_arr: List[Any] = []
+            else:
+                sig_arr = dye_map.get(rep_dye, [])
+                if not sig_arr and not assigned:
+                    continue
 
-        for r_info in reads:
-            ri = r_info["read_index"]
-            sig_val = float(sig_arr[ri]) if ri < len(sig_arr) and sig_arr[ri] is not None else np.nan
-            rox_val = float(rox_arr[ri]) if ri < len(rox_arr) and rox_arr[ri] is not None else np.nan
-            t_val = r_info["temp_c"]
-            if t_val is None and ri < len(temps_arr) and temps_arr[ri] is not None:
-                t_val = float(temps_arr[ri])
-            records.append({
-                "Well_Index": idx,
-                "Well": well,
-                "Row": row_ch,
-                "Column": col_idx,
-                "Assigned": assigned,
-                "Target": target_name or "Unassigned",
-                "Sample_Name": sample_name or "Unassigned",
-                "Dye": rep_dye or "Unresolved",
-                "Read_Index": ri,
-                "Read_Label": r_info["label"],
-                "Read_Short": r_info["short_label"],
-                "Temp_C": t_val,
-                "Signal": sig_val,
-                "ROX_Signal": rox_val,
-                "Bubble_Found": bubble,
-            })
+            for r_info in reads:
+                ri = r_info["read_index"]
+                sig_val = float(sig_arr[ri]) if ri < len(sig_arr) and sig_arr[ri] is not None else np.nan
+                rox_val = float(rox_arr[ri]) if ri < len(rox_arr) and rox_arr[ri] is not None else np.nan
+                t_val = r_info["temp_c"]
+                if t_val is None and ri < len(temps_arr) and temps_arr[ri] is not None:
+                    t_val = float(temps_arr[ri])
+                records.append({
+                    "Well_Index": idx,
+                    "Well": well,
+                    "Row": row_ch,
+                    "Column": col_idx,
+                    "Assigned": assigned,
+                    "Target": target_name or "Unassigned",
+                    "Sample_Name": sample_name or "Unassigned",
+                    "Dye": rep_dye or "Unresolved",
+                    "Read_Index": ri,
+                    "Read_Label": r_info["label"],
+                    "Read_Short": r_info["short_label"],
+                    "Temp_C": t_val,
+                    "Signal": sig_val,
+                    "ROX_Signal": rox_val,
+                    "Bubble_Found": bubble,
+                })
 
     if unresolved_rep_wells:
         msg = f"Unresolved reporter dye for well(s): {', '.join(unresolved_rep_wells)}"

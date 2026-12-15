@@ -27,8 +27,7 @@ def _parse_v1_oligo_fluor(zf: zipfile.ZipFile, names: Set[str], eds_path: Path) 
     warnings: List[str] = []
 
     samples: Dict[int, str] = {}
-    targets: Dict[int, str] = {}
-    reporters: Dict[int, str] = {}
+    well_detectors: Dict[int, List[Tuple[str, str]]] = {}
     for fm in ps_xml.findall("FeatureMap"):
         fid = fm.findtext("Feature/Id")
         for fv in fm.findall("FeatureValue"):
@@ -38,10 +37,11 @@ def _parse_v1_oligo_fluor(zf: zipfile.ZipFile, names: Set[str], eds_path: Path) 
             if fid == "sample":
                 samples[idx] = (fv.findtext("FeatureItem/Sample/Name") or "").strip()
             elif fid == "detector-task":
-                dt = fv.find("FeatureItem/DetectorTaskList/DetectorTask")
-                if dt is not None:
-                    targets[idx] = (dt.findtext("Detector/Name") or "").strip()
-                    reporters[idx] = (dt.findtext("Detector/Reporter") or "").strip()
+                for dt in fv.findall("FeatureItem/DetectorTaskList/DetectorTask"):
+                    t_name = (dt.findtext("Detector/Name") or "").strip()
+                    rep_name = (dt.findtext("Detector/Reporter") or "").strip()
+                    if t_name or rep_name:
+                        well_detectors.setdefault(idx, []).append((t_name, rep_name))
 
     passive_ref = (ps_xml.findtext("PassiveReferenceDye") or "").strip() or None
     temps_raw = (mc_xml.findtext("SampleTemperatures") or "").strip().split()
@@ -97,7 +97,12 @@ def _parse_v1_oligo_fluor(zf: zipfile.ZipFile, names: Set[str], eds_path: Path) 
         for i in range(n_pts)
     ]
 
-    active_dyes_set = {r for r in reporters.values() if r and r != passive_ref}
+    active_dyes_set = {
+        rep_name
+        for dets in well_detectors.values()
+        for _t_name, rep_name in dets
+        if rep_name and rep_name != passive_ref
+    }
     unresolved_wells: List[str] = []
     records: List[Dict[str, Any]] = []
     for idx in sorted(set(samples.keys()) | set(sig_data.keys())):
@@ -106,20 +111,9 @@ def _parse_v1_oligo_fluor(zf: zipfile.ZipFile, names: Set[str], eds_path: Path) 
         assigned = idx in samples
         dyes = dye_lists.get(idx, [])
         arrays = sig_data.get(idx, [])
-        rep: Optional[str] = reporters.get(idx)
-        if not rep:
-            non_pass = [d for d in dyes if d != passive_ref]
-            if len(non_pass) == 1:
-                rep = non_pass[0]
-        if not rep and not assigned and not arrays:
-            continue
-        if rep and rep != passive_ref:
-            active_dyes_set.add(rep)
-        if not rep and (assigned or arrays):
-            unresolved_wells.append(well)
+        non_pass = [d for d in dyes if d != passive_ref]
+        det_pairs = list(dict.fromkeys(well_detectors.get(idx) or [])) or [("", "")]
 
-        sig_arr = arrays[dyes.index(rep)] if (rep and rep in dyes and dyes.index(rep) < len(arrays)) else []
-        rox_arr = arrays[dyes.index(passive_ref)] if (passive_ref and passive_ref in dyes and dyes.index(passive_ref) < len(arrays)) else []
         if len(temps_list) >= (idx + 1) * n_pts:
             w_temps = temps_list[idx * n_pts:(idx + 1) * n_pts]
         elif len(temps_list) == n_pts:
@@ -127,25 +121,39 @@ def _parse_v1_oligo_fluor(zf: zipfile.ZipFile, names: Set[str], eds_path: Path) 
         else:
             w_temps = []
 
-        for r_info in reads:
-            ri = r_info["read_index"]
-            records.append({
-                "Well_Index": idx,
-                "Well": well,
-                "Row": row_ch,
-                "Column": col_idx,
-                "Assigned": assigned,
-                "Target": targets.get(idx) or "Unassigned",
-                "Sample_Name": samples.get(idx) or "Unassigned",
-                "Dye": rep or "Unresolved",
-                "Read_Index": ri,
-                "Read_Label": r_info["label"],
-                "Read_Short": r_info["short_label"],
-                "Temp_C": w_temps[ri] if ri < len(w_temps) else None,
-                "Signal": float(sig_arr[ri]) if ri < len(sig_arr) else np.nan,
-                "ROX_Signal": float(rox_arr[ri]) if ri < len(rox_arr) else np.nan,
-                "Bubble_Found": False,
-            })
+        for t_name, rep_raw in det_pairs:
+            rep: Optional[str] = rep_raw or None
+            if not rep and len(non_pass) == 1:
+                rep = non_pass[0]
+            if not rep and not assigned and not arrays:
+                continue
+            if rep and rep != passive_ref:
+                active_dyes_set.add(rep)
+            if not rep and (assigned or arrays) and well not in unresolved_wells:
+                unresolved_wells.append(well)
+
+            sig_arr = arrays[dyes.index(rep)] if (rep and rep in dyes and dyes.index(rep) < len(arrays)) else []
+            rox_arr = arrays[dyes.index(passive_ref)] if (passive_ref and passive_ref in dyes and dyes.index(passive_ref) < len(arrays)) else []
+
+            for r_info in reads:
+                ri = r_info["read_index"]
+                records.append({
+                    "Well_Index": idx,
+                    "Well": well,
+                    "Row": row_ch,
+                    "Column": col_idx,
+                    "Assigned": assigned,
+                    "Target": t_name or "Unassigned",
+                    "Sample_Name": samples.get(idx) or "Unassigned",
+                    "Dye": rep or "Unresolved",
+                    "Read_Index": ri,
+                    "Read_Label": r_info["label"],
+                    "Read_Short": r_info["short_label"],
+                    "Temp_C": w_temps[ri] if ri < len(w_temps) else None,
+                    "Signal": float(sig_arr[ri]) if ri < len(sig_arr) else np.nan,
+                    "ROX_Signal": float(rox_arr[ri]) if ri < len(rox_arr) else np.nan,
+                    "Bubble_Found": False,
+                })
 
     if unresolved_wells:
         msg = f"Unresolved reporter dye for v1 well(s): {', '.join(unresolved_wells)}"

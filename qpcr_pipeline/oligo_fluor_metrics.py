@@ -216,7 +216,7 @@ def select_best_n3(df_wells: pd.DataFrame) -> Tuple[pd.DataFrame, Dict[Tuple[str
         out["Selected_N3"] = False
         return out, {}, False
 
-    max_n = int(active.groupby(["Read_Index", "Target", "Sample_Name"])["Well"].nunique().max())
+    max_n = int(active.groupby(["Read_Index", "Target", "Sample_Name", "Dye"])["Well"].nunique().max())
     if max_n <= 3:
         out["Selected_N3"] = out["Assigned"] & out["Signal"].notna()
         return out, {}, False
