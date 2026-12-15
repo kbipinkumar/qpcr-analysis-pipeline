@@ -179,15 +179,19 @@ def _split_tables_tex(summary_df: pd.DataFrame, has_quencher: bool) -> str:
                 qe = r.get("Quenching_Eff_Pct")
                 cells.append("---" if pd.isna(qe) else f"{float(qe):.1f}\\%")
             r_lines.append(" & ".join(cells) + " \\\\")
-        tbl = (
-            "\\begin{table}[H]\n\\centering\n"
-            f"\\caption{{{tex_escape(rk['Read_Label'])}}}\n"
-            "\\resizebox{\\textwidth}{!}{%\n"
-            f"\\begin{{tabular}}{{{spec}}}\n\\toprule\n{hdr}\n\\midrule\n"
-            + "\n".join(r_lines)
-            + "\n\\bottomrule\n\\end{tabular}}\n\\end{table}\n"
-        )
-        blocks.append(tbl)
+        _chunk_size = 32
+        chunks = [r_lines[i:i + _chunk_size] for i in range(0, len(r_lines), _chunk_size)] or [[]]
+        for c_idx, chunk in enumerate(chunks):
+            cap_lbl = str(rk["Read_Label"]) if c_idx == 0 else f"{rk['Read_Label']} (cont. {c_idx + 1}/{len(chunks)})"
+            tbl = (
+                "\\begin{table}[H]\n\\centering\n"
+                f"\\caption{{{tex_escape(cap_lbl)}}}\n"
+                "\\resizebox{\\textwidth}{!}{%\n"
+                f"\\begin{{tabular}}{{{spec}}}\n\\toprule\n{hdr}\n\\midrule\n"
+                + "\n".join(chunk)
+                + "\n\\bottomrule\n\\end{tabular}}\n\\end{table}\n"
+            )
+            blocks.append(tbl)
     return "\n".join(blocks)
 
 

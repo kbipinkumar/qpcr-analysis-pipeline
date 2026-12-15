@@ -883,3 +883,18 @@ def test_v1_unassigned_multiplex_well_preserves_all_measured_dyes(tmp_path):
         (False, "FAM", 111.0),
         (False, "HEX", 222.0),
     ]
+
+
+def test_latex_stage_tables_chunk_large_runs():
+    from qpcr_pipeline.oligo_fluor_reports import _split_tables_tex
+    df = pd.DataFrame([
+        {
+            "Read_Index": 0, "Read_Label": "Read 1: 25 °C", "Dye": "FAM", "Target": "T1",
+            "Sample_Name": f"S{i}", "Condition": f"S{i}", "N": 1, "Mean": 100.0 + i,
+            "SD": np.nan, "CV_Pct": np.nan, "Ratio_vs_Oligo": 1.0, "Delta_vs_Oligo": 0.0,
+        }
+        for i in range(40)
+    ])
+    tex = _split_tables_tex(df, has_quencher=False)
+    assert tex.count("\\begin{table}[H]") == 2
+    assert "(cont. 2/2)" in tex
