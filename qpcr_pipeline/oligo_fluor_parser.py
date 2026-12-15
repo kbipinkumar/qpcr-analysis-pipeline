@@ -70,9 +70,13 @@ def is_oligo_fluorescence_eds(eds_path: Path) -> bool:
                 flags = json.loads(mc_xml.findtext("TCStageFlags") or "[]")
                 if not isinstance(flags, list) or not (0 < len(flags) <= 5):
                     return False
+                if any(f == 4 for f in flags):
+                    return False
                 if "apldbio/sds/tcprotocol.xml" in names:
                     tc_xml = ET.fromstring(zf.read("apldbio/sds/tcprotocol.xml"))
                     for st in tc_xml.findall(".//TCStage"):
+                        if "MELT" in (st.findtext("StageFlag") or "").upper():
+                            return False
                         reps_txt = (st.findtext("NumOfRepetitions") or "").strip()
                         if reps_txt.isdigit() and int(reps_txt) > 1:
                             return False

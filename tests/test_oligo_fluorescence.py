@@ -608,3 +608,16 @@ def test_v2_rejects_non_integer_and_bool_well_indices(tmp_path):
             }))
         with pytest.raises(InputError, match="expected integer"):
             parse_oligo_fluor_eds(eds)
+
+
+def test_v1_melt_only_export_not_classified_as_oligo(tmp_path):
+    melt_flag_eds = tmp_path / "14-12-2026 - V1MeltFlag.eds"
+    with zipfile.ZipFile(melt_flag_eds, "w") as zf:
+        zf.writestr("apldbio/sds/multicomponentdata.xml", "<MulticomponentData><TCStageFlags>[4]</TCStageFlags></MulticomponentData>")
+    assert is_oligo_fluorescence_eds(melt_flag_eds) is False
+
+    melt_tc_eds = tmp_path / "14-12-2026 - V1MeltTC.eds"
+    with zipfile.ZipFile(melt_tc_eds, "w") as zf:
+        zf.writestr("apldbio/sds/multicomponentdata.xml", "<MulticomponentData><TCStageFlags>[3]</TCStageFlags></MulticomponentData>")
+        zf.writestr("apldbio/sds/tcprotocol.xml", "<TCProtocol><TCStage><StageFlag>MELTCURVE</StageFlag><NumOfRepetitions>1</NumOfRepetitions></TCStage></TCProtocol>")
+    assert is_oligo_fluorescence_eds(melt_tc_eds) is False
