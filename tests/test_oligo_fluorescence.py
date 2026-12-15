@@ -862,3 +862,24 @@ def test_n3_max_le_3_marks_only_complete_wells_selected():
     assert has_n3 is False
     sel_wells = set(df.loc[df["Selected_N3"], "Well"])
     assert sel_wells == {"A1", "A2"}
+
+
+def test_v1_unassigned_multiplex_well_preserves_all_measured_dyes(tmp_path):
+    eds = tmp_path / "14-12-2026 - V1UnassignedMux.eds"
+    exp_xml = '<?xml version="1.0" encoding="UTF-8"?><Experiment><Name>V1UnMux</Name></Experiment>'
+    plate_xml = '<?xml version="1.0" encoding="UTF-8"?><Plate><Rows>8</Rows><Columns>12</Columns><PassiveReferenceDye>ROX</PassiveReferenceDye></Plate>'
+    mc_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?><MulticomponentData><TCStageFlags>[3]</TCStageFlags>'
+        '<DyeData WellIndex="0"><DyeList>[FAM, HEX, ROX]</DyeList></DyeData>'
+        '<SignalData WellIndex="0"><ChannelData>[111.0]</ChannelData><ChannelData>[222.0]</ChannelData><ChannelData>[50.0]</ChannelData></SignalData>'
+        '</MulticomponentData>'
+    )
+    with zipfile.ZipFile(eds, "w") as zf:
+        zf.writestr("apldbio/sds/experiment.xml", exp_xml)
+        zf.writestr("apldbio/sds/plate_setup.xml", plate_xml)
+        zf.writestr("apldbio/sds/multicomponentdata.xml", mc_xml)
+    _, recs = parse_oligo_fluor_eds(eds)
+    assert [(r["Assigned"], r["Dye"], r["Signal"]) for r in recs] == [
+        (False, "FAM", 111.0),
+        (False, "HEX", 222.0),
+    ]

@@ -124,7 +124,13 @@ def _parse_v1_oligo_fluor(zf: zipfile.ZipFile, names: Set[str], eds_path: Path) 
         dyes = dye_lists.get(idx, [])
         arrays = sig_data.get(idx, [])
         non_pass = [d for d in dyes if d != passive_ref]
-        det_pairs = list(dict.fromkeys(well_detectors.get(idx) or [])) or [("", "")]
+        raw_dets = list(dict.fromkeys(well_detectors.get(idx) or []))
+        if raw_dets:
+            det_pairs = raw_dets
+        elif not assigned and non_pass:
+            det_pairs = [("", dn) for dn in non_pass]
+        else:
+            det_pairs = [("", "")]
 
         if len(temps_list) >= (idx + 1) * n_pts:
             w_temps = temps_list[idx * n_pts:(idx + 1) * n_pts]
