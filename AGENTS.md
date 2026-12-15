@@ -1,6 +1,6 @@
 # AGENTS.md — Guide for AI Agents Maintaining `qpcr-analysis-pipeline`
 
-This repository provides a modular, offline Python pipeline for analyzing Bio-Rad CFX384 gradient `.rdml` and Applied Biosystems QuantStudio `.eds` qPCR runs and generating CSV, Markdown, LaTeX, PDF, PNG/SVG, and PowerPoint deliverables.
+This repository provides a modular, offline Python pipeline for analyzing Bio-Rad CFX384 gradient `.rdml` and Applied Biosystems QuantStudio `.eds` qPCR runs (as well as non-qPCR oligo fluorescence `.eds` acquisitions) and generating CSV, Markdown, LaTeX, PDF, PNG/SVG, and PowerPoint deliverables.
 
 See [docs/formats.md](docs/formats.md) for the verified `.eds` (v1.3.x XML/TSV & v2.0.0 JSON) and `.rdml` archive schemas, pipeline parser mappings, and extraction gotchas.
 
@@ -12,7 +12,19 @@ qpcr_pipeline/
 ├── cli_args.py       # Argument parser (`build_arg_parser`) and logging helpers
 ├── design_parser.py  # Parses `<Date> - <Experiment Title>.md` and `.xlsx` Sheet1 setup recipes
 ├── rdml_parser.py    # Bio-Rad CFX384 .rdml XML parser, dynamic row-to-temp mapping, -d(RFU)/dT melt peaks
-├── eds_parser.py     # QuantStudio / ViiA7 .eds parser (Spec v2.0.0 JSON & v1.3.x XML/text)
+├── eds_parser.py     # QuantStudio / ViiA7 .eds entry-point dispatcher (Spec v2.0.0 & v1.3.x)
+├── eds_params.py     # Frozen `EdsAnalysisParams` dataclass and `DEFAULT_EDS_PARAMS`
+├── eds_v1_parser.py  # QuantStudio / SDS v1.3.x .eds parser
+├── eds_v1_vendor.py  # v1.3.x vendor table parsers (`analysis_result.txt`, `meltcuve_result.txt`)
+├── eds_v1_heuristic.py # v1.3.x heuristic Cq and melt peak extraction
+├── eds_v2_parser.py  # QuantStudio v2.0.0 JSON .eds parser
+├── oligo_fluor_parser.py    # Non-qPCR oligo fluorescence .eds dispatcher & v2 JSON parser
+├── oligo_fluor_v1_parser.py # Non-qPCR oligo fluorescence v1.3.x XML parser
+├── oligo_fluor_metrics.py   # Oligo fluorescence QC, replicate stats, quenching, n=3 selection
+├── oligo_fluor_plotting.py  # Oligo fluorescence dual PNG/SVG plots & QC heatmaps
+├── oligo_fluor_pptx.py      # Oligo fluorescence 16:9 PowerPoint deck builder
+├── oligo_fluor_reports.py   # Oligo fluorescence Markdown, LaTeX, and PDF report builder
+├── oligo_fluor_pipeline.py  # End-to-end orchestration for oligo fluorescence mode
 ├── control_roles.py  # Control role mapping (`ntc`, `positive`, `sample`, `unknown`) & CLI overrides
 ├── qc_metrics.py     # Cq_Adj, Amp %, ΔCq, summary aggregation, replicate variation QC flags
 ├── classification.py # Opt-in operational target classification (`--classify`, `--low-rox-fraction`)
@@ -66,7 +78,6 @@ qpcr_pipeline/
    - Analysis constants live in `EdsAnalysisParams` / `QCThresholds`; descriptive strings are generated from them; never tune constants against example data.
    - Constants are never copied from documents or notes into code without a documented derivation or reference.
    - Do not read or implement from `docs/legacy/`.
-   - Do not read or implement from `docs/legacy/`.
    - Do not remove or rename helpers, metadata keys or tests without listing them in the commit message.
    - Parser changes must include test changes; run the full suite before every commit.
    - The only supported entry points are `python -m qpcr_pipeline.cli` and `qpcr-analyze`; do not add alternative scripts.
@@ -79,3 +90,33 @@ qpcr_pipeline/
 - Test CLI: `python -m qpcr_pipeline.cli "<path-to-run>.rdml"`
 - Visually verify generated PDF pages with `pypdfium2` + image inspection after layout changes.
 - Keep modules focused and under ~350 lines each.
+
+## CodeGraph
+
+This project has a CodeGraph MCP server configured. CodeGraph is a tree-sitter
+knowledge graph of every symbol, edge, and file in the workspace. Reads are
+sub-millisecond and return structural information grep cannot.
+
+### When to prefer codegraph
+
+Use codegraph for **structural** questions — what calls what, what would
+break, where is X defined, what is X's signature. Use native grep/read only
+for literal text queries.
+
+| Question | Tool |
+|---|---|
+| "Where is X defined?" | `codegraph_search` |
+| "What calls Y?" | `codegraph_callers` |
+| "What does Y call?" | `codegraph_callees` |
+| "What would break if I changed Z?" | `codegraph_impact` |
+| "Show me Y's signature / source" | `codegraph_node` |
+| "Give me focused context for a task" | `codegraph_context` |
+| "What files exist under path/" | `codegraph_files` |
+| "Is the index healthy?" | `codegraph_status` |
+
+### Rules of thumb
+
+- **Trust codegraph results.** They come from a full AST parse. Do NOT
+  re-verify with grep.
+- **Don't grep first** when looking up a symbol by name.
+- **`codegraph_context` is one call** — don't chain search + node yourself.
