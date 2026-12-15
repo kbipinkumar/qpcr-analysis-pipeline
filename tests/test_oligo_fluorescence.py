@@ -700,3 +700,22 @@ def test_multiplex_heatmap_separates_panels_by_dye(tmp_path):
     svg_txt = (tmp_path / "mux - Plate_QC_Heatmap.svg").read_text(encoding="utf-8")
     assert "FAM (log10 RFU)" in svg_txt
     assert "VIC (log10 RFU)" in svg_txt
+
+
+def test_explicit_parse_rejects_v1_cycling_or_melt(tmp_path):
+    melt_eds = tmp_path / "14-12-2026 - V1ExplicitMelt.eds"
+    with zipfile.ZipFile(melt_eds, "w") as zf:
+        zf.writestr("apldbio/sds/experiment.xml", "<Experiment><Name>M</Name></Experiment>")
+        zf.writestr("apldbio/sds/plate_setup.xml", "<Plate><Rows>8</Rows><Columns>12</Columns></Plate>")
+        zf.writestr("apldbio/sds/multicomponentdata.xml", "<MulticomponentData><TCStageFlags>[3, 4]</TCStageFlags></MulticomponentData>")
+    with pytest.raises(InputError, match="melt stage flags"):
+        parse_oligo_fluor_eds(melt_eds)
+
+    cyc_eds = tmp_path / "14-12-2026 - V1ExplicitCyc.eds"
+    with zipfile.ZipFile(cyc_eds, "w") as zf:
+        zf.writestr("apldbio/sds/experiment.xml", "<Experiment><Name>C</Name></Experiment>")
+        zf.writestr("apldbio/sds/plate_setup.xml", "<Plate><Rows>8</Rows><Columns>12</Columns></Plate>")
+        zf.writestr("apldbio/sds/multicomponentdata.xml", "<MulticomponentData><TCStageFlags>[3]</TCStageFlags></MulticomponentData>")
+        zf.writestr("apldbio/sds/tcprotocol.xml", "<TCProtocol><TCStage><StageFlag>CYCLING</StageFlag><NumOfRepetitions>40</NumOfRepetitions></TCStage></TCProtocol>")
+    with pytest.raises(InputError, match="cycling or melt"):
+        parse_oligo_fluor_eds(cyc_eds)
