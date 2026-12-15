@@ -847,3 +847,18 @@ def test_long_legend_wraps_within_figure_width(tmp_path):
     assert png_path.is_file()
     svg_txt = (tmp_path / "wrap - Stacked.svg").read_text(encoding="utf-8")
     assert "Very Long Condition Description Sample Number 5" in svg_txt
+
+
+def test_n3_max_le_3_marks_only_complete_wells_selected():
+    records = [
+        {"Well": "A1", "Row": "A", "Column": 1, "Target": "P1", "Dye": "FAM", "Sample_Name": "Oligo", "Read_Index": 0, "Read_Label": "R1", "Read_Short": "R1", "Temp_C": 25.0, "Signal": 100.0, "ROX_Signal": 10.0, "Bubble_Found": False, "Assigned": True},
+        {"Well": "A2", "Row": "A", "Column": 2, "Target": "P1", "Dye": "FAM", "Sample_Name": "Oligo", "Read_Index": 0, "Read_Label": "R1", "Read_Short": "R1", "Temp_C": 25.0, "Signal": 100.0, "ROX_Signal": 10.0, "Bubble_Found": False, "Assigned": True},
+        {"Well": "A3", "Row": "A", "Column": 3, "Target": "P1", "Dye": "FAM", "Sample_Name": "Oligo", "Read_Index": 0, "Read_Label": "R1", "Read_Short": "R1", "Temp_C": 25.0, "Signal": 100.0, "ROX_Signal": 10.0, "Bubble_Found": False, "Assigned": True},
+        {"Well": "A1", "Row": "A", "Column": 1, "Target": "P1", "Dye": "FAM", "Sample_Name": "Oligo", "Read_Index": 1, "Read_Label": "R2", "Read_Short": "R2", "Temp_C": 50.0, "Signal": 200.0, "ROX_Signal": 10.0, "Bubble_Found": False, "Assigned": True},
+        {"Well": "A2", "Row": "A", "Column": 2, "Target": "P1", "Dye": "FAM", "Sample_Name": "Oligo", "Read_Index": 1, "Read_Label": "R2", "Read_Short": "R2", "Temp_C": 50.0, "Signal": 200.0, "ROX_Signal": 10.0, "Bubble_Found": False, "Assigned": True},
+        {"Well": "A4", "Row": "A", "Column": 4, "Target": "P1", "Dye": "FAM", "Sample_Name": "Oligo", "Read_Index": 1, "Read_Label": "R2", "Read_Short": "R2", "Temp_C": 50.0, "Signal": 200.0, "ROX_Signal": 10.0, "Bubble_Found": False, "Assigned": True},
+    ]
+    df, _, has_n3 = select_best_n3(assign_plate_qc(pd.DataFrame(records)))
+    assert has_n3 is False
+    sel_wells = set(df.loc[df["Selected_N3"], "Well"])
+    assert sel_wells == {"A1", "A2"}

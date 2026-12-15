@@ -220,12 +220,25 @@ def select_best_n3(df_wells: pd.DataFrame) -> Tuple[pd.DataFrame, Dict[Tuple[str
         out["Selected_N3"] = False
         return out, {}, False
 
+    all_reads = sorted(int(r) for r in out["Read_Index"].unique())
     max_n = int(active.groupby(["Read_Index", "Target", "Sample_Name", "Dye"])["Well"].nunique().max())
     if max_n <= 3:
-        out["Selected_N3"] = out["Assigned"] & out["Signal"].notna()
+        complete_keys: set[Tuple[str, str, str, str]] = set()
+        for (target, sample, dye), grp in active.groupby(["Target", "Sample_Name", "Dye"], sort=False):
+            piv = grp.pivot_table(index="Well", columns="Read_Index", values="Signal", aggfunc="first")
+            piv = piv.reindex(columns=all_reads)
+            for w, row in piv.iterrows():
+                if row.notna().all():
+                    complete_keys.add((str(target), str(sample), str(dye), str(w)))
+        out["Selected_N3"] = [
+            bool(
+                r["Assigned"]
+                and pd.notna(r["Signal"])
+                and (str(r["Target"]), str(r["Sample_Name"]), str(r["Dye"]), str(r["Well"])) in complete_keys
+            )
+            for _, r in out.iterrows()
+        ]
         return out, {}, False
-
-    all_reads = sorted(int(r) for r in out["Read_Index"].unique())
     selected_map: Dict[Tuple[str, str, str], List[str]] = {}
     selected_wells_set = set()
     has_any_complete_n3 = False
