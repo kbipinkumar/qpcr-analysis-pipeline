@@ -266,6 +266,29 @@ def test_v1_missing_signal_and_out_of_range_well(tmp_path):
         parse_oligo_fluor_eds(eds)
 
 
+def test_v1_malformed_channel_data_raises_input_error(tmp_path):
+    eds = tmp_path / "14-12-2026 - V1BadChan.eds"
+    exp_xml = '<?xml version="1.0" encoding="UTF-8"?><Experiment><Name>V1Bad</Name><Operator>Op1</Operator></Experiment>'
+    plate_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?><Plate><Rows>8</Rows><Columns>12</Columns>'
+        '<FeatureMap><Feature><Id>sample</Id></Feature>'
+        '<FeatureValue><Index>0</Index><FeatureItem><Sample><Name>Oligo</Name></Sample></FeatureItem></FeatureValue>'
+        '</FeatureMap></Plate>'
+    )
+    mc_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?><MulticomponentData><TCStageFlags>[3]</TCStageFlags>'
+        '<DyeData WellIndex="0"><DyeList>[FAM, ROX]</DyeList></DyeData>'
+        '<SignalData WellIndex="0"><ChannelData>123</ChannelData><ChannelData>[10000.0]</ChannelData></SignalData>'
+        '</MulticomponentData>'
+    )
+    with zipfile.ZipFile(eds, "w") as zf:
+        zf.writestr("apldbio/sds/experiment.xml", exp_xml)
+        zf.writestr("apldbio/sds/plate_setup.xml", plate_xml)
+        zf.writestr("apldbio/sds/multicomponentdata.xml", mc_xml)
+    with pytest.raises(InputError):
+        parse_oligo_fluor_eds(eds)
+
+
 def test_save_dual_closes_fig_on_svg_error(tmp_path, monkeypatch):
     fig, ax = plt.subplots()
     ax.plot([0, 1], [0, 1])
