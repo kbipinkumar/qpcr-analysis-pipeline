@@ -81,7 +81,14 @@ def _parse_v1_oligo_fluor(zf: zipfile.ZipFile, names: Set[str], eds_path: Path) 
             ch_arrays.extend(rows_to_add)
         sig_data[w_idx] = ch_arrays
 
-    n_pts = max((len(ch) for arr in sig_data.values() for ch in arr), default=1)
+    flags_raw = json.loads(mc_xml.findtext("TCStageFlags") or "[]")
+    max_chan_pts = max((len(ch) for arr in sig_data.values() for ch in arr if len(ch) > 0), default=0)
+    if max_chan_pts > 0:
+        n_pts = max_chan_pts
+    elif isinstance(flags_raw, list) and len(flags_raw) > 0:
+        n_pts = len(flags_raw)
+    else:
+        n_pts = 1
     v1_stage_warn = "v1 multicomponentdata.xml lacks thermal stage types; synthesized read stage_type set to None."
     logger.warning(v1_stage_warn)
     warnings.append(v1_stage_warn)
