@@ -688,3 +688,15 @@ def test_v1_empty_channel_data_preserves_assigned_wells(tmp_path):
     assert len(recs) == 2
     df = assign_plate_qc(pd.DataFrame(recs))
     assert list(df["QC_Flag"]) == ["MISSING_SIGNAL", "MISSING_SIGNAL"]
+
+
+def test_multiplex_heatmap_separates_panels_by_dye(tmp_path):
+    from qpcr_pipeline.oligo_fluor_plotting import plot_plate_qc_heatmap
+    df = pd.DataFrame([
+        {"Well_Index": 0, "Dye": "FAM", "Read_Index": 0, "Signal": 1000.0},
+        {"Well_Index": 0, "Dye": "VIC", "Read_Index": 0, "Signal": 5000.0},
+    ])
+    plot_plate_qc_heatmap(df, 8, 12, tmp_path, tmp_path, "mux")
+    svg_txt = (tmp_path / "mux - Plate_QC_Heatmap.svg").read_text(encoding="utf-8")
+    assert "FAM (log10 RFU)" in svg_txt
+    assert "VIC (log10 RFU)" in svg_txt

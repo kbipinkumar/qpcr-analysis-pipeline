@@ -210,28 +210,45 @@ def plot_plate_qc_heatmap(
     *,
     written_files: Optional[List[Path]] = None,
 ) -> Path:
-    """Plot log10 full-plate QC heatmap across n_rows x n_cols."""
-    mat = np.full((n_rows, n_cols), np.nan, dtype=float)
+    """Plot log10 full-plate QC heatmap across n_rows x n_cols (split by dye for multiplex)."""
     sub = df_wells[df_wells["Read_Index"] == read_index]
-    for _, r in sub.iterrows():
-        ri = int(r["Well_Index"]) // n_cols
-        ci = int(r["Well_Index"]) % n_cols
-        if 0 <= ri < n_rows and 0 <= ci < n_cols:
-            val = float(r["Signal"]) if pd.notna(r["Signal"]) else np.nan
-            if not np.isnan(val) and val > 0:
-                mat[ri, ci] = np.log10(val)
+    dyes = [str(d) for d in dict.fromkeys(sub["Dye"]) if d and str(d) != "Unresolved"]
+    if len(dyes) <= 1:
+        dye_panels = [(dyes[0] if dyes else None, sub)]
+        n_panels = 1
+        fig, ax0 = plt.subplots(figsize=(max(9.0, n_cols * 0.45), max(4.5, n_rows * 0.35)))
+        axes_list = [ax0]
+    else:
+        n_panels = len(dyes)
+        dye_panels = [(d, sub[sub["Dye"] == d]) for d in dyes]
+        fig, axes = plt.subplots(1, n_panels, figsize=(max(9.0, n_cols * 0.40 * n_panels), max(4.5, n_rows * 0.35)), squeeze=False)
+        axes_list = list(axes.ravel())
+        fig.suptitle("Full-Plate QC Signal Heatmap by Dye (log10 RFU)", fontsize=12, fontweight="bold", y=0.98)
 
-    fig, ax = plt.subplots(figsize=(max(9.0, n_cols * 0.45), max(4.5, n_rows * 0.35)))
     cmap = plt.cm.viridis.with_extremes(bad="#F1F5F9")
-    im = ax.imshow(mat, aspect="auto", cmap=cmap)
-    ax.set_yticks(np.arange(n_rows))
-    ax.set_yticklabels([chr(65 + i) for i in range(n_rows)], fontsize=8)
-    ax.set_xticks(np.arange(n_cols))
-    ax.set_xticklabels([str(c + 1) for c in range(n_cols)], fontsize=8)
-    ax.set_title("Full-Plate QC Signal Heatmap (log10 RFU)", fontsize=12, fontweight="bold")
-    ax.set_xlabel("Column", fontsize=9.5, fontweight="bold")
-    ax.set_ylabel("Row", fontsize=9.5, fontweight="bold")
-    cbar = fig.colorbar(im, ax=ax, shrink=0.85)
-    cbar.set_label("log10(RFU)", fontsize=9)
-    fig.tight_layout()
+    for ax, (dye_lbl, sub_d) in zip(axes_list, dye_panels):
+        mat = np.full((n_rows, n_cols), np.nan, dtype=float)
+        for _, r in sub_d.iterrows():
+            ri = int(r["Well_Index"]) // n_cols
+            ci = int(r["Well_Index"]) % n_cols
+            if 0 <= ri < n_rows and 0 <= ci < n_cols:
+                val = float(r["Signal"]) if pd.notna(r["Signal"]) else np.nan
+                if not np.isnan(val) and val > 0:
+                    mat[ri, ci] = np.log10(val)
+        im = ax.imshow(mat, aspect="auto", cmap=cmap)
+        ax.set_yticks(np.arange(n_rows))
+        ax.set_yticklabels([chr(65 + i) for i in range(n_rows)], fontsize=8)
+        ax.set_xticks(np.arange(n_cols))
+        ax.set_xticklabels([str(c + 1) for c in range(n_cols)], fontsize=8)
+        ax.set_title(
+            f"{dye_lbl} (log10 RFU)" if n_panels > 1 else "Full-Plate QC Signal Heatmap (log10 RFU)",
+            fontsize=11 if n_panels > 1 else 12,
+            fontweight="bold",
+        )
+        ax.set_xlabel("Column", fontsize=9.5, fontweight="bold")
+        ax.set_ylabel("Row", fontsize=9.5, fontweight="bold")
+        cbar = fig.colorbar(im, ax=ax, shrink=0.85)
+        cbar.set_label("log10(RFU)", fontsize=9)
+
+    fig.tight_layout(rect=[0, 0, 1, 0.92] if n_panels > 1 else None)
     return save_dual(fig, png_dir, svg_dir, base_name, "Plate_QC_Heatmap", written_files=written_files)
