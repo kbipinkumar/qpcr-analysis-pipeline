@@ -69,12 +69,19 @@ def _parse_v1_oligo_fluor(zf: zipfile.ZipFile, names: Set[str], eds_path: Path) 
                     raise InputError(
                         f"Malformed nested v1 ChannelData in well {w_idx} of {eds_path.name}: expected list of arrays"
                     )
-                ch_arrays.extend(vals)
+                rows_to_add = vals
             else:
-                ch_arrays.append(vals)
+                rows_to_add = [vals]
+            for row in rows_to_add:
+                for val in row:
+                    if not isinstance(val, (int, float)) or isinstance(val, bool):
+                        raise InputError(
+                            f"Malformed v1 ChannelData value in well {w_idx} of {eds_path.name}: expected number, got {type(val).__name__}"
+                        )
+            ch_arrays.extend(rows_to_add)
         sig_data[w_idx] = ch_arrays
 
-    n_pts = max((len(arr[0]) for arr in sig_data.values() if arr), default=1)
+    n_pts = max((len(ch) for arr in sig_data.values() for ch in arr), default=1)
     v1_stage_warn = "v1 multicomponentdata.xml lacks thermal stage types; synthesized read stage_type set to None."
     logger.warning(v1_stage_warn)
     warnings.append(v1_stage_warn)

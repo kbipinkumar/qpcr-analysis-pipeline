@@ -241,6 +241,7 @@ def test_v1_missing_signal_and_out_of_range_well(tmp_path):
     exp_xml = '<?xml version="1.0" encoding="UTF-8"?><Experiment><Name>V1</Name><Operator>Op1</Operator></Experiment>'
     plate_xml = (
         '<?xml version="1.0" encoding="UTF-8"?><Plate><Rows>8</Rows><Columns>12</Columns>'
+        '<PassiveReferenceDye>ROX</PassiveReferenceDye>'
         '<FeatureMap><Feature><Id>sample</Id></Feature>'
         '<FeatureValue><Index>0</Index><FeatureItem><Sample><Name>Oligo</Name></Sample></FeatureItem></FeatureValue>'
         '</FeatureMap></Plate>'
@@ -271,6 +272,7 @@ def test_v1_malformed_channel_data_raises_input_error(tmp_path):
     exp_xml = '<?xml version="1.0" encoding="UTF-8"?><Experiment><Name>V1Bad</Name><Operator>Op1</Operator></Experiment>'
     plate_xml = (
         '<?xml version="1.0" encoding="UTF-8"?><Plate><Rows>8</Rows><Columns>12</Columns>'
+        '<PassiveReferenceDye>ROX</PassiveReferenceDye>'
         '<FeatureMap><Feature><Id>sample</Id></Feature>'
         '<FeatureValue><Index>0</Index><FeatureItem><Sample><Name>Oligo</Name></Sample></FeatureItem></FeatureValue>'
         '</FeatureMap></Plate>'
@@ -287,6 +289,32 @@ def test_v1_malformed_channel_data_raises_input_error(tmp_path):
         zf.writestr("apldbio/sds/multicomponentdata.xml", mc_xml)
     with pytest.raises(InputError):
         parse_oligo_fluor_eds(eds)
+
+    # Non-numeric element inside flat array raises InputError (not TypeError)
+    mc_null = mc_xml.replace("<ChannelData>123</ChannelData>", "<ChannelData>[null]</ChannelData>")
+    with zipfile.ZipFile(eds, "w") as zf:
+        zf.writestr("apldbio/sds/experiment.xml", exp_xml)
+        zf.writestr("apldbio/sds/plate_setup.xml", plate_xml)
+        zf.writestr("apldbio/sds/multicomponentdata.xml", mc_null)
+    with pytest.raises(InputError):
+        parse_oligo_fluor_eds(eds)
+
+    # Longer second channel determines n_pts and pads shorter channel with NaN
+    mc_len = (
+        '<?xml version="1.0" encoding="UTF-8"?><MulticomponentData><TCStageFlags>[3]</TCStageFlags>'
+        '<DyeData WellIndex="0"><DyeList>[FAM, ROX]</DyeList></DyeData>'
+        '<SignalData WellIndex="0"><ChannelData>[100.0]</ChannelData><ChannelData>[10.0, 20.0, 30.0]</ChannelData></SignalData>'
+        '</MulticomponentData>'
+    )
+    with zipfile.ZipFile(eds, "w") as zf:
+        zf.writestr("apldbio/sds/experiment.xml", exp_xml)
+        zf.writestr("apldbio/sds/plate_setup.xml", plate_xml)
+        zf.writestr("apldbio/sds/multicomponentdata.xml", mc_len)
+    meta, recs = parse_oligo_fluor_eds(eds)
+    assert meta["total_timepoints"] == 3
+    assert len(recs) == 3
+    assert recs[0]["Signal"] == 100.0 and np.isnan(recs[2]["Signal"])
+    assert recs[2]["ROX_Signal"] == 30.0
 
 
 def test_save_dual_closes_fig_on_svg_error(tmp_path, monkeypatch):
