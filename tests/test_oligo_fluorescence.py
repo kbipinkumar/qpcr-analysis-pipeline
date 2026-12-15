@@ -746,3 +746,18 @@ def test_v1_partial_channel_data_uses_tcstageflags_lower_bound(tmp_path):
     assert meta["total_timepoints"] == 2
     assert len(recs) == 2
     assert recs[0]["Signal"] == 500.0 and np.isnan(recs[1]["Signal"])
+
+
+def test_single_replicate_sd_is_nan(tmp_path):
+    from qpcr_pipeline.oligo_fluor_plotting import plot_grouped_stages
+    df = assign_plate_qc(pd.DataFrame([{
+        "Well_Index": 0, "Well": "A1", "Row": "A", "Column": 1, "Target": "P1", "Dye": "FAM",
+        "Sample_Name": "Oligo", "Read_Index": 0, "Read_Label": "Read 1", "Read_Short": "R1",
+        "Temp_C": 25.0, "Signal": 500.0, "ROX_Signal": 100.0, "Bubble_Found": False, "Assigned": True,
+    }]))
+    summary = summarize_oligo_fluorescence(df, has_quencher=False)
+    assert int(summary["N"].iloc[0]) == 1
+    assert np.isnan(summary["SD"].iloc[0])
+    assert np.isnan(summary["CV_Pct"].iloc[0])
+    plot_grouped_stages(summary, tmp_path, tmp_path, "n1", "Primary", "Single Replicate")
+    assert (tmp_path / "n1 - Primary.png").is_file()

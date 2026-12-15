@@ -175,7 +175,7 @@ def summarize_oligo_fluorescence(
                     if only_selected_n3 and n < 3:
                         continue
                     mean_v = float(sigs.mean()) if n > 0 else float("nan")
-                    sd_v = float(sigs.std(ddof=1)) if n > 1 else 0.0
+                    sd_v = float(sigs.std(ddof=1)) if n > 1 else float("nan")
                     cv_v = (100.0 * sd_v / mean_v) if (n > 1 and mean_v and not math.isnan(mean_v)) else float("nan")
                     ratio = (mean_v / f0) if (f0 and not math.isnan(f0) and not math.isnan(mean_v)) else float("nan")
                     delta = (mean_v - f0) if (not math.isnan(f0) and not math.isnan(mean_v)) else float("nan")
