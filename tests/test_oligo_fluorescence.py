@@ -239,12 +239,12 @@ def test_n3_selection_requires_complete_reads_and_same_temp_keys():
 def test_design_parser_bullet_and_decimal_temps(tmp_path):
     md = tmp_path / "design.md"
     md.write_text(
-        "### Fluorescent Oligos\n- -5'-Probe\n- 5'-ProbeB\n\n"
+        "### Fluorescent Oligos\n- -5'-Probe\n- 5'-ProbeB\n1. ProbeC\n---\n**Note**\n-   \n\n"
         "### Read Temperatures\n- 37.5 °C\n- -2.5 °C\n",
         encoding="utf-8",
     )
     info = parse_md_design(md)
-    assert info["fluorescent_oligos"] == ["-5'-Probe", "5'-ProbeB"]
+    assert info["fluorescent_oligos"] == ["-5'-Probe", "5'-ProbeB", "ProbeC"]
     assert info["read_temperatures"] == [37.5, -2.5]
 
 

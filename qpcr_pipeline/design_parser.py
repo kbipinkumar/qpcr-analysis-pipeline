@@ -191,10 +191,11 @@ def parse_md_design(md_path: Optional[Path]) -> Dict:
 
     fo_sec = _extract_section_body(text, r"Fluorescent\s+Oligos")
     if fo_sec.strip():
+        _fo_item_re = re.compile(r"^\s*(?:[-*]|\d+[.)])\s+(\S.*?)\s*$")
         info["fluorescent_oligos"] = [
-            re.sub(r"^\s*(?:[-*]|\d+[.)])\s+", "", ln).strip()
+            m.group(1)
             for ln in fo_sec.splitlines()
-            if ln.strip().startswith(("-", "*")) or re.match(r"^\d+[.)]\s+", ln.strip())
+            if (m := _fo_item_re.match(ln))
         ]
 
     co_sec = _extract_section_body(text, r"Complement\s+Oligos")
