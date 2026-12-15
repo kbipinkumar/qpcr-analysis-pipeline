@@ -97,7 +97,7 @@ def _parse_v1_oligo_fluor(zf: zipfile.ZipFile, names: Set[str], eds_path: Path) 
         for i in range(n_pts)
     ]
 
-    active_dyes = sorted({r for r in reporters.values() if r})
+    active_dyes_set = {r for r in reporters.values() if r and r != passive_ref}
     unresolved_wells: List[str] = []
     records: List[Dict[str, Any]] = []
     for idx in sorted(set(samples.keys()) | set(sig_data.keys())):
@@ -113,6 +113,8 @@ def _parse_v1_oligo_fluor(zf: zipfile.ZipFile, names: Set[str], eds_path: Path) 
                 rep = non_pass[0]
         if not rep and not assigned and not arrays:
             continue
+        if rep and rep != passive_ref:
+            active_dyes_set.add(rep)
         if not rep and (assigned or arrays):
             unresolved_wells.append(well)
 
@@ -149,6 +151,8 @@ def _parse_v1_oligo_fluor(zf: zipfile.ZipFile, names: Set[str], eds_path: Path) 
         msg = f"Unresolved reporter dye for v1 well(s): {', '.join(unresolved_wells)}"
         logger.warning(msg)
         warnings.append(msg)
+
+    active_dyes = sorted(active_dyes_set)
 
     v1_start_txt = exp_xml.findtext("RunStartTime")
     v1_created_txt = exp_xml.findtext("CreatedTime")

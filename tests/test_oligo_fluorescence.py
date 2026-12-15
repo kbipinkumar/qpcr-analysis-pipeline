@@ -461,3 +461,34 @@ def test_markdown_image_url_encodes_hash_and_spaces(tmp_path):
         provenance_footer="footer",
     )
     assert "](../png/run%20%231%20-%20Primary.png)" in md
+
+
+def test_v1_inferred_reporter_from_dyelist_included_in_active_dyes(tmp_path):
+    eds = tmp_path / "14-12-2026 - V1InferredDye.eds"
+    exp_xml = '<?xml version="1.0" encoding="UTF-8"?><Experiment><Name>V1Dye</Name><Operator>Op1</Operator></Experiment>'
+    plate_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?><Plate><Rows>8</Rows><Columns>12</Columns>'
+        '<PassiveReferenceDye>ROX</PassiveReferenceDye>'
+        '<FeatureMap><Feature><Id>sample</Id></Feature>'
+        '<FeatureValue><Index>0</Index><FeatureItem><Sample><Name>Oligo</Name></Sample></FeatureItem></FeatureValue>'
+        '</FeatureMap></Plate>'
+    )
+    mc_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?><MulticomponentData><TCStageFlags>[3]</TCStageFlags>'
+        '<DyeData WellIndex="0"><DyeList>[FAM, ROX]</DyeList></DyeData>'
+        '<SignalData WellIndex="0"><ChannelData>[12345.0]</ChannelData><ChannelData>[10000.0]</ChannelData></SignalData>'
+        '</MulticomponentData>'
+    )
+    with zipfile.ZipFile(eds, "w") as zf:
+        zf.writestr("apldbio/sds/experiment.xml", exp_xml)
+        zf.writestr("apldbio/sds/plate_setup.xml", plate_xml)
+        zf.writestr("apldbio/sds/multicomponentdata.xml", mc_xml)
+
+    meta, recs = parse_oligo_fluor_eds(eds)
+    assert meta["active_dyes"] == ["FAM"]
+    assert recs[0]["Dye"] == "FAM"
+    df_w = assign_plate_qc(pd.DataFrame(recs))
+    summary = summarize_oligo_fluorescence(df_w, has_quencher=False)
+    comp = build_cross_stage_comparison(df_w, summary, has_quencher=False)
+    md = build_oligo_markdown("b", "2026-12-14", "T", "Op", meta, {}, [], [], "10 uL", df_w, summary, comp, has_quencher=False, has_n3=False, plot_paths={})
+    assert "FAM / ROX" in md
