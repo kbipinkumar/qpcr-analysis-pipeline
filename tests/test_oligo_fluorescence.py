@@ -720,6 +720,16 @@ def test_explicit_parse_rejects_v1_cycling_or_melt(tmp_path):
     with pytest.raises(InputError, match="cycling or melt"):
         parse_oligo_fluor_eds(cyc_eds)
 
+    cyc_one_eds = tmp_path / "14-12-2026 - V1ExplicitCycOne.eds"
+    with zipfile.ZipFile(cyc_one_eds, "w") as zf:
+        zf.writestr("apldbio/sds/experiment.xml", "<Experiment><Name>C1</Name></Experiment>")
+        zf.writestr("apldbio/sds/plate_setup.xml", "<Plate><Rows>8</Rows><Columns>12</Columns></Plate>")
+        zf.writestr("apldbio/sds/multicomponentdata.xml", "<MulticomponentData><TCStageFlags>[3]</TCStageFlags></MulticomponentData>")
+        zf.writestr("apldbio/sds/tcprotocol.xml", "<TCProtocol><TCStage><StageFlag>CYCLING</StageFlag><NumOfRepetitions>1</NumOfRepetitions></TCStage></TCProtocol>")
+    assert is_oligo_fluorescence_eds(cyc_one_eds) is False
+    with pytest.raises(InputError, match="cycling or melt"):
+        parse_oligo_fluor_eds(cyc_one_eds)
+
 
 def test_v1_partial_channel_data_uses_tcstageflags_lower_bound(tmp_path):
     eds = tmp_path / "14-12-2026 - V1PartialChan.eds"

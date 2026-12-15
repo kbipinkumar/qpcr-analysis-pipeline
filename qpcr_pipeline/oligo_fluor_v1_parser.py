@@ -29,8 +29,9 @@ def _parse_v1_oligo_fluor(zf: zipfile.ZipFile, names: Set[str], eds_path: Path) 
     if "apldbio/sds/tcprotocol.xml" in names:
         tc_xml = ET.fromstring(zf.read("apldbio/sds/tcprotocol.xml"))
         for st in tc_xml.findall(".//TCStage"):
+            stage_flag = (st.findtext("StageFlag") or "").strip().upper()
             reps_txt = (st.findtext("NumOfRepetitions") or "").strip()
-            if "MELT" in (st.findtext("StageFlag") or "").upper() or (reps_txt.isdigit() and int(reps_txt) > 1):
+            if "MELT" in stage_flag or "CYCLING" in stage_flag or (reps_txt.isdigit() and int(reps_txt) > 1):
                 raise InputError(f"Archive '{eds_path.name}' contains cycling or melt stages and cannot be parsed as oligo fluorescence.")
     manifest = _parse_manifest(zf.read("apldbio/sds/Manifest.mf").decode("utf-8", errors="replace")) if "apldbio/sds/Manifest.mf" in names else {}
     warnings: List[str] = []
