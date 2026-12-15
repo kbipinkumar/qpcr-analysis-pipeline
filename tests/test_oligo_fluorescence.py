@@ -17,6 +17,7 @@ from qpcr_pipeline.oligo_fluor_metrics import (
     assign_plate_qc,
     build_cross_stage_comparison,
     has_any_quencher,
+    is_quencher_sample,
     select_best_n3,
     summarize_oligo_fluorescence,
 )
@@ -188,6 +189,15 @@ def test_negative_quencher_not_classified_as_quenched():
     assert has_any_quencher(df, plate_samples) is False
     plate_samples_pos = [{"Sample": "S1", "Description": "Quencher complement"}]
     assert has_any_quencher(df, plate_samples_pos) is True
+
+
+def test_negative_quencher_description_overrides_positive_sample_name():
+    plate_samples = [{"Sample": "BHQ_Control", "Description": "no quencher"}]
+    assert is_quencher_sample("BHQ_Control", plate_samples) is False
+    df = pd.DataFrame([{"Target": "P1", "Sample_Name": "BHQ_Control", "Assigned": True}])
+    assert has_any_quencher(df, plate_samples) is False
+    assert is_quencher_sample("BHQ_Control", [{"Sample": "BHQ_Control", "Description": "probe control"}]) is True
+    assert is_quencher_sample("BHQ_Control") is True
 
 
 def test_missing_oligo_baseline_emits_nan_and_warning(caplog):

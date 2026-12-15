@@ -19,19 +19,15 @@ MAX_N3_COMBINATIONS = 5000
 def is_quencher_sample(sample_name: str, plate_samples: Optional[List[Dict[str, str]]] = None) -> bool:
     """Return True if sample_name or its description indicates a quencher (excluding negatives)."""
     sname = sample_name or ""
-    if _NEG_QUENCHER_RE.search(sname):
+    sname_stripped = sname.strip()
+    descs = [
+        str(row.get("Description") or "")
+        for row in (plate_samples or [])
+        if str(row.get("Sample") or "").strip() == sname_stripped
+    ]
+    if _NEG_QUENCHER_RE.search(sname) or any(_NEG_QUENCHER_RE.search(d) for d in descs):
         return False
-    if _QUENCHER_RE.search(sname):
-        return True
-    for row in plate_samples or []:
-        s = str(row.get("Sample") or "").strip()
-        if s == sample_name:
-            desc = str(row.get("Description") or "")
-            if _NEG_QUENCHER_RE.search(desc):
-                return False
-            if _QUENCHER_RE.search(desc):
-                return True
-    return False
+    return bool(_QUENCHER_RE.search(sname) or any(_QUENCHER_RE.search(d) for d in descs))
 
 
 def has_any_quencher(df: pd.DataFrame, plate_samples: Optional[List[Dict[str, str]]] = None) -> bool:
