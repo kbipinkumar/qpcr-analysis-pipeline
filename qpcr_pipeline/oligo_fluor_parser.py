@@ -98,7 +98,7 @@ def _extract_v2_read_stages(stages_raw: Any) -> List[Dict[str, Any]]:
         rep_raw = st.get("repeat")
         reps = int(rep_raw) if isinstance(rep_raw, int) and not isinstance(rep_raw, bool) and rep_raw > 0 else 1
         for _rep_i in range(reps):
-            for step in st.get("steps") or []:
+            for step_idx, step in enumerate(st.get("steps") or []):
                 if not isinstance(step, dict):
                     continue
                 hold = step.get("hold") if isinstance(step.get("hold"), dict) else {}
@@ -124,6 +124,7 @@ def _extract_v2_read_stages(stages_raw: Any) -> List[Dict[str, Any]]:
                     "temp_c": temp_c,
                     "duration_s": dur,
                     "stage_type": stype or None,
+                    "_stage_step": (st_idx + 1, step_idx + 1),
                 })
     return reads
 
@@ -152,6 +153,7 @@ def _parse_v2_oligo_fluor(zf: zipfile.ZipFile, names: Set[str], eds_path: Path) 
     warnings: List[str] = []
     reads = _extract_v2_read_stages(run_method.get("stages"))
     reads_from_method = bool(reads)
+    read_stage_steps = [r.pop("_stage_step") for r in reads]
 
     inst_type = str(summary.get("instrumentType") or "").strip()
     sum_block = str(summary.get("blockType") or "").strip()
@@ -226,6 +228,16 @@ def _parse_v2_oligo_fluor(zf: zipfile.ZipFile, names: Set[str], eds_path: Path) 
             w_idx_int = _parse_well_index(w["index"], n_rows * n_cols, "setup well index", eds_path.name)
             setup_by_idx[w_idx_int] = w
 
+    cp_idx_by_ss: Dict[Tuple[int, int], int] = {}
+    cp_list = multi.get("collectionPoints") or []
+    if reads_from_method and isinstance(cp_list, list) and len(cp_list) == len(reads):
+        seen_cp: Dict[Tuple[int, int], int] = {}
+        for cp_i, cp in enumerate(cp_list):
+            if isinstance(cp, dict) and isinstance(cp.get("stage"), int) and isinstance(cp.get("step"), int):
+                seen_cp[(cp["stage"], cp["step"])] = cp_i
+        if len(seen_cp) == len(reads) and all(ss in seen_cp for ss in read_stage_steps):
+            cp_idx_by_ss = seen_cp
+
     active_dyes = sorted(set(target_reporter.values()) | set(all_dyes))
     unresolved_rep_wells: List[str] = []
     records: List[Dict[str, Any]] = []
@@ -266,11 +278,12 @@ def _parse_v2_oligo_fluor(zf: zipfile.ZipFile, names: Set[str], eds_path: Path) 
 
             for r_info in reads:
                 ri = r_info["read_index"]
-                sig_val = float(sig_arr[ri]) if ri < len(sig_arr) and sig_arr[ri] is not None else np.nan
-                rox_val = float(rox_arr[ri]) if ri < len(rox_arr) and rox_arr[ri] is not None else np.nan
+                si = cp_idx_by_ss.get(read_stage_steps[ri], ri) if reads_from_method else ri
+                sig_val = float(sig_arr[si]) if si < len(sig_arr) and sig_arr[si] is not None else np.nan
+                rox_val = float(rox_arr[si]) if si < len(rox_arr) and rox_arr[si] is not None else np.nan
                 t_val = r_info["temp_c"]
-                if t_val is None and ri < len(temps_arr) and temps_arr[ri] is not None:
-                    t_val = float(temps_arr[ri])
+                if t_val is None and si < len(temps_arr) and temps_arr[si] is not None:
+                    t_val = float(temps_arr[si])
                 records.append({
                     "Well_Index": idx,
                     "Well": well,

@@ -633,3 +633,30 @@ def test_explicit_parse_rejects_v2_cycling_or_melt(tmp_path):
         zf.writestr("primary/multicomponent_data.json", json.dumps({"wellData": []}))
     with pytest.raises(InputError, match="cycling or continuous melt"):
         parse_oligo_fluor_eds(cyc_eds)
+
+
+def test_v2_out_of_order_collection_points_matched_by_stage_step(tmp_path):
+    eds = tmp_path / "14-12-2026 - OutOfOrderCP.eds"
+    with zipfile.ZipFile(eds, "w") as zf:
+        zf.writestr("summary.json", json.dumps({"name": "OOOCP", "blockType": "BLOCK_96W"}))
+        zf.writestr("setup/run_method.json", json.dumps({
+            "stages": [
+                {"type": "HOLD", "repeat": 1, "steps": [{"ramp": {"temperature": 25.0}, "hold": {"duration": 60, "collectionProfile": {"processing": "QUANT"}}}]},
+                {"type": "POST_READ", "repeat": 1, "steps": [{"ramp": {"temperature": 50.0}, "hold": {"duration": 60, "collectionProfile": {"processing": "QUANT"}}}]},
+            ],
+        }))
+        zf.writestr("setup/plate_setup.json", json.dumps({
+            "blockType": "BLOCK_96W",
+            "targets": [{"name": "P1", "reporter": "FAM"}],
+            "wells": [{"index": 0, "sampleName": "Oligo", "targetAssignments": [{"targetName": "P1"}]}],
+        }))
+        zf.writestr("primary/multicomponent_data.json", json.dumps({
+            "collectionPoints": [
+                {"stage": 2, "step": 1, "cycle": 1, "point": 1},
+                {"stage": 1, "step": 1, "cycle": 1, "point": 1},
+            ],
+            "wellData": [{"wellIndex": 0, "temperatures": [50.0, 25.0], "dyeData": [{"dyeName": "FAM", "fluorescences": [200.0, 100.0]}]}],
+        }))
+
+    _, recs = parse_oligo_fluor_eds(eds)
+    assert [(r["Temp_C"], r["Signal"]) for r in recs] == [(25.0, 100.0), (50.0, 200.0)]
