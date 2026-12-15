@@ -1015,3 +1015,21 @@ def test_v2_segmented_quant_hold_extracted(tmp_path):
     meta, recs = parse_oligo_fluor_eds(eds)
     assert meta["total_timepoints"] == 2
     assert [(r["Temp_C"], r["Signal"]) for r in recs] == [(25.0, 100.0), (50.0, 200.0)]
+
+
+def test_v2_empty_setup_well_object_not_marked_assigned(tmp_path):
+    eds = tmp_path / "14-12-2026 - EmptySetupWell.eds"
+    with zipfile.ZipFile(eds, "w") as zf:
+        zf.writestr("summary.json", json.dumps({"name": "EmptyW", "blockType": "BLOCK_96W"}))
+        zf.writestr("setup/plate_setup.json", json.dumps({
+            "blockType": "BLOCK_96W",
+            "wells": [{"index": 0}],
+        }))
+        zf.writestr("primary/multicomponent_data.json", json.dumps({
+            "wellData": [{"wellIndex": 0, "temperatures": [25.0], "dyeData": [{"dyeName": "FAM", "fluorescences": [123.0]}]}],
+        }))
+    _, recs = parse_oligo_fluor_eds(eds)
+    assert len(recs) == 1
+    assert recs[0]["Assigned"] is False
+    assert recs[0]["Dye"] == "FAM"
+    assert recs[0]["Signal"] == 123.0

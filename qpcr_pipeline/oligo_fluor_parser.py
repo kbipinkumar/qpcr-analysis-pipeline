@@ -284,7 +284,6 @@ def _parse_v2_oligo_fluor(zf: zipfile.ZipFile, names: Set[str], eds_path: Path) 
         col_idx = (idx % n_cols) + 1
         well = f"{row_ch}{col_idx}"
         sw = setup_by_idx.get(idx)
-        assigned = sw is not None
         sample_name = str(sw.get("sampleName") or "").strip() if sw else ""
         ta_list = (sw.get("targetAssignments") or []) if sw else []
         ta_targets = list(dict.fromkeys(
@@ -292,6 +291,7 @@ def _parse_v2_oligo_fluor(zf: zipfile.ZipFile, names: Set[str], eds_path: Path) 
             for ta in ta_list
             if isinstance(ta, dict) and str(ta.get("targetName") or "").strip()
         ))
+        assigned = bool(sample_name or ta_targets)
         mw = mc_by_idx.get(idx, {})
         bubble = bool(mw.get("bubbleFound"))
         temps_arr = mw.get("temperatures") or []
