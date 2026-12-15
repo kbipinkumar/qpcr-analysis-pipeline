@@ -591,3 +591,20 @@ def test_unanalysed_v2_qpcr_with_cycling_or_melt_not_classified_as_oligo(tmp_pat
             "wellData": [],
         }))
     assert is_oligo_fluorescence_eds(cp_eds) is False
+
+
+def test_v2_rejects_non_integer_and_bool_well_indices(tmp_path):
+    for bad_key, mc_idx, setup_idx in (("wellIndex", 1.9, 0), ("setup", 0, True)):
+        eds = tmp_path / f"14-12-2026 - BadIdx_{bad_key}.eds"
+        with zipfile.ZipFile(eds, "w") as zf:
+            zf.writestr("summary.json", json.dumps({"name": "BadIdx", "blockType": "BLOCK_96W"}))
+            zf.writestr("setup/plate_setup.json", json.dumps({
+                "blockType": "BLOCK_96W",
+                "targets": [{"name": "P1", "reporter": "FAM"}],
+                "wells": [{"index": setup_idx, "sampleName": "Oligo", "targetAssignments": [{"targetName": "P1"}]}],
+            }))
+            zf.writestr("primary/multicomponent_data.json", json.dumps({
+                "wellData": [{"wellIndex": mc_idx, "dyeData": [{"dyeName": "FAM", "fluorescences": [100.0]}]}],
+            }))
+        with pytest.raises(InputError, match="expected integer"):
+            parse_oligo_fluor_eds(eds)

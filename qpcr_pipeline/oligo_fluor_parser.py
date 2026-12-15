@@ -124,6 +124,14 @@ def _extract_v2_read_stages(stages_raw: Any) -> List[Dict[str, Any]]:
     return reads
 
 
+def _parse_well_index(raw: Any, total_wells: int, field: str, eds_name: str) -> int:
+    if isinstance(raw, bool) or not isinstance(raw, int):
+        raise InputError(f"Invalid {field} {raw!r} (expected integer) in {eds_name}")
+    if not (0 <= raw < total_wells):
+        raise InputError(f"Out-of-range {field} {raw} for {total_wells}-well plate in {eds_name}")
+    return raw
+
+
 def _parse_v2_oligo_fluor(zf: zipfile.ZipFile, names: Set[str], eds_path: Path) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
     summary = json.loads(zf.read("summary.json").decode("utf-8"))
     manifest = _parse_manifest(zf.read("Manifest.mf").decode("utf-8", errors="replace")) if "Manifest.mf" in names else {}
@@ -177,9 +185,7 @@ def _parse_v2_oligo_fluor(zf: zipfile.ZipFile, names: Set[str], eds_path: Path) 
         w_idx = mw.get("wellIndex")
         if w_idx is None:
             continue
-        w_idx_int = int(w_idx)
-        if not (0 <= w_idx_int < n_rows * n_cols):
-            raise InputError(f"Out-of-range wellIndex {w_idx_int} for {n_rows}x{n_cols} plate in {eds_path.name}")
+        w_idx_int = _parse_well_index(w_idx, n_rows * n_cols, "wellIndex", eds_path.name)
         mc_by_idx[w_idx_int] = mw
         for dd in mw.get("dyeData") or []:
             dn = str(dd.get("dyeName") or "").strip()
@@ -209,9 +215,7 @@ def _parse_v2_oligo_fluor(zf: zipfile.ZipFile, names: Set[str], eds_path: Path) 
     setup_by_idx: Dict[int, Dict[str, Any]] = {}
     for w in plate.get("wells") or []:
         if w.get("index") is not None:
-            w_idx_int = int(w["index"])
-            if not (0 <= w_idx_int < n_rows * n_cols):
-                raise InputError(f"Out-of-range setup well index {w_idx_int} for {n_rows}x{n_cols} plate in {eds_path.name}")
+            w_idx_int = _parse_well_index(w["index"], n_rows * n_cols, "setup well index", eds_path.name)
             setup_by_idx[w_idx_int] = w
 
     active_dyes = sorted(set(target_reporter.values()) | set(all_dyes))
