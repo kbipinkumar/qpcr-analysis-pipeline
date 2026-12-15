@@ -59,7 +59,7 @@ permitted retry). If an output looks wrong, report it; do not patch it.
 ## Expected outputs (to check completeness, never to regenerate)
 `<run name>/` with csv/, markdown/, latex/, pdf/, png/, svg/, pptx/ and provenance.json.
 In `oligo-fluorescence` mode, `csv/` also includes `*_summary.csv`, `*_comparison.csv`,
-`*_metadata.json`, and `*_summary_n3.csv` (only when complete n=3 triples exist across reads).
+`*_metadata.json`, and `*_summary_n3.csv` (only when a group has > 3 replicates and complete n=3 triples exist across reads).
 Report anything missing, or provenance status other than "complete".
 
 ## Report to the user
