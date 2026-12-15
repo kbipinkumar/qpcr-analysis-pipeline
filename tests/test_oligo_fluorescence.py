@@ -827,3 +827,21 @@ def test_pptx_comparison_slide_labels_percentage_columns(tmp_path):
     headers = [c.text for c in tbl.rows[0].cells]
     assert "R2 vs R1 (%)" in headers
     assert "Post vs Pre (%)" in headers
+
+
+def test_long_legend_wraps_within_figure_width(tmp_path):
+    from qpcr_pipeline.oligo_fluor_plotting import plot_grouped_stages
+    rows = []
+    for ri in (0, 1):
+        for i in range(5):
+            rows.append({
+                "Read_Index": ri, "Read_Label": f"Read {ri+1}", "Read_Short": f"R{ri+1}",
+                "Target": "T1", "Sample_Name": f"S{i}", "Dye": "FAM",
+                "Condition": f"Very Long Condition Description Sample Number {i+1}",
+                "Mean": 1000.0 + i * 100.0, "SD": 10.0,
+            })
+    summary = pd.DataFrame(rows)
+    png_path = plot_grouped_stages(summary, tmp_path, tmp_path, "wrap", "Stacked", "Title", vertical_stack=True)
+    assert png_path.is_file()
+    svg_txt = (tmp_path / "wrap - Stacked.svg").read_text(encoding="utf-8")
+    assert "Very Long Condition Description Sample Number 5" in svg_txt

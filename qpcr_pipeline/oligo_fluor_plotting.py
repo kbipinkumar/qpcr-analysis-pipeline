@@ -19,6 +19,31 @@ def _condition_colors(keys: List[str]) -> Dict[str, str]:
     return {k: SAMPLE_PALETTE[i % len(SAMPLE_PALETTE)] for i, k in enumerate(keys)}
 
 
+def _place_fitted_figure_legend(fig, handles, labels) -> float:
+    """Place a top-centered figure legend, wrapping rows so it never exceeds figure width."""
+    if not handles:
+        return 0.90
+    fig.canvas.draw()
+    renderer = fig.canvas.get_renderer()
+    fig_bbox = fig.get_window_extent(renderer)
+    max_w = fig_bbox.width * 0.94
+    ncol = min(5, len(handles))
+    leg = None
+    while ncol >= 1:
+        if leg is not None:
+            leg.remove()
+        leg = fig.legend(
+            handles, labels, loc="upper center", bbox_to_anchor=(0.5, 0.93),
+            ncol=ncol, frameon=True, fontsize=8.5,
+        )
+        fig.canvas.draw()
+        if leg.get_window_extent(renderer).width <= max_w or ncol == 1:
+            break
+        ncol -= 1
+    leg_h_frac = leg.get_window_extent(renderer).height / max(1.0, fig_bbox.height)
+    return max(0.65, 0.91 - leg_h_frac)
+
+
 def plot_grouped_stages(
     summary_df: pd.DataFrame,
     png_dir: Path,
@@ -93,9 +118,8 @@ def plot_grouped_stages(
         ax.set_ylabel("Fluorescence (RFU)", fontsize=9, fontweight="bold")
 
     handles, labels = axes_flat[0].get_legend_handles_labels()
-    if handles:
-        fig.legend(handles, labels, loc="upper center", bbox_to_anchor=(0.5, 0.91), ncol=min(5, len(series_keys)), frameon=True, fontsize=8.5)
-    fig.tight_layout(rect=[0, 0, 1, 0.85])
+    top_rect = _place_fitted_figure_legend(fig, handles, labels)
+    fig.tight_layout(rect=[0, 0, 1, top_rect])
     return save_dual(fig, png_dir, svg_dir, base_name, stem, written_files=written_files)
 
 
