@@ -232,14 +232,39 @@ def _parse_v2_oligo_fluor(zf: zipfile.ZipFile, names: Set[str], eds_path: Path) 
             setup_by_idx[w_idx_int] = w
 
     cp_idx_by_ss: Dict[Tuple[int, int], int] = {}
-    cp_list = multi.get("collectionPoints") or []
-    if reads_from_method and isinstance(cp_list, list) and len(cp_list) == len(reads):
-        seen_cp: Dict[Tuple[int, int], int] = {}
-        for cp_i, cp in enumerate(cp_list):
-            if isinstance(cp, dict) and isinstance(cp.get("stage"), int) and isinstance(cp.get("step"), int):
-                seen_cp[(cp["stage"], cp["step"])] = cp_i
-        if len(seen_cp) == len(reads) and all(ss in seen_cp for ss in read_stage_steps):
+    cp_raw = multi.get("collectionPoints")
+    read_order_src = "derived:primary/multicomponent_data.json#fluorescences"
+    if reads_from_method:
+        if cp_raw is not None and cp_raw != []:
+            if not isinstance(cp_raw, list) or len(cp_raw) != len(reads):
+                raise InputError(
+                    f"collectionPoints count ({len(cp_raw) if isinstance(cp_raw, list) else type(cp_raw).__name__}) "
+                    f"does not match QUANT read count ({len(reads)}) in {eds_path.name}"
+                )
+            seen_cp: Dict[Tuple[int, int], int] = {}
+            for cp_i, cp in enumerate(cp_raw):
+                st_n = cp.get("stage") if isinstance(cp, dict) else None
+                sp_n = cp.get("step") if isinstance(cp, dict) else None
+                if (
+                    isinstance(st_n, bool) or not isinstance(st_n, int)
+                    or isinstance(sp_n, bool) or not isinstance(sp_n, int)
+                ):
+                    raise InputError(f"Malformed collectionPoints[{cp_i}] in {eds_path.name}: expected integer stage and step")
+                key = (st_n, sp_n)
+                if key in seen_cp:
+                    raise InputError(f"Duplicate collectionPoints entry for stage {st_n}, step {sp_n} in {eds_path.name}")
+                seen_cp[key] = cp_i
+            if set(seen_cp) != set(read_stage_steps):
+                raise InputError(
+                    f"collectionPoints stage/step identities do not match setup/run_method.json QUANT steps in {eds_path.name}"
+                )
             cp_idx_by_ss = seen_cp
+            read_order_src = "file:primary/multicomponent_data.json#collectionPoints"
+        else:
+            msg = "primary/multicomponent_data.json lacks collectionPoints; assuming array order matches setup/run_method.json QUANT steps."
+            logger.warning(msg)
+            warnings.append(msg)
+            read_order_src = "assumed:run_method_quant_array_order"
 
     active_dyes = sorted(set(target_reporter.values()) | set(all_dyes))
     unresolved_rep_wells: List[str] = []
@@ -354,6 +379,7 @@ def _parse_v2_oligo_fluor(zf: zipfile.ZipFile, names: Set[str], eds_path: Path) 
         "instrument_serial": "file:run/run_summary.json#instrumentSerialNumber",
         "firmware": "file:run/run_summary.json#firmwareVersion",
         "total_timepoints": "derived:setup/run_method.json#QUANT_steps" if reads_from_method else "derived:primary/multicomponent_data.json#fluorescences",
+        "read_order": read_order_src,
         "reads_stage_type": "file:setup/run_method.json#stages[].type" if (reads and all(r.get("stage_type") is not None for r in reads)) else "not_recorded",
     }
     meta["_sources"] = _finalize_sources(meta, sources)
