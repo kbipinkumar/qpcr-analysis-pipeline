@@ -560,3 +560,32 @@ def test_multiplex_well_assignments_v2_and_v1(tmp_path):
         ("T1", "FAM", 3300.0),
         ("T2", "VIC", 4400.0),
     ]
+
+
+def test_unanalysed_v2_qpcr_with_cycling_or_melt_not_classified_as_oligo(tmp_path):
+    cyc_eds = tmp_path / "14-12-2026 - UnanalysedV2PCR.eds"
+    with zipfile.ZipFile(cyc_eds, "w") as zf:
+        zf.writestr("summary.json", json.dumps({"name": "PCR", "blockType": "BLOCK_96W"}))
+        zf.writestr("setup/run_method.json", json.dumps({
+            "stages": [{"type": None, "repeat": 40, "steps": [{"ramp": {"temperature": 60.0}, "hold": {"duration": 30, "collectionProfile": {"processing": "QUANT"}}}]}],
+        }))
+        zf.writestr("primary/multicomponent_data.json", json.dumps({"wellData": []}))
+    assert is_oligo_fluorescence_eds(cyc_eds) is False
+
+    melt_eds = tmp_path / "14-12-2026 - UnanalysedV2Melt.eds"
+    with zipfile.ZipFile(melt_eds, "w") as zf:
+        zf.writestr("summary.json", json.dumps({"name": "Melt", "blockType": "BLOCK_96W"}))
+        zf.writestr("setup/run_method.json", json.dumps({
+            "stages": [{"type": None, "repeat": 1, "steps": [{"ramp": {"temperature": 95.0, "collectionProfile": {"collectionMode": "CONTINUOUS"}}, "hold": {"duration": 15}}]}],
+        }))
+        zf.writestr("primary/multicomponent_data.json", json.dumps({"wellData": []}))
+    assert is_oligo_fluorescence_eds(melt_eds) is False
+
+    cp_eds = tmp_path / "14-12-2026 - UnanalysedV2CollectionPoints.eds"
+    with zipfile.ZipFile(cp_eds, "w") as zf:
+        zf.writestr("summary.json", json.dumps({"name": "CP", "blockType": "BLOCK_96W"}))
+        zf.writestr("primary/multicomponent_data.json", json.dumps({
+            "collectionPoints": [{"stage": 2, "step": 2, "cycle": 2, "point": 1}],
+            "wellData": [],
+        }))
+    assert is_oligo_fluorescence_eds(cp_eds) is False

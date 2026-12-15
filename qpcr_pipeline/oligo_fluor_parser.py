@@ -17,6 +17,39 @@ from qpcr_pipeline.oligo_fluor_v1_parser import _parse_v1_oligo_fluor
 logger = logging.getLogger("qpcr_pipeline")
 
 
+def _has_v2_cycling_or_melt(run_method: Dict[str, Any], multi: Dict[str, Any]) -> bool:
+    """Return True if v2 run_method or multicomponent collectionPoints indicate PCR cycling or melt."""
+    for st in run_method.get("stages") or []:
+        if not isinstance(st, dict):
+            continue
+        rep = st.get("repeat")
+        if isinstance(rep, int) and not isinstance(rep, bool) and rep > 1:
+            return True
+        for step in st.get("steps") or []:
+            if not isinstance(step, dict):
+                continue
+            items = [step]
+            if isinstance(step.get("segments"), list):
+                items.extend(seg for seg in step["segments"] if isinstance(seg, dict))
+            for item in items:
+                for key in ("ramp", "hold"):
+                    sub = item.get(key)
+                    cp = sub.get("collectionProfile") if isinstance(sub, dict) else None
+                    if isinstance(cp, dict) and str(cp.get("collectionMode") or "").strip().upper() == "CONTINUOUS":
+                        return True
+                cp = item.get("collectionProfile")
+                if isinstance(cp, dict) and str(cp.get("collectionMode") or "").strip().upper() == "CONTINUOUS":
+                    return True
+    for cp in multi.get("collectionPoints") or []:
+        if not isinstance(cp, dict):
+            continue
+        for key in ("cycle", "point"):
+            val = cp.get(key)
+            if isinstance(val, int) and not isinstance(val, bool) and val > 1:
+                return True
+    return False
+
+
 def is_oligo_fluorescence_eds(eds_path: Path) -> bool:
     """Return True if an .eds archive is clearly a non-qPCR oligo fluorescence acquisition."""
     if eds_path.suffix.lower() != ".eds" or not eds_path.is_file():
@@ -25,10 +58,13 @@ def is_oligo_fluorescence_eds(eds_path: Path) -> bool:
         with zipfile.ZipFile(eds_path, "r") as zf:
             names = set(zf.namelist())
             if "summary.json" in names:
-                return (
-                    "primary/analysis_result.json" not in names
-                    and "primary/multicomponent_data.json" in names
-                )
+                if "primary/analysis_result.json" in names or "primary/multicomponent_data.json" not in names:
+                    return False
+                run_method = json.loads(zf.read("setup/run_method.json").decode("utf-8")) if "setup/run_method.json" in names else {}
+                multi = json.loads(zf.read("primary/multicomponent_data.json").decode("utf-8"))
+                if not isinstance(run_method, dict) or not isinstance(multi, dict):
+                    return False
+                return not _has_v2_cycling_or_melt(run_method, multi)
             if "apldbio/sds/multicomponentdata.xml" in names and "apldbio/sds/analysis_result.txt" not in names:
                 mc_xml = ET.fromstring(zf.read("apldbio/sds/multicomponentdata.xml"))
                 flags = json.loads(mc_xml.findtext("TCStageFlags") or "[]")
