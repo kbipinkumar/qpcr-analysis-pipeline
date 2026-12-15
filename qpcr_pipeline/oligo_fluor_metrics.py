@@ -13,8 +13,8 @@ logger = logging.getLogger("qpcr_pipeline")
 
 _QUENCHER_RE = re.compile(r"(?:bhq|quench|iad|eclipse|mgb)", re.IGNORECASE)
 _NEG_QUENCHER_RE = re.compile(
-    r"(?:\b(?:no|without|non[-\s]?|un)[-\s]*(?:quench(?:er|ed)?|bhq|iad|eclipse|mgb)\b"
-    r"|\b(?:quench(?:er|ed)?|bhq|iad|eclipse|mgb)[-\s]*free\b)",
+    r"(?:\b(?:no|without|non[-\s]?|un)[-\s]*(?:quench(?:er|ed)?|(?:bhq|iad|eclipse|mgb)\d*)\b"
+    r"|\b(?:quench(?:er|ed)?|(?:bhq|iad|eclipse|mgb)\d*)[-\s]*free\b)",
     re.IGNORECASE,
 )
 MAX_N3_COMBINATIONS = 5000

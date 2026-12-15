@@ -200,6 +200,9 @@ def test_negative_quencher_description_overrides_positive_sample_name():
     assert is_quencher_sample("BHQ_Control") is True
     assert is_quencher_sample("BHQ_Control", [{"Sample": "BHQ_Control", "Description": "BHQ-free"}]) is False
     assert is_quencher_sample("S1", [{"Sample": "S1", "Description": "no BHQ"}]) is False
+    assert is_quencher_sample("S1", [{"Sample": "S1", "Description": "without BHQ1"}]) is False
+    assert is_quencher_sample("S1", [{"Sample": "S1", "Description": "BHQ1-free"}]) is False
+    assert is_quencher_sample("BHQ1") is True
 
 
 def test_missing_oligo_baseline_emits_nan_and_warning(caplog):
