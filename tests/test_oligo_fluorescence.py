@@ -988,3 +988,30 @@ def test_v2_conflicting_collection_points_raises_input_error(tmp_path):
         }))
     with pytest.raises(InputError, match="collectionPoints"):
         parse_oligo_fluor_eds(eds)
+
+
+def test_v2_segmented_quant_hold_extracted(tmp_path):
+    eds = tmp_path / "14-12-2026 - SegQuant.eds"
+    with zipfile.ZipFile(eds, "w") as zf:
+        zf.writestr("summary.json", json.dumps({"name": "SegQuant", "blockType": "BLOCK_96W"}))
+        zf.writestr("setup/run_method.json", json.dumps({
+            "stages": [
+                {"type": "HOLD", "repeat": 1, "steps": [{"ramp": {"temperature": 25.0}, "hold": {"duration": 60, "collectionProfile": {"processing": "QUANT"}}}]},
+                {"type": "POST_READ", "repeat": 1, "steps": [{"segments": [{"ramp": {"temperature": 50.0}, "hold": {"duration": 60, "collectionProfile": {"processing": "QUANT"}}}]}]},
+            ],
+        }))
+        zf.writestr("setup/plate_setup.json", json.dumps({
+            "blockType": "BLOCK_96W",
+            "targets": [{"name": "P1", "reporter": "FAM"}],
+            "wells": [{"index": 0, "sampleName": "Oligo", "targetAssignments": [{"targetName": "P1"}]}],
+        }))
+        zf.writestr("primary/multicomponent_data.json", json.dumps({
+            "collectionPoints": [
+                {"stage": 1, "step": 1, "cycle": 1, "point": 1},
+                {"stage": 2, "step": 1, "cycle": 1, "point": 1},
+            ],
+            "wellData": [{"wellIndex": 0, "temperatures": [25.0, 50.0], "dyeData": [{"dyeName": "FAM", "fluorescences": [100.0, 200.0]}]}],
+        }))
+    meta, recs = parse_oligo_fluor_eds(eds)
+    assert meta["total_timepoints"] == 2
+    assert [(r["Temp_C"], r["Signal"]) for r in recs] == [(25.0, 100.0), (50.0, 200.0)]

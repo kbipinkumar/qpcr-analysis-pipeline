@@ -102,31 +102,41 @@ def _extract_v2_read_stages(stages_raw: Any) -> List[Dict[str, Any]]:
             for step_idx, step in enumerate(st.get("steps") or []):
                 if not isinstance(step, dict):
                     continue
-                hold = step.get("hold") if isinstance(step.get("hold"), dict) else {}
-                ramp = step.get("ramp") if isinstance(step.get("ramp"), dict) else {}
-                cp = hold.get("collectionProfile") if isinstance(hold.get("collectionProfile"), dict) else {}
-                if str(cp.get("processing") or "").strip().upper() != "QUANT":
-                    continue
-                t_val = ramp.get("temperature") if ramp.get("temperature") is not None else ramp.get("targetTemperature")
-                temp_c = float(t_val) if isinstance(t_val, (int, float)) and not isinstance(t_val, bool) else None
-                dur = hold.get("duration")
-                read_num = len(reads) + 1
-                t_lbl = f"{int(temp_c) if temp_c is not None and float(temp_c).is_integer() else temp_c} °C" if temp_c is not None else "n/a"
-                if read_num == 1 and stype == "HOLD":
-                    suffix = "Pre"
-                elif stype == "POST_READ":
-                    suffix = "Post"
-                else:
-                    suffix = f"Stage {st_idx + 1}"
-                reads.append({
-                    "read_index": len(reads),
-                    "label": f"Read {read_num}: {t_lbl} ({suffix})",
-                    "short_label": f"{t_lbl} {suffix}".strip(),
-                    "temp_c": temp_c,
-                    "duration_s": dur,
-                    "stage_type": stype or None,
-                    "_stage_step": (st_idx + 1, step_idx + 1),
-                })
+                sub_items = [step]
+                if isinstance(step.get("segments"), list):
+                    sub_items.extend(seg for seg in step["segments"] if isinstance(seg, dict))
+                for item in sub_items:
+                    hold = item.get("hold") if isinstance(item.get("hold"), dict) else {}
+                    ramp = item.get("ramp") if isinstance(item.get("ramp"), dict) else {}
+                    h_cp = hold.get("collectionProfile") if isinstance(hold.get("collectionProfile"), dict) else {}
+                    i_cp = item.get("collectionProfile") if isinstance(item.get("collectionProfile"), dict) else {}
+                    if str(h_cp.get("processing") or i_cp.get("processing") or "").strip().upper() != "QUANT":
+                        continue
+                    t_val = None
+                    for src_obj in (ramp, hold, item):
+                        cand = src_obj.get("temperature") if src_obj.get("temperature") is not None else src_obj.get("targetTemperature")
+                        if isinstance(cand, (int, float)) and not isinstance(cand, bool):
+                            t_val = cand
+                            break
+                    temp_c = float(t_val) if t_val is not None else None
+                    dur = hold.get("duration") if hold.get("duration") is not None else item.get("duration")
+                    read_num = len(reads) + 1
+                    t_lbl = f"{int(temp_c) if temp_c is not None and float(temp_c).is_integer() else temp_c} °C" if temp_c is not None else "n/a"
+                    if read_num == 1 and stype == "HOLD":
+                        suffix = "Pre"
+                    elif stype == "POST_READ":
+                        suffix = "Post"
+                    else:
+                        suffix = f"Stage {st_idx + 1}"
+                    reads.append({
+                        "read_index": len(reads),
+                        "label": f"Read {read_num}: {t_lbl} ({suffix})",
+                        "short_label": f"{t_lbl} {suffix}".strip(),
+                        "temp_c": temp_c,
+                        "duration_s": dur,
+                        "stage_type": stype or None,
+                        "_stage_step": (st_idx + 1, step_idx + 1),
+                    })
     return reads
 
 
