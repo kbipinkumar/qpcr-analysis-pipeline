@@ -771,3 +771,12 @@ def test_single_replicate_sd_is_nan(tmp_path):
     assert np.isnan(summary["CV_Pct"].iloc[0])
     plot_grouped_stages(summary, tmp_path, tmp_path, "n1", "Primary", "Single Replicate")
     assert (tmp_path / "n1 - Primary.png").is_file()
+
+
+def test_v2_missing_multicomponent_json_raises_input_error(tmp_path):
+    eds = tmp_path / "14-12-2026 - V2NoMC.eds"
+    with zipfile.ZipFile(eds, "w") as zf:
+        zf.writestr("summary.json", json.dumps({"name": "NoMC", "blockType": "BLOCK_96W"}))
+        zf.writestr("setup/plate_setup.json", json.dumps({"blockType": "BLOCK_96W"}))
+    with pytest.raises(InputError, match="multicomponent_data.json"):
+        parse_oligo_fluor_eds(eds)

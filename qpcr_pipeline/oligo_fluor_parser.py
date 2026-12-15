@@ -144,7 +144,9 @@ def _parse_v2_oligo_fluor(zf: zipfile.ZipFile, names: Set[str], eds_path: Path) 
     run_sum = json.loads(zf.read("run/run_summary.json").decode("utf-8")) if "run/run_summary.json" in names else {}
     run_method = json.loads(zf.read("setup/run_method.json").decode("utf-8")) if "setup/run_method.json" in names else {}
     plate = json.loads(zf.read("setup/plate_setup.json").decode("utf-8")) if "setup/plate_setup.json" in names else {}
-    multi = json.loads(zf.read("primary/multicomponent_data.json").decode("utf-8")) if "primary/multicomponent_data.json" in names else {}
+    if "primary/multicomponent_data.json" not in names:
+        raise InputError(f"Missing required EDS v2 member 'primary/multicomponent_data.json' in {eds_path.name}")
+    multi = json.loads(zf.read("primary/multicomponent_data.json").decode("utf-8"))
     if _has_v2_cycling_or_melt(run_method, multi):
         raise InputError(
             f"Archive '{eds_path.name}' contains cycling or continuous melt stages and cannot be parsed as oligo fluorescence."
