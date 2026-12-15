@@ -10,6 +10,7 @@ from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 from pptx.util import Inches, Pt
 
 from qpcr_pipeline.io_utils import format_meta_value
+from qpcr_pipeline.oligo_fluor_metrics import usable_mask
 from qpcr_pipeline.pptx_helpers import (
     RGB_ALT_ROW,
     RGB_DARK,
@@ -55,7 +56,7 @@ def build_oligo_pptx(
     n_assigned = int(df_wells.loc[df_wells["Assigned"], "Well"].nunique()) if not df_wells.empty else 0
     usable_ns = sorted({
         int(cnt)
-        for cnt in df_wells[df_wells["Assigned"] & df_wells["Signal"].notna()].groupby(["Read_Index", "Target", "Sample_Name", "Dye"])["Well"].nunique()
+        for cnt in df_wells[usable_mask(df_wells)].groupby(["Read_Index", "Target", "Sample_Name", "Dye"])["Well"].nunique()
     }) if not df_wells.empty else []
     if len(usable_ns) == 1:
         n_label = f"n = {usable_ns[0]}"

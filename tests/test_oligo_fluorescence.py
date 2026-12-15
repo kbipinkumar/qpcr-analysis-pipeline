@@ -944,3 +944,24 @@ def test_n3_truncated_search_flagged_as_approximate():
     df, _, has_n3 = select_best_n3(assign_plate_qc(pd.DataFrame(records)))
     assert has_n3 is True
     assert bool(df["N3_Search_Truncated"].all()) is True
+
+
+def test_bubble_flagged_well_excluded_from_summary_n3_comparison_and_usable_count(tmp_path):
+    from qpcr_pipeline.oligo_fluor_pptx import build_oligo_pptx
+    records = [
+        {"Well": f"A{i+1}", "Row": "A", "Column": i + 1, "Target": "P1", "Dye": "FAM", "Sample_Name": "Oligo",
+         "Read_Index": 0, "Read_Label": "R1", "Read_Short": "R1", "Temp_C": 25.0,
+         "Signal": 1000.0 if i == 3 else 100.0, "ROX_Signal": 10.0,
+         "Bubble_Found": (i == 3), "Assigned": True}
+        for i in range(4)
+    ]
+    df = assign_plate_qc(pd.DataFrame(records))
+    df, _, has_n3 = select_best_n3(df)
+    assert has_n3 is False  # only 3 usable wells remain after excluding BUBBLE well A4
+    assert not bool(df.loc[df["Well"] == "A4", "Selected_N3"].iloc[0])
+    summary = summarize_oligo_fluorescence(df, has_quencher=False)
+    assert int(summary["N"].iloc[0]) == 3
+    assert summary["Mean"].iloc[0] == pytest.approx(100.0)
+    out_pptx = build_oligo_pptx("b", "2026-12-15", "T", "Op", {"reads": [{"read_index": 0, "label": "R1", "short_label": "R1"}]}, df, pd.DataFrame(), tmp_path, has_quencher=False, has_n3=False, plot_paths={}, stage_plots=[])
+    prs = Presentation(str(out_pptx))
+    assert "Primary (n = 3)" in prs.slides[0].shapes[0].text_frame.text

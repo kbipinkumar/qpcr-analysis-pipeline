@@ -40,6 +40,16 @@ def has_any_quencher(df: pd.DataFrame, plate_samples: Optional[List[Dict[str, st
     return any(is_quencher_sample(str(s), plate_samples) for s in assigned["Sample_Name"].unique())
 
 
+def usable_mask(df: pd.DataFrame) -> pd.Series:
+    """Return boolean mask of assigned, non-null, non-bubble observations."""
+    mask = df["Assigned"] & df["Signal"].notna()
+    if "QC_Flag" in df.columns:
+        mask = mask & (df["QC_Flag"] != "BUBBLE")
+    elif "Bubble_Found" in df.columns:
+        mask = mask & (~df["Bubble_Found"].fillna(False).astype(bool))
+    return mask
+
+
 def assign_plate_qc(df: pd.DataFrame) -> pd.DataFrame:
     """Assign QC_Flag per row while preserving raw plate setup assignments."""
     out = df.copy()
@@ -142,7 +152,7 @@ def summarize_oligo_fluorescence(
 ) -> pd.DataFrame:
     """Compute per-(Read_Index, Dye, Target, Sample_Name) summary statistics and F/F0."""
     desc_map = _sample_desc_map(plate_samples)
-    active = df_wells[df_wells["Assigned"] & df_wells["Signal"].notna()].copy()
+    active = df_wells[usable_mask(df_wells)].copy()
     if only_selected_n3 and "Selected_N3" in active.columns:
         active = active[active["Selected_N3"]]
     if active.empty:
@@ -215,7 +225,7 @@ def summarize_oligo_fluorescence(
 def select_best_n3(df_wells: pd.DataFrame) -> Tuple[pd.DataFrame, Dict[Tuple[str, str], List[str]], bool]:
     """Select best 3 replicates with complete measurements across all reads minimizing max %CV."""
     out = df_wells.copy()
-    active = out[out["Assigned"] & out["Signal"].notna()]
+    active = out[usable_mask(out)]
     if active.empty:
         out["Selected_N3"] = False
         return out, {}, False
@@ -232,11 +242,10 @@ def select_best_n3(df_wells: pd.DataFrame) -> Tuple[pd.DataFrame, Dict[Tuple[str
                     complete_keys.add((str(target), str(sample), str(dye), str(w)))
         out["Selected_N3"] = [
             bool(
-                r["Assigned"]
-                and pd.notna(r["Signal"])
+                usable_mask(out).iloc[i]
                 and (str(r["Target"]), str(r["Sample_Name"]), str(r["Dye"]), str(r["Well"])) in complete_keys
             )
-            for _, r in out.iterrows()
+            for i, (_, r) in enumerate(out.iterrows())
         ]
         return out, {}, False
     selected_map: Dict[Tuple[str, str, str], List[str]] = {}
@@ -313,7 +322,7 @@ def build_cross_stage_comparison(
     else:
         reads = df_wells[["Read_Index", "Read_Short"]].drop_duplicates().sort_values("Read_Index")
         read_list = [(int(r["Read_Index"]), str(r["Read_Short"])) for _, r in reads.iterrows()]
-    active = df_wells[df_wells["Assigned"] & df_wells["Signal"].notna()]
+    active = df_wells[usable_mask(df_wells)]
     desc_map = _sample_desc_map(plate_samples)
 
     rows: List[Dict[str, Any]] = []

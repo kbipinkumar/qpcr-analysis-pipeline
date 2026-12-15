@@ -14,6 +14,7 @@ from qpcr_pipeline.oligo_fluor_metrics import (
     has_any_quencher,
     select_best_n3,
     summarize_oligo_fluorescence,
+    usable_mask,
 )
 from qpcr_pipeline.oligo_fluor_parser import parse_oligo_fluor_eds
 from qpcr_pipeline.oligo_fluor_plotting import (
@@ -75,7 +76,7 @@ def run_oligo_fluorescence(
     df_wells = assign_plate_qc(pd.DataFrame(records))
     df_wells["Condition"] = [desc_map.get(str(s), str(s)) for s in df_wells["Sample_Name"]]
 
-    has_assigned_signal = bool((df_wells["Assigned"] & df_wells["Signal"].notna()).any())
+    has_assigned_signal = bool(usable_mask(df_wells).any())
     if not has_assigned_signal:
         logger.warning("All assigned wells in %s have missing/null fluorescence signals; skipping summary, plots, and reports.", in_path.name)
         atomic_write_text(wells_csv, df_wells.to_csv(index=False))
