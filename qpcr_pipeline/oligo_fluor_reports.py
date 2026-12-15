@@ -231,7 +231,7 @@ def build_oligo_latex_and_pdf(
         if p is not None:
             figs_tex_parts.append(
                 f"\\subsection*{{{tex_escape(title)}}}\n"
-                f"\\begin{{center}}\\includegraphics[width=0.95\\textwidth]{{{_tex_graphics_path(p)}}}\\end{{center}}\n"
+                f"\\begin{{center}}\\includegraphics[width=0.95\\textwidth,height=0.78\\textheight,keepaspectratio]{{{_tex_graphics_path(p)}}}\\end{{center}}\n"
             )
 
     figs_tex = "\n".join(figs_tex_parts)

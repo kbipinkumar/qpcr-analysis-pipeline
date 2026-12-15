@@ -898,3 +898,17 @@ def test_latex_stage_tables_chunk_large_runs():
     tex = _split_tables_tex(df, has_quencher=False)
     assert tex.count("\\begin{table}[H]") == 2
     assert "(cont. 2/2)" in tex
+
+
+def test_latex_figures_constrain_height_and_keep_aspect_ratio(tmp_path, monkeypatch):
+    from qpcr_pipeline import oligo_fluor_reports
+    captured = {}
+    monkeypatch.setattr(oligo_fluor_reports, "compile_tex_to_pdf", lambda b, tex, *a, **kw: captured.setdefault("tex", tex))
+    df_w = pd.DataFrame([{"Well": "A1", "Target": "P1", "Sample_Name": "S1", "Condition": "S1", "Read_Label": "R1", "Signal": 100.0, "QC_Flag": "OK", "Assigned": True, "Read_Index": 0}])
+    df_s = pd.DataFrame([{"Target": "P1", "Dye": "FAM", "Sample_Name": "S1", "Condition": "S1", "Read_Index": 0, "Read_Label": "R1", "Read_Short": "R1", "Temp_C": 25.0, "N": 1, "Mean": 100.0, "SD": np.nan, "CV_Pct": np.nan, "Ratio_vs_Oligo": 1.0, "Delta_vs_Oligo": 0.0}])
+    oligo_fluor_reports.build_oligo_latex_and_pdf(
+        "b", "2026-12-15", "T", "Op", {"reads": [{"read_index": 0, "label": "R1"}]},
+        [], [], "10 uL", df_w, df_s, tmp_path, tmp_path,
+        has_quencher=False, plot_paths={"combined_primary": tmp_path / "p.png"},
+    )
+    assert "width=0.95\\textwidth,height=0.78\\textheight,keepaspectratio" in captured["tex"]
