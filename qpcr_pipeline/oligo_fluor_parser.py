@@ -252,11 +252,11 @@ def _parse_v2_oligo_fluor(zf: zipfile.ZipFile, names: Set[str], eds_path: Path) 
         assigned = sw is not None
         sample_name = str(sw.get("sampleName") or "").strip() if sw else ""
         ta_list = (sw.get("targetAssignments") or []) if sw else []
-        target_names = list(dict.fromkeys(
+        ta_targets = list(dict.fromkeys(
             str(ta.get("targetName") or "").strip()
             for ta in ta_list
             if isinstance(ta, dict) and str(ta.get("targetName") or "").strip()
-        )) or [""]
+        ))
         mw = mc_by_idx.get(idx, {})
         bubble = bool(mw.get("bubbleFound"))
         temps_arr = mw.get("temperatures") or []
@@ -264,8 +264,12 @@ def _parse_v2_oligo_fluor(zf: zipfile.ZipFile, names: Set[str], eds_path: Path) 
         rox_arr = dye_map.get(passive_ref or "", [])
         well_non_passive = [dn for dn in dye_map if dn and dn != passive_ref]
 
-        for target_name in target_names:
-            rep_dye: Optional[str] = target_reporter.get(target_name)
+        if not assigned and not ta_targets and well_non_passive:
+            target_dye_pairs: List[Tuple[str, Optional[str]]] = [("", dn) for dn in well_non_passive]
+        else:
+            target_dye_pairs = [(t, target_reporter.get(t)) for t in (ta_targets or [""])]
+
+        for target_name, rep_dye in target_dye_pairs:
             if not rep_dye and len(well_non_passive) == 1:
                 rep_dye = well_non_passive[0]
             if not rep_dye:

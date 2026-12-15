@@ -783,3 +783,30 @@ def test_v2_missing_multicomponent_json_raises_input_error(tmp_path):
         zf.writestr("setup/plate_setup.json", json.dumps({"blockType": "BLOCK_96W"}))
     with pytest.raises(InputError, match="multicomponent_data.json"):
         parse_oligo_fluor_eds(eds)
+
+
+def test_v2_unassigned_multiplex_well_preserves_all_measured_dyes(tmp_path):
+    eds = tmp_path / "14-12-2026 - V2UnassignedMux.eds"
+    with zipfile.ZipFile(eds, "w") as zf:
+        zf.writestr("summary.json", json.dumps({"name": "UnMux", "blockType": "BLOCK_96W"}))
+        zf.writestr("setup/plate_setup.json", json.dumps({
+            "blockType": "BLOCK_96W",
+            "passiveReference": "ROX",
+            "wells": [],
+        }))
+        zf.writestr("primary/multicomponent_data.json", json.dumps({
+            "wellData": [{
+                "wellIndex": 0,
+                "temperatures": [25.0],
+                "dyeData": [
+                    {"dyeName": "FAM", "fluorescences": [111.0]},
+                    {"dyeName": "HEX", "fluorescences": [222.0]},
+                    {"dyeName": "ROX", "fluorescences": [50.0]},
+                ],
+            }],
+        }))
+    _, recs = parse_oligo_fluor_eds(eds)
+    assert [(r["Assigned"], r["Dye"], r["Signal"]) for r in recs] == [
+        (False, "FAM", 111.0),
+        (False, "HEX", 222.0),
+    ]
