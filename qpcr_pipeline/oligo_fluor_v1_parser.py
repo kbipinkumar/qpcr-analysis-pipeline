@@ -45,7 +45,9 @@ def _parse_v1_oligo_fluor(zf: zipfile.ZipFile, names: Set[str], eds_path: Path) 
             if not (0 <= idx < n_rows * n_cols):
                 raise InputError(f"Out-of-range v1 well index {idx} for {n_rows}x{n_cols} plate in {eds_path.name}")
             if fid == "sample":
-                samples[idx] = (fv.findtext("FeatureItem/Sample/Name") or "").strip()
+                s_name = (fv.findtext("FeatureItem/Sample/Name") or "").strip()
+                if s_name:
+                    samples[idx] = s_name
             elif fid == "detector-task":
                 for dt in fv.findall("FeatureItem/DetectorTaskList/DetectorTask"):
                     t_name = (dt.findtext("Detector/Name") or "").strip()
@@ -120,7 +122,7 @@ def _parse_v1_oligo_fluor(zf: zipfile.ZipFile, names: Set[str], eds_path: Path) 
     for idx in sorted(set(samples.keys()) | set(sig_data.keys())):
         row_ch, col_idx = chr(65 + idx // n_cols), (idx % n_cols) + 1
         well = f"{row_ch}{col_idx}"
-        assigned = idx in samples
+        assigned = bool(samples.get(idx) or well_detectors.get(idx))
         dyes = dye_lists.get(idx, [])
         arrays = sig_data.get(idx, [])
         non_pass = [d for d in dyes if d != passive_ref]

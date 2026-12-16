@@ -887,6 +887,24 @@ def test_v1_unassigned_multiplex_well_preserves_all_measured_dyes(tmp_path):
         (False, "HEX", 222.0),
     ]
 
+    # Empty <Sample><Name/> FeatureValue must also be treated as unassigned
+    plate_empty_sample = (
+        '<?xml version="1.0" encoding="UTF-8"?><Plate><Rows>8</Rows><Columns>12</Columns>'
+        '<PassiveReferenceDye>ROX</PassiveReferenceDye>'
+        '<FeatureMap><Feature><Id>sample</Id></Feature>'
+        '<FeatureValue><Index>0</Index><FeatureItem><Sample><Name>   </Name></Sample></FeatureItem></FeatureValue>'
+        '</FeatureMap></Plate>'
+    )
+    with zipfile.ZipFile(eds, "w") as zf:
+        zf.writestr("apldbio/sds/experiment.xml", exp_xml)
+        zf.writestr("apldbio/sds/plate_setup.xml", plate_empty_sample)
+        zf.writestr("apldbio/sds/multicomponentdata.xml", mc_xml)
+    _, recs_empty = parse_oligo_fluor_eds(eds)
+    assert [(r["Assigned"], r["Dye"], r["Signal"]) for r in recs_empty] == [
+        (False, "FAM", 111.0),
+        (False, "HEX", 222.0),
+    ]
+
 
 def test_latex_stage_tables_chunk_large_runs():
     from qpcr_pipeline.oligo_fluor_reports import _split_tables_tex
