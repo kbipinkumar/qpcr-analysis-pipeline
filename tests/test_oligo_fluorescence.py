@@ -1070,3 +1070,28 @@ def test_v2_multiple_unresolved_targets_do_not_share_single_channel(tmp_path):
     meta, recs = parse_oligo_fluor_eds(eds)
     assert [(r["Target"], r["Dye"]) for r in recs] == [("T1", "Unresolved"), ("T2", "Unresolved")]
     assert any("Unresolved reporter dye" in w for w in meta["warnings"])
+
+
+def test_v1_tcstageflags_1_single_hold_auto_dispatches_and_parses(tmp_path):
+    eds = tmp_path / "14-12-2026 - V1HoldFlag1.eds"
+    with zipfile.ZipFile(eds, "w") as zf:
+        zf.writestr("apldbio/sds/experiment.xml", "<Experiment><Name>V1H1</Name></Experiment>")
+        zf.writestr("apldbio/sds/plate_setup.xml", (
+            '<?xml version="1.0" encoding="UTF-8"?><Plate><Rows>8</Rows><Columns>12</Columns>'
+            '<PassiveReferenceDye>ROX</PassiveReferenceDye>'
+            '<FeatureMap><Feature><Id>sample</Id></Feature>'
+            '<FeatureValue><Index>0</Index><FeatureItem><Sample><Name>Oligo</Name></Sample></FeatureItem></FeatureValue>'
+            '</FeatureMap></Plate>'
+        ))
+        zf.writestr("apldbio/sds/tcprotocol.xml", "<TCProtocol><TCStage><StageFlag>HOLD</StageFlag><NumOfRepetitions>1</NumOfRepetitions></TCStage></TCProtocol>")
+        zf.writestr("apldbio/sds/multicomponentdata.xml", (
+            '<?xml version="1.0" encoding="UTF-8"?><MulticomponentData><TCStageFlags>[1]</TCStageFlags>'
+            '<DyeData WellIndex="0"><DyeList>[FAM, ROX]</DyeList></DyeData>'
+            '<SignalData WellIndex="0"><ChannelData>[777.0]</ChannelData><ChannelData>[100.0]</ChannelData></SignalData>'
+            '</MulticomponentData>'
+        ))
+    assert is_oligo_fluorescence_eds(eds) is True
+    meta, recs = parse_oligo_fluor_eds(eds)
+    assert meta["total_timepoints"] == 1
+    assert len(recs) == 1
+    assert recs[0]["Dye"] == "FAM" and recs[0]["Signal"] == 777.0
