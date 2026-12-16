@@ -141,10 +141,13 @@ def _parse_v1_oligo_fluor(zf: zipfile.ZipFile, names: Set[str], eds_path: Path) 
         else:
             w_temps = []
 
+        assigned_dyes = {rep_raw for _tn, rep_raw in det_pairs if rep_raw}
+        remaining_non_pass = [dn for dn in non_pass if dn not in assigned_dyes]
+        unresolved_det_count = sum(1 for _tn, rep_raw in det_pairs if not rep_raw)
         for t_name, rep_raw in det_pairs:
             rep: Optional[str] = rep_raw or None
-            if not rep and len(non_pass) == 1:
-                rep = non_pass[0]
+            if not rep and unresolved_det_count == 1 and len(remaining_non_pass) == 1:
+                rep = remaining_non_pass[0]
             if not rep and not assigned and not arrays:
                 continue
             if rep and rep != passive_ref:

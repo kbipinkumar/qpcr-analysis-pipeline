@@ -1198,3 +1198,33 @@ def test_v2_invalid_json_container_types_handled_cleanly(tmp_path):
     assert is_oligo_fluorescence_eds(eds2) is False
     with pytest.raises(InputError, match="wellData"):
         parse_oligo_fluor_eds(eds2)
+
+
+def test_v1_multiple_unresolved_targets_do_not_share_single_channel(tmp_path):
+    eds = tmp_path / "14-12-2026 - V1MultiUnres.eds"
+    exp_xml = '<?xml version="1.0" encoding="UTF-8"?><Experiment><Name>V1MU</Name></Experiment>'
+    plate_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?><Plate><Rows>8</Rows><Columns>12</Columns>'
+        '<FeatureMap><Feature><Id>sample</Id></Feature>'
+        '<FeatureValue><Index>0</Index><FeatureItem><Sample><Name>Oligo</Name></Sample></FeatureItem></FeatureValue>'
+        '</FeatureMap>'
+        '<FeatureMap><Feature><Id>detector-task</Id></Feature>'
+        '<FeatureValue><Index>0</Index><FeatureItem><DetectorTaskList>'
+        '<DetectorTask><Detector><Name>T1</Name><Reporter></Reporter></Detector></DetectorTask>'
+        '<DetectorTask><Detector><Name>T2</Name><Reporter></Reporter></Detector></DetectorTask>'
+        '</DetectorTaskList></FeatureItem></FeatureValue>'
+        '</FeatureMap></Plate>'
+    )
+    mc_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?><MulticomponentData><TCStageFlags>[3]</TCStageFlags>'
+        '<DyeData WellIndex="0"><DyeList>[FAM]</DyeList></DyeData>'
+        '<SignalData WellIndex="0"><ChannelData>[100.0]</ChannelData></SignalData>'
+        '</MulticomponentData>'
+    )
+    with zipfile.ZipFile(eds, "w") as zf:
+        zf.writestr("apldbio/sds/experiment.xml", exp_xml)
+        zf.writestr("apldbio/sds/plate_setup.xml", plate_xml)
+        zf.writestr("apldbio/sds/multicomponentdata.xml", mc_xml)
+    meta, recs = parse_oligo_fluor_eds(eds)
+    assert [(r["Target"], r["Dye"]) for r in recs] == [("T1", "Unresolved"), ("T2", "Unresolved")]
+    assert any("Unresolved reporter dye" in w for w in meta["warnings"])
