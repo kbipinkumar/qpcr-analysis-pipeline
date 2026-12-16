@@ -11,7 +11,9 @@ When you run `qpcr-analyze` (or `python -m qpcr_pipeline.cli`), it automatically
 - `<stem>.xlsx`: Setup workbook (`Sheet1` reaction recipe and total reaction volume)
 - `<stem>.pptx`: Optional PowerPoint template (qPCR mode only)
 
-You can override any auto-discovered companion file with `--md`, `--xlsx`, or `--pptx`.
+You can override any auto-discovered companion file with `--md`, `--xlsx`, or `--pptx`. Ready-to-copy companion markdown templates are provided under `docs/examples/`:
+- qPCR (`.rdml` / `.eds`): [docs/examples/qpcr_design_notes.example.md](examples/qpcr_design_notes.example.md)
+- Oligo fluorescence (`.eds`): [docs/examples/oligo_fluorescence_notes.example.md](examples/oligo_fluorescence_notes.example.md)
 
 ## 2. Output Directory Layout
 
@@ -110,13 +112,13 @@ Non-qPCR oligo hybridization / quenching `.eds` acquisitions are auto-detected u
 ```powershell
 # Windows (PowerShell)
 qpcr-analyze "2026-12-14 - Oligo Hybridization.eds"
-qpcr-analyze "2026-12-14 - Oligo Hybridization.eds" --mode oligo-fluorescence --md "notes.md" --xlsx "recipe.xlsx"
+qpcr-analyze "2026-12-14 - Oligo Hybridization.eds" --mode oligo-fluorescence --md "docs/examples/oligo_fluorescence_notes.example.md" --xlsx "recipe.xlsx"
 ```
 
 ```bash
 # Linux (bash)
 qpcr-analyze "2026-12-14 - Oligo Hybridization.eds"
-qpcr-analyze "2026-12-14 - Oligo Hybridization.eds" --mode oligo-fluorescence --md "notes.md" --xlsx "recipe.xlsx"
+qpcr-analyze "2026-12-14 - Oligo Hybridization.eds" --mode oligo-fluorescence --md "docs/examples/oligo_fluorescence_notes.example.md" --xlsx "recipe.xlsx"
 ```
 
 Key behavior in `oligo-fluorescence` mode:

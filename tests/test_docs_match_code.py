@@ -105,3 +105,31 @@ def test_readme_cli_flags_exist_in_argparse():
     assert flags_in_readme, "Expected CLI flags in README.md"
     missing = sorted(flags_in_readme - known_flags)
     assert not missing, f"README.md documents unknown CLI flag(s): {missing}"
+
+
+def test_example_companion_markdown_files_parse_cleanly():
+    from qpcr_pipeline.design_parser import parse_md_design
+
+    qpcr_md = Path("docs/examples/qpcr_design_notes.example.md")
+    oligo_md = Path("docs/examples/oligo_fluorescence_notes.example.md")
+    assert qpcr_md.is_file()
+    assert oligo_md.is_file()
+
+    q_info = parse_md_design(qpcr_md)
+    assert q_info["operator"] == "Jane Doe"
+    assert q_info["objective"]
+    assert q_info["temps_mentioned"] == [55, 58, 60]
+    assert q_info["target_primer_map"] == {
+        "Target 1": "Primer_F1-Primer_R1",
+        "Target 2": "Primer_F2-Primer_R2",
+    }
+    assert q_info["md_total_vol"] == "10.0 µL"
+    assert q_info["request_specificity"] is True
+
+    o_info = parse_md_design(oligo_md)
+    assert o_info["operator"] == "Jane Doe"
+    assert o_info["objective"]
+    assert o_info["fluorescent_oligos"] == ["Probe_A", "Probe_B"]
+    assert len(o_info["complement_oligos"]) == 2
+    assert len(o_info["plate_samples"]) == 3
+    assert o_info["read_temperatures"] == [25, 50, 25]
