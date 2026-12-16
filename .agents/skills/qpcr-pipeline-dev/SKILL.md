@@ -14,4 +14,6 @@ Read `AGENTS.md` and `docs/formats.md` in the repository first; they are the sin
 - **Repository hygiene:** Never commit `Example data/`, `*.eds`, `*.rdml`, or derived outputs.
 - **Git safety:** Never create, move, or push tags. Push only when the user explicitly says so in this session.
 - **Transparency:** Do not remove or rename helpers, metadata keys, or tests without listing them. In your final report, list every literal or default you introduced.
+- **Oligo fluorescence workflow:** Non-qPCR `.eds` acquisitions are handled by `oligo_fluor_*.py` (`--mode auto|qpcr|oligo-fluorescence`). Keep the same no-invention rules (no fallback baseline if `"Oligo"` is absent, no cross-well dye fallback, negative quencher descriptions excluded), keep modules `<= ~350` lines, and preserve Inkscape-editable SVG output.
+- **Skills:** Run `.agents/skills/qpcr-analysis/scripts/lint_skills.py` after any skill update.
 - **Scope:** Do not run analyses on real runs as part of development unless asked; use synthetic fixtures.

@@ -24,6 +24,8 @@ from qpcr_pipeline.eds_parser import parse_eds
 from qpcr_pipeline.errors import InputError
 from qpcr_pipeline.io_utils import atomic_write_text, preflight_output_dirs
 from qpcr_pipeline.layout_params import DEFAULT_LAYOUT_PARAMS
+from qpcr_pipeline.oligo_fluor_parser import is_oligo_fluorescence_eds
+from qpcr_pipeline.oligo_fluor_pipeline import run_oligo_fluorescence
 from qpcr_pipeline.protocol_model import extract_protocol_model
 from qpcr_pipeline.plotting import get_sample_color_map, plot_cq_comparison, plot_oligo_combined
 from qpcr_pipeline.pptx_builder import build_pptx
@@ -168,6 +170,8 @@ def _run(args: argparse.Namespace) -> None:
             "crossvalidate": getattr(args, "crossvalidate", None),
             "crossval_tol": getattr(args, "crossval_tol", None),
             "telemetry": getattr(args, "telemetry", "off"),
+            "mode": getattr(args, "mode", "auto"),
+            "effective_mode": None,
         }
 
         run_meta: Optional[dict] = None
@@ -200,7 +204,7 @@ def _run(args: argparse.Namespace) -> None:
                 status=status,
                 error=err,
                 timestamp_utc=start_ts,
-                analysis_params=asdict(DEFAULT_EDS_PARAMS) if in_path.suffix.lower() == ".eds" else None,
+                analysis_params=asdict(DEFAULT_EDS_PARAMS) if (in_path.suffix.lower() == ".eds" and resolved_args.get("effective_mode") != "oligo-fluorescence") else None,
                 run_file_metadata_sources=run_meta.get("_sources") if run_meta else None,
                 cq_source_counts=cq_source_counts,
                 omitted_wells_excluded=omitted_wells_excluded,
@@ -225,7 +229,32 @@ def _run(args: argparse.Namespace) -> None:
                     recipe_rows = design_info["md_recipe_rows"]
                     total_vol = design_info["md_total_vol"]
 
-                if in_path.suffix.lower() == ".eds":
+                req_mode = getattr(args, "mode", "auto")
+                req_cq_source = getattr(args, "cq_source", "auto")
+                use_oligo_fluor = (req_mode == "oligo-fluorescence") or (
+                    req_mode == "auto" and req_cq_source != "vendor" and is_oligo_fluorescence_eds(in_path)
+                )
+                resolved_args["effective_mode"] = "oligo-fluorescence" if use_oligo_fluor else "qpcr"
+                if use_oligo_fluor:
+                    unsupported = []
+                    if req_cq_source == "vendor":
+                        unsupported.append("--cq-source vendor")
+                    if getattr(args, "pptx", None):
+                        unsupported.append("--pptx")
+                    if getattr(args, "crossvalidate", None):
+                        unsupported.append("--crossvalidate")
+                    if getattr(args, "telemetry", "off") == "on":
+                        unsupported.append("--telemetry on")
+                    if unsupported:
+                        raise InputError(f"Unsupported option(s) in oligo-fluorescence mode: {', '.join(unsupported)}")
+                    run_meta, df_wells, summary_df, qc_cnt, operator, operator_source = run_oligo_fluorescence(
+                        in_path, base_name, run_date, exp_title, args.operator, design_info,
+                        recipe_cols, recipe_rows, total_vol, dirs, args.stage,
+                        provenance_footer, written_files,
+                        resolve_operator_fn=_resolve_operator,
+                    )
+                    qc_flags = [{}] * qc_cnt
+                elif in_path.suffix.lower() == ".eds":
                     temps = design_info.get("temps_mentioned") or []
                     unique_temps = sorted({float(t) for t in temps})
                     eds_temp = unique_temps[0] if len(unique_temps) == 1 else None
@@ -246,159 +275,160 @@ def _run(args: argparse.Namespace) -> None:
                         meta["_sources"]["annealing_temp_c"] = "design_doc"
                 else:
                     meta, wells_raw = parse_rdml(in_path, md_temps=design_info.get("temps_mentioned"), thresholds=DEFAULT_THRESHOLDS)
-                run_meta = meta
-                target_primer_map = design_info.get("target_primer_map") or {}
-                if target_primer_map:
-                    for w in wells_raw:
-                        orig_target = w.get("Oligo_Combination")
-                        if orig_target:
-                            w["Oligo_Combination"] = resolve_target_name(str(orig_target), target_primer_map)
-                    if recipe_cols:
-                        recipe_cols = [resolve_target_name(c, target_primer_map) for c in recipe_cols]
-                apply_cli_control_overrides(
-                    wells_raw,
-                    ntc_samples=getattr(args, "ntc_sample", None),
-                    pc_samples=getattr(args, "pc_sample", None),
-                    warnings_out=meta.get("warnings"),
-                )
-
-                operator, operator_source = _resolve_operator(args.operator, meta, design_info, meta.get("source_type", "rdml"))
-                include_spec = args.specificity or design_info.get("request_specificity", False)
-                n_cycles = meta.get("n_cycles")
-
-                preflight_output_dirs(dirs, args.stage)
-
-                df_wells = pd.DataFrame([{k: v for k, v in w.items() if k not in ("cycs", "fls", "tmps", "dflt")} for w in wells_raw])
-                if wells_raw:
-                    task_values_out = {}
-                    sample_type_values_out = {}
-                    for w in wells_raw:
-                        tv = "<none>" if w.get("Task") is None else str(w["Task"])
-                        sv = "<none>" if w.get("Sample_Type") is None else str(w["Sample_Type"])
-                        task_values_out[tv] = task_values_out.get(tv, 0) + 1
-                        sample_type_values_out[sv] = sample_type_values_out.get(sv, 0) + 1
-                    task_values_out = dict(sorted(task_values_out.items()))
-                    sample_type_values_out = dict(sorted(sample_type_values_out.items()))
-                if wells_raw and "Cq_Source" in wells_raw[0]:
-                    cq_source_counts = {
-                        k: sum(1 for w in wells_raw if w.get("Cq_Source") == k)
-                        for k in sorted({w.get("Cq_Source") for w in wells_raw if w.get("Cq_Source")})
-                    }
-                if "Vendor_Omitted" in df_wells.columns:
-                    omitted_wells_excluded = int(df_wells["Vendor_Omitted"].fillna(False).astype(bool).sum())
-                df_wells["Cq_Rounded"] = df_wells["Cq"].round(2)
-                summary_df, qc_flags = build_summary_and_qc(df_wells, thresholds=DEFAULT_THRESHOLDS, n_cycles=n_cycles)
-                if getattr(args, "classify", False):
-                    cls_params = ClassificationParams(low_rox_fraction=getattr(args, "low_rox_fraction", None))
-                    cls_params_out = asdict(cls_params)
-                    summary_df, _ = classify_summary(summary_df, df_wells, thresholds=DEFAULT_THRESHOLDS, params=cls_params)
-
-                wells_csv = dirs["csv"] / f"{base_name}.csv"
-                summary_csv = dirs["csv"] / f"{base_name}_summary.csv"
-                meta_json = dirs["csv"] / f"{base_name}_metadata.json"
-                qc_json = dirs["csv"] / f"{base_name}_qc_flags.json"
-
-                atomic_write_text(wells_csv, df_wells.to_csv(index=False))
-                atomic_write_text(summary_csv, summary_df.to_csv(index=False))
-                atomic_write_text(meta_json, json.dumps(meta, indent=2))
-                atomic_write_text(qc_json, json.dumps(qc_flags, indent=2))
-                written_files.extend([wells_csv, summary_csv, meta_json, qc_json])
-
-                crossval_rdml_arg = getattr(args, "crossvalidate", None)
-                if crossval_rdml_arg:
-                    if in_path.suffix.lower() != ".eds":
-                        raise InputError("--crossvalidate requires an .eds main input file.")
-                    cv_df, crossval_out = crossvalidate_eds_with_rdml(
-                        meta, wells_raw, Path(crossval_rdml_arg).resolve(),
-                        tol=getattr(args, "crossval_tol", None),
+                if not use_oligo_fluor:
+                    run_meta = meta
+                    target_primer_map = design_info.get("target_primer_map") or {}
+                    if target_primer_map:
+                        for w in wells_raw:
+                            orig_target = w.get("Oligo_Combination")
+                            if orig_target:
+                                w["Oligo_Combination"] = resolve_target_name(str(orig_target), target_primer_map)
+                        if recipe_cols:
+                            recipe_cols = [resolve_target_name(c, target_primer_map) for c in recipe_cols]
+                    apply_cli_control_overrides(
+                        wells_raw,
+                        ntc_samples=getattr(args, "ntc_sample", None),
+                        pc_samples=getattr(args, "pc_sample", None),
+                        warnings_out=meta.get("warnings"),
                     )
-                    cv_csv = dirs["csv"] / f"{base_name} - crossvalidation.csv"
-                    atomic_write_text(cv_csv, cv_df.to_csv(index=False))
-                    written_files.append(cv_csv)
 
-                if getattr(args, "telemetry", "off") == "on":
-                    telemetry_out = extract_telemetry(in_path, meta)
-                    tel_json = dirs["csv"] / f"{base_name} - telemetry.json"
-                    atomic_write_text(tel_json, json.dumps(telemetry_out, indent=2))
-                    written_files.append(tel_json)
+                    operator, operator_source = _resolve_operator(args.operator, meta, design_info, meta.get("source_type", "rdml"))
+                    include_spec = args.specificity or design_info.get("request_specificity", False)
+                    n_cycles = meta.get("n_cycles")
 
-                samples = list(dict.fromkeys(df_wells["Template"]))
-                color_map = get_sample_color_map(samples)
+                    preflight_output_dirs(dirs, args.stage)
 
-                control_chart_pngs: List[Path] = []
-                cycle_diagram_png: Optional[Path] = None
-                if args.stage in ("all", "plots", "reports", "pptx"):
-                    current_target = dirs["png"] / f"{base_name} - Cq_Comparison.png"
-                    cq_png = plot_cq_comparison(summary_df, dirs["png"], dirs["svg"], base_name, color_map, thresholds=DEFAULT_THRESHOLDS)
-                    written_files.extend([cq_png, dirs["svg"] / f"{cq_png.stem}.svg"])
-                    if getattr(args, "control_chart", False):
-                        layout_params_out = asdict(DEFAULT_LAYOUT_PARAMS)
-                        control_chart_pngs = plot_control_summary(
-                            df_wells, dirs["png"], dirs["svg"], base_name,
-                            thresholds=DEFAULT_THRESHOLDS, layout=DEFAULT_LAYOUT_PARAMS,
-                            warnings_out=warnings_collected,
+                    df_wells = pd.DataFrame([{k: v for k, v in w.items() if k not in ("cycs", "fls", "tmps", "dflt")} for w in wells_raw])
+                    if wells_raw:
+                        task_values_out = {}
+                        sample_type_values_out = {}
+                        for w in wells_raw:
+                            tv = "<none>" if w.get("Task") is None else str(w["Task"])
+                            sv = "<none>" if w.get("Sample_Type") is None else str(w["Sample_Type"])
+                            task_values_out[tv] = task_values_out.get(tv, 0) + 1
+                            sample_type_values_out[sv] = sample_type_values_out.get(sv, 0) + 1
+                        task_values_out = dict(sorted(task_values_out.items()))
+                        sample_type_values_out = dict(sorted(sample_type_values_out.items()))
+                    if wells_raw and "Cq_Source" in wells_raw[0]:
+                        cq_source_counts = {
+                            k: sum(1 for w in wells_raw if w.get("Cq_Source") == k)
+                            for k in sorted({w.get("Cq_Source") for w in wells_raw if w.get("Cq_Source")})
+                        }
+                    if "Vendor_Omitted" in df_wells.columns:
+                        omitted_wells_excluded = int(df_wells["Vendor_Omitted"].fillna(False).astype(bool).sum())
+                    df_wells["Cq_Rounded"] = df_wells["Cq"].round(2)
+                    summary_df, qc_flags = build_summary_and_qc(df_wells, thresholds=DEFAULT_THRESHOLDS, n_cycles=n_cycles)
+                    if getattr(args, "classify", False):
+                        cls_params = ClassificationParams(low_rox_fraction=getattr(args, "low_rox_fraction", None))
+                        cls_params_out = asdict(cls_params)
+                        summary_df, _ = classify_summary(summary_df, df_wells, thresholds=DEFAULT_THRESHOLDS, params=cls_params)
+
+                    wells_csv = dirs["csv"] / f"{base_name}.csv"
+                    summary_csv = dirs["csv"] / f"{base_name}_summary.csv"
+                    meta_json = dirs["csv"] / f"{base_name}_metadata.json"
+                    qc_json = dirs["csv"] / f"{base_name}_qc_flags.json"
+
+                    atomic_write_text(wells_csv, df_wells.to_csv(index=False))
+                    atomic_write_text(summary_csv, summary_df.to_csv(index=False))
+                    atomic_write_text(meta_json, json.dumps(meta, indent=2))
+                    atomic_write_text(qc_json, json.dumps(qc_flags, indent=2))
+                    written_files.extend([wells_csv, summary_csv, meta_json, qc_json])
+
+                    crossval_rdml_arg = getattr(args, "crossvalidate", None)
+                    if crossval_rdml_arg:
+                        if in_path.suffix.lower() != ".eds":
+                            raise InputError("--crossvalidate requires an .eds main input file.")
+                        cv_df, crossval_out = crossvalidate_eds_with_rdml(
+                            meta, wells_raw, Path(crossval_rdml_arg).resolve(),
+                            tol=getattr(args, "crossval_tol", None),
                         )
-                        for cp in control_chart_pngs:
-                            written_files.extend([cp, dirs["svg"] / f"{cp.stem}.svg"])
-                    if getattr(args, "cycle_diagram", False):
-                        layout_params_out = asdict(DEFAULT_LAYOUT_PARAMS)
-                        proto_model = extract_protocol_model(in_path)
-                        cycle_diagram_png = plot_cycle_diagram(
-                            proto_model, dirs["png"], dirs["svg"], base_name,
-                            layout=DEFAULT_LAYOUT_PARAMS, warnings_out=warnings_collected,
+                        cv_csv = dirs["csv"] / f"{base_name} - crossvalidation.csv"
+                        atomic_write_text(cv_csv, cv_df.to_csv(index=False))
+                        written_files.append(cv_csv)
+
+                    if getattr(args, "telemetry", "off") == "on":
+                        telemetry_out = extract_telemetry(in_path, meta)
+                        tel_json = dirs["csv"] / f"{base_name} - telemetry.json"
+                        atomic_write_text(tel_json, json.dumps(telemetry_out, indent=2))
+                        written_files.append(tel_json)
+
+                    samples = list(dict.fromkeys(df_wells["Template"]))
+                    color_map = get_sample_color_map(samples)
+
+                    control_chart_pngs: List[Path] = []
+                    cycle_diagram_png: Optional[Path] = None
+                    if args.stage in ("all", "plots", "reports", "pptx"):
+                        current_target = dirs["png"] / f"{base_name} - Cq_Comparison.png"
+                        cq_png = plot_cq_comparison(summary_df, dirs["png"], dirs["svg"], base_name, color_map, thresholds=DEFAULT_THRESHOLDS)
+                        written_files.extend([cq_png, dirs["svg"] / f"{cq_png.stem}.svg"])
+                        if getattr(args, "control_chart", False):
+                            layout_params_out = asdict(DEFAULT_LAYOUT_PARAMS)
+                            control_chart_pngs = plot_control_summary(
+                                df_wells, dirs["png"], dirs["svg"], base_name,
+                                thresholds=DEFAULT_THRESHOLDS, layout=DEFAULT_LAYOUT_PARAMS,
+                                warnings_out=warnings_collected,
+                            )
+                            for cp in control_chart_pngs:
+                                written_files.extend([cp, dirs["svg"] / f"{cp.stem}.svg"])
+                        if getattr(args, "cycle_diagram", False):
+                            layout_params_out = asdict(DEFAULT_LAYOUT_PARAMS)
+                            proto_model = extract_protocol_model(in_path)
+                            cycle_diagram_png = plot_cycle_diagram(
+                                proto_model, dirs["png"], dirs["svg"], base_name,
+                                layout=DEFAULT_LAYOUT_PARAMS, warnings_out=warnings_collected,
+                            )
+                            if cycle_diagram_png is not None:
+                                written_files.extend([cycle_diagram_png, dirs["svg"] / f"{cycle_diagram_png.stem}.svg"])
+                        for oligo in list(dict.fromkeys(df_wells["Oligo_Combination"])):
+                            current_target = dirs["png"] / f"{base_name} - {oligo}.png"
+                            ol_png = plot_oligo_combined(oligo, wells_raw, dirs["png"], dirs["svg"], base_name, color_map)
+                            written_files.extend([ol_png, dirs["svg"] / f"{ol_png.stem}.svg"])
+
+                    if args.stage in ("all", "pptx", "reports"):
+                        current_target = dirs["pptx"] / f"{base_name}.pptx"
+                        out_pptx = build_pptx(
+                            base_name, run_date, exp_title, operator, meta, design_info,
+                            recipe_cols, recipe_rows, total_vol, summary_df, df_wells, wells_raw,
+                            qc_flags, include_spec, color_map, dirs["png"], dirs["svg"], dirs["pptx"],
+                            pptx_tmpl, thresholds=DEFAULT_THRESHOLDS, written_files=written_files,
+                            provenance_footer=provenance_footer,
+                            control_chart_pngs=control_chart_pngs,
+                            cycle_diagram_png=cycle_diagram_png,
+                            crossval_summary=crossval_out,
                         )
-                        if cycle_diagram_png is not None:
-                            written_files.extend([cycle_diagram_png, dirs["svg"] / f"{cycle_diagram_png.stem}.svg"])
-                    for oligo in list(dict.fromkeys(df_wells["Oligo_Combination"])):
-                        current_target = dirs["png"] / f"{base_name} - {oligo}.png"
-                        ol_png = plot_oligo_combined(oligo, wells_raw, dirs["png"], dirs["svg"], base_name, color_map)
-                        written_files.extend([ol_png, dirs["svg"] / f"{ol_png.stem}.svg"])
+                        written_files.append(out_pptx)
+                        print("PPTX:", out_pptx)
 
-                if args.stage in ("all", "pptx", "reports"):
-                    current_target = dirs["pptx"] / f"{base_name}.pptx"
-                    out_pptx = build_pptx(
-                        base_name, run_date, exp_title, operator, meta, design_info,
-                        recipe_cols, recipe_rows, total_vol, summary_df, df_wells, wells_raw,
-                        qc_flags, include_spec, color_map, dirs["png"], dirs["svg"], dirs["pptx"],
-                        pptx_tmpl, thresholds=DEFAULT_THRESHOLDS, written_files=written_files,
-                        provenance_footer=provenance_footer,
-                        control_chart_pngs=control_chart_pngs,
-                        cycle_diagram_png=cycle_diagram_png,
-                        crossval_summary=crossval_out,
-                    )
-                    written_files.append(out_pptx)
-                    print("PPTX:", out_pptx)
-
-                if args.stage in ("all", "reports"):
-                    md_text = build_markdown(
-                        base_name, run_date, exp_title, operator, meta, design_info,
-                        recipe_cols, recipe_rows, total_vol, summary_df, df_wells,
-                        qc_flags, include_spec, dirs["png"], thresholds=DEFAULT_THRESHOLDS,
-                        provenance_footer=provenance_footer,
-                        control_chart_pngs=control_chart_pngs,
-                        cycle_diagram_png=cycle_diagram_png,
-                        crossval_summary=crossval_out,
-                        telemetry_summary=telemetry_out,
-                    )
-                    md_out = dirs["markdown"] / f"{base_name}.md"
-                    current_target = md_out
-                    atomic_write_text(md_out, md_text)
-                    written_files.append(md_out)
-                    current_target = dirs["latex"] / f"{base_name}.tex"
-                    pdf_out = build_latex_and_pdf(
-                        base_name, run_date, exp_title, operator, meta, design_info,
-                        recipe_cols, recipe_rows, total_vol, summary_df, df_wells,
-                        qc_flags, include_spec, dirs["png"], dirs["latex"], dirs["pdf"],
-                        thresholds=DEFAULT_THRESHOLDS, provenance_footer=provenance_footer,
-                        written_files=written_files,
-                        control_chart_pngs=control_chart_pngs,
-                        cycle_diagram_png=cycle_diagram_png,
-                        crossval_summary=crossval_out,
-                        telemetry_summary=telemetry_out,
-                    )
-                    print("Markdown:", md_out)
-                    if pdf_out is not None:
-                        print("PDF:", pdf_out)
+                    if args.stage in ("all", "reports"):
+                        md_text = build_markdown(
+                            base_name, run_date, exp_title, operator, meta, design_info,
+                            recipe_cols, recipe_rows, total_vol, summary_df, df_wells,
+                            qc_flags, include_spec, dirs["png"], thresholds=DEFAULT_THRESHOLDS,
+                            provenance_footer=provenance_footer,
+                            control_chart_pngs=control_chart_pngs,
+                            cycle_diagram_png=cycle_diagram_png,
+                            crossval_summary=crossval_out,
+                            telemetry_summary=telemetry_out,
+                        )
+                        md_out = dirs["markdown"] / f"{base_name}.md"
+                        current_target = md_out
+                        atomic_write_text(md_out, md_text)
+                        written_files.append(md_out)
+                        current_target = dirs["latex"] / f"{base_name}.tex"
+                        pdf_out = build_latex_and_pdf(
+                            base_name, run_date, exp_title, operator, meta, design_info,
+                            recipe_cols, recipe_rows, total_vol, summary_df, df_wells,
+                            qc_flags, include_spec, dirs["png"], dirs["latex"], dirs["pdf"],
+                            thresholds=DEFAULT_THRESHOLDS, provenance_footer=provenance_footer,
+                            written_files=written_files,
+                            control_chart_pngs=control_chart_pngs,
+                            cycle_diagram_png=cycle_diagram_png,
+                            crossval_summary=crossval_out,
+                            telemetry_summary=telemetry_out,
+                        )
+                        print("Markdown:", md_out)
+                        if pdf_out is not None:
+                            print("PDF:", pdf_out)
             except PermissionError as exc:
                 offending = exc.filename or (str(current_target) if current_target else str(out_root))
                 raise InputError(
@@ -419,9 +449,21 @@ def _run(args: argparse.Namespace) -> None:
         if stale_files:
             logger.warning("Stale file(s) from earlier run in %s: %s", out_root, ", ".join(stale_files))
 
-        atomic_write_text(prov_path, serialize_provenance(_make_prov("complete", written_files, stale_files)))
-
-        print(f"Done: {len(df_wells)} wells, {len(summary_df)} summary rows, {len(qc_flags)} QC flags.")
+        well_count = df_wells["Well"].nunique() if not df_wells.empty else 0
+        stage_outcome = run_meta.get("_stage_outcome", "complete") if use_oligo_fluor else "complete"
+        if stage_outcome != "complete":
+            err_info = {
+                "type": "PartialOutput",
+                "message": (
+                    f"Oligo fluorescence run completed partially ({stage_outcome}); "
+                    "requested summary/report outputs were skipped."
+                ),
+            }
+            atomic_write_text(prov_path, serialize_provenance(_make_prov("incomplete", written_files, stale_files, err_info)))
+            print(f"Done (partial: {stage_outcome}): {well_count} wells, {len(summary_df)} summary rows, {len(qc_flags)} QC flags.")
+        else:
+            atomic_write_text(prov_path, serialize_provenance(_make_prov("complete", written_files, stale_files)))
+            print(f"Done: {well_count} wells, {len(summary_df)} summary rows, {len(qc_flags)} QC flags.")
     finally:
         logger.removeHandler(stream_handler)
         logger.removeHandler(collector_handler)

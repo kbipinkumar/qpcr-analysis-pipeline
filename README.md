@@ -46,6 +46,7 @@ Optional overrides:
 - `--crossvalidate <file.rdml>`: Explicit path to RDML export for cross-validation against `.eds`
 - `--crossval-tol <X>`: Max `|ΔCq|` tolerance for `PASS`/`FAIL` cross-validation verdict
 - `--telemetry off|on`: Extract optional `qslib` instrument telemetry from `.eds` (requires `pip install -e ".[telemetry]"`, default `off`)
+- `--mode auto|qpcr|oligo-fluorescence`: Analysis mode (`auto` detects non-qPCR oligo fluorescence `.eds` acquisitions)
 - `--version`: Print resolved package version and `git describe` tag
 
 ## EDS Support & Anti-Fabrication

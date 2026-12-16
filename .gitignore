@@ -15,3 +15,6 @@ example data/
 qpcr_pipeline/_version.py
 .agents/skills/*/LOCAL_CONFIG.md
 .agents/skills/*/expected_release.json
+opencode.jsonc
+.agents/mcp_config.json
+.vscode/settings.json

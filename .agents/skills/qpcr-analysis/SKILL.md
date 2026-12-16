@@ -1,6 +1,6 @@
 ---
 name: qpcr-analysis
-description: Run the installed qpcr-analysis-pipeline CLI on a QuantStudio .eds or Bio-Rad CFX .rdml qPCR run file (with optional .md notes, .xlsx recipe, .pptx template) and report what it produced. Use when the user asks to analyse a qPCR run or regenerate its reports. Operator role only. Do not use to fix, tune, extend or review pipeline code, or to write analysis scripts.
+description: Run the installed qpcr-analysis-pipeline CLI on a QuantStudio .eds or Bio-Rad CFX .rdml qPCR run file, or a non-qPCR oligo fluorescence .eds acquisition (with optional .md notes, .xlsx recipe, .pptx template) and report what it produced. Use when the user asks to analyse a qPCR or oligo fluorescence run or regenerate its reports. Operator role only. Do not use to fix, tune, extend or review pipeline code, or to write analysis scripts.
 ---
 
 # Role: operator, not developer
@@ -15,18 +15,20 @@ the user. Never guess an interpreter path.
 ## Run
 <PYTHON_EXE> -m qpcr_pipeline.cli "<run>.eds|.rdml" [--md "<notes>.md"] [--xlsx "<setup>.xlsx"]
   [--pptx "<template>.pptx"] [--operator "<Name>"] [--specificity]
-  [--stage all|analyze|plots|reports|pptx] [--cq-source auto|vendor|heuristic]
-  [--ntc-sample "<Sample>"] [--pc-sample "<Sample>"] [--classify]
-  [--low-rox-fraction <F>] [--control-chart] [--cycle-diagram]
+  [--stage all|analyze|plots|reports|pptx] [--mode auto|qpcr|oligo-fluorescence]
+  [--cq-source auto|vendor|heuristic] [--ntc-sample "<Sample>"] [--pc-sample "<Sample>"]
+  [--classify] [--low-rox-fraction <F>] [--control-chart] [--cycle-diagram]
   [--crossvalidate "<file>.rdml"] [--crossval-tol <X>] [--telemetry off|on]
 
 Use exactly this form; no other entry points.
 - It auto-discovers a companion .md, .xlsx and .pptx with the same file stem next to the
   run file. Do not create or edit those files to feed values in.
-- Pass `--operator`, `--specificity`, `--cq-source`, `--ntc-sample`, `--pc-sample`,
+- Pass `--operator`, `--mode`, `--specificity`, `--cq-source`, `--ntc-sample`, `--pc-sample`,
   `--classify`, `--low-rox-fraction`, `--control-chart`, `--cycle-diagram`,
   `--crossvalidate`, `--crossval-tol`, or `--telemetry` only if the user asked for them.
-  Default `--stage` is all and default `--telemetry` is off.
+  Default `--stage` is all, default `--mode` is auto (auto-detects non-qPCR oligo fluorescence
+  `.eds` runs), and default `--telemetry` is off.
+- In `oligo-fluorescence` mode, `--pptx`, `--crossvalidate`, and `--telemetry on` are unsupported.
 
 ## Forbidden, even if it would "fix" an error
 - Creating, editing, deleting or moving pipeline source, tests, scripts or skill files
@@ -56,12 +58,14 @@ permitted retry). If an output looks wrong, report it; do not patch it.
 
 ## Expected outputs (to check completeness, never to regenerate)
 `<run name>/` with csv/, markdown/, latex/, pdf/, png/, svg/, pptx/ and provenance.json.
+In `oligo-fluorescence` mode, `csv/` also includes `*_summary.csv`, `*_comparison.csv`,
+`*_metadata.json`, and `*_summary_n3.csv` (only when a group has > 3 replicates and complete n=3 triples exist across reads).
 Report anything missing, or provenance status other than "complete".
 
 ## Report to the user
-- Pipeline version, release state, provenance status
+- Pipeline version, release state, provenance status, and effective mode (`qpcr` or `oligo-fluorescence`)
 - Input SHA-256 (first 12 characters) and every argument used, each marked
   "user-supplied" or "auto-discovered"
 - All warnings verbatim; fields recorded as assumed or not recorded
-- The pipeline's own QC flags and call rate, quoted from its output
+- The pipeline's own QC flags and call rate (or oligo fluorescence QC summary), quoted from its output
 - Output paths

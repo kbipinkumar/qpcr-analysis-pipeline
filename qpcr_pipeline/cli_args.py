@@ -73,4 +73,5 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--crossvalidate", default=None, help="Explicit path to RDML export for cross-validation against .eds")
     parser.add_argument("--crossval-tol", type=float, default=None, help="Max |ΔCq| tolerance for PASS/FAIL cross-validation verdict")
     parser.add_argument("--telemetry", default="off", choices=["off", "on"], help="Extract optional qslib instrument telemetry from .eds")
+    parser.add_argument("--mode", default="auto", choices=["auto", "qpcr", "oligo-fluorescence"], help="Analysis mode (auto-detects non-qPCR oligo fluorescence .eds runs)")
     return parser
