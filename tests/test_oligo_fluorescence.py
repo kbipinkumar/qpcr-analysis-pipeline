@@ -1250,3 +1250,77 @@ def test_v2_malformed_fluorescence_and_temperature_elements_raise_input_error(tm
             }))
         with pytest.raises(InputError, match="expected number or null"):
             parse_oligo_fluor_eds(eds)
+
+
+def test_v1_reporter_inference_records_warning_and_assumption(tmp_path):
+    eds = tmp_path / "14-12-2026 - V1Infer.eds"
+    exp_xml = '<?xml version="1.0" encoding="UTF-8"?><Experiment><Name>V1Inf</Name></Experiment>'
+    plate_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?><Plate><Rows>8</Rows><Columns>12</Columns>'
+        '<PassiveReferenceDye>ROX</PassiveReferenceDye>'
+        '<FeatureMap><Feature><Id>sample</Id></Feature>'
+        '<FeatureValue><Index>0</Index><FeatureItem><Sample><Name>Oligo</Name></Sample></FeatureItem></FeatureValue>'
+        '</FeatureMap>'
+        '<FeatureMap><Feature><Id>detector-task</Id></Feature>'
+        '<FeatureValue><Index>0</Index><FeatureItem><DetectorTaskList>'
+        '<DetectorTask><Detector><Name>T1</Name><Reporter></Reporter></Detector></DetectorTask>'
+        '</DetectorTaskList></FeatureItem></FeatureValue>'
+        '</FeatureMap></Plate>'
+    )
+    mc_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?><MulticomponentData><TCStageFlags>[3]</TCStageFlags>'
+        '<DyeData WellIndex="0"><DyeList>[FAM, ROX]</DyeList></DyeData>'
+        '<SignalData WellIndex="0"><ChannelData>[100.0]</ChannelData><ChannelData>[50.0]</ChannelData></SignalData>'
+        '</MulticomponentData>'
+    )
+    with zipfile.ZipFile(eds, "w") as zf:
+        zf.writestr("apldbio/sds/experiment.xml", exp_xml)
+        zf.writestr("apldbio/sds/plate_setup.xml", plate_xml)
+        zf.writestr("apldbio/sds/multicomponentdata.xml", mc_xml)
+    meta, recs = parse_oligo_fluor_eds(eds)
+    assert [r["Dye"] for r in recs] == ["FAM"]
+    assert any("Inferred single non-passive reporter dye" in w and "A1" in w for w in meta["warnings"])
+    assert meta["_sources"]["reporter_inference"] == "assumed:single_non_passive_dye"
+
+
+def test_provenance_includes_prefixed_assumed_sources(tmp_path):
+    from qpcr_pipeline.provenance import build_provenance
+
+    eds = tmp_path / "14-12-2026 - V2Assumed.eds"
+    with zipfile.ZipFile(eds, "w") as zf:
+        zf.writestr("summary.json", json.dumps({"name": "V2Assumed", "blockType": "BLOCK_96W"}))
+        zf.writestr("setup/plate_setup.json", json.dumps({
+            "blockType": "BLOCK_96W",
+            "passiveReference": "ROX",
+            "targets": [{"name": "P1"}],
+            "wells": [{"index": 0, "sampleName": "Oligo", "targetAssignments": [{"targetName": "P1"}]}],
+        }))
+        zf.writestr("setup/run_method.json", json.dumps({
+            "stages": [{"type": "HOLD", "steps": [{"temperature": 25.0, "collectionProfile": {"processing": "QUANT"}}]}],
+        }))
+        zf.writestr("primary/multicomponent_data.json", json.dumps({
+            "wellData": [{"wellIndex": 0, "temperatures": [25.0], "dyeData": [
+                {"dyeName": "FAM", "fluorescences": [100.0]},
+                {"dyeName": "ROX", "fluorescences": [50.0]},
+            ]}],
+        }))
+    meta, _ = parse_oligo_fluor_eds(eds)
+    prov = build_provenance(
+        pipeline_info={"name": "qpcr-analysis-pipeline", "version": "0.0.0", "git_commit": "abc", "source_sha256": "0" * 64},
+        environment_info={"python": "3.15"},
+        argv=["qpcr-analyze", str(eds)],
+        resolved_args={},
+        stage="report",
+        operator="Tester",
+        operator_source="cli",
+        inputs={},
+        warnings=[],
+        stale_files=[],
+        out_root=tmp_path,
+        written_files=[],
+        run_file_metadata_sources=meta["_sources"],
+    )
+    assert "reporter_inference" in prov["assumptions"]
+    assert "read_order" in prov["assumptions"]
+    assert prov["inputs"]["run_file_metadata_sources"]["reporter_inference"] == "assumed:single_non_passive_dye"
+    assert prov["inputs"]["run_file_metadata_sources"]["read_order"] == "assumed:run_method_quant_array_order"

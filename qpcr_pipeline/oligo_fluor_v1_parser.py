@@ -118,6 +118,7 @@ def _parse_v1_oligo_fluor(zf: zipfile.ZipFile, names: Set[str], eds_path: Path) 
         if rep_name and rep_name != passive_ref
     }
     unresolved_wells: List[str] = []
+    inferred_wells: List[str] = []
     records: List[Dict[str, Any]] = []
     for idx in sorted(set(samples.keys()) | set(sig_data.keys())):
         row_ch, col_idx = chr(65 + idx // n_cols), (idx % n_cols) + 1
@@ -148,6 +149,8 @@ def _parse_v1_oligo_fluor(zf: zipfile.ZipFile, names: Set[str], eds_path: Path) 
             rep: Optional[str] = rep_raw or None
             if not rep and unresolved_det_count == 1 and len(remaining_non_pass) == 1:
                 rep = remaining_non_pass[0]
+                if (assigned or arrays) and well not in inferred_wells:
+                    inferred_wells.append(well)
             if not rep and not assigned and not arrays:
                 continue
             if rep and rep != passive_ref:
@@ -180,6 +183,10 @@ def _parse_v1_oligo_fluor(zf: zipfile.ZipFile, names: Set[str], eds_path: Path) 
 
     if unresolved_wells:
         msg = f"Unresolved reporter dye for v1 well(s): {', '.join(unresolved_wells)}"
+        logger.warning(msg)
+        warnings.append(msg)
+    if inferred_wells:
+        msg = f"Inferred single non-passive reporter dye for v1 well(s): {', '.join(inferred_wells)}"
         logger.warning(msg)
         warnings.append(msg)
 
@@ -238,6 +245,11 @@ def _parse_v1_oligo_fluor(zf: zipfile.ZipFile, names: Set[str], eds_path: Path) 
         "firmware": "not_recorded",
         "total_timepoints": "derived:apldbio/sds/multicomponentdata.xml#ChannelData",
         "reads_stage_type": "not_recorded",
+        "reporter_inference": (
+            "assumed:single_non_passive_dye"
+            if inferred_wells
+            else "file:apldbio/sds/plate_setup.xml#Detector/Reporter"
+        ),
     }
     meta["_sources"] = _finalize_sources(meta, sources)
     return meta, records
