@@ -278,6 +278,7 @@ def _parse_v2_oligo_fluor(zf: zipfile.ZipFile, names: Set[str], eds_path: Path) 
 
     active_dyes = sorted(set(target_reporter.values()) | set(all_dyes))
     unresolved_rep_wells: List[str] = []
+    inferred_rep_wells: List[str] = []
     records: List[Dict[str, Any]] = []
     for idx in range(n_rows * n_cols):
         row_ch = chr(65 + idx // n_cols)
@@ -304,9 +305,12 @@ def _parse_v2_oligo_fluor(zf: zipfile.ZipFile, names: Set[str], eds_path: Path) 
         else:
             target_dye_pairs = [(t, target_reporter.get(t)) for t in (ta_targets or [""])]
 
+        unresolved_target_count = sum(1 for _tn, rd in target_dye_pairs if not rd)
         for target_name, rep_dye in target_dye_pairs:
-            if not rep_dye and len(well_non_passive) == 1:
+            if not rep_dye and len(well_non_passive) == 1 and unresolved_target_count == 1:
                 rep_dye = well_non_passive[0]
+                if well not in inferred_rep_wells:
+                    inferred_rep_wells.append(well)
             if not rep_dye:
                 if not assigned and not dye_map:
                     continue
@@ -344,6 +348,10 @@ def _parse_v2_oligo_fluor(zf: zipfile.ZipFile, names: Set[str], eds_path: Path) 
                     "Bubble_Found": bubble,
                 })
 
+    if inferred_rep_wells:
+        msg = f"Inferred single non-passive reporter dye for well(s): {', '.join(inferred_rep_wells)}"
+        logger.warning(msg)
+        warnings.append(msg)
     if unresolved_rep_wells:
         msg = f"Unresolved reporter dye for well(s): {', '.join(unresolved_rep_wells)}"
         logger.warning(msg)
@@ -390,6 +398,7 @@ def _parse_v2_oligo_fluor(zf: zipfile.ZipFile, names: Set[str], eds_path: Path) 
         "firmware": "file:run/run_summary.json#firmwareVersion",
         "total_timepoints": "derived:setup/run_method.json#QUANT_steps" if reads_from_method else "derived:primary/multicomponent_data.json#fluorescences",
         "read_order": read_order_src,
+        "reporter_inference": "assumed:single_non_passive_dye" if inferred_rep_wells else "file:setup/plate_setup.json#targets[].reporter",
         "reads_stage_type": "file:setup/run_method.json#stages[].type" if (reads and all(r.get("stage_type") is not None for r in reads)) else "not_recorded",
     }
     meta["_sources"] = _finalize_sources(meta, sources)

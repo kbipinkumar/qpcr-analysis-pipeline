@@ -1033,3 +1033,19 @@ def test_v2_empty_setup_well_object_not_marked_assigned(tmp_path):
     assert recs[0]["Assigned"] is False
     assert recs[0]["Dye"] == "FAM"
     assert recs[0]["Signal"] == 123.0
+
+
+def test_v2_multiple_unresolved_targets_do_not_share_single_channel(tmp_path):
+    eds = tmp_path / "14-12-2026 - MultiUnres.eds"
+    with zipfile.ZipFile(eds, "w") as zf:
+        zf.writestr("summary.json", json.dumps({"name": "MultiUnres", "blockType": "BLOCK_96W"}))
+        zf.writestr("setup/plate_setup.json", json.dumps({
+            "blockType": "BLOCK_96W",
+            "wells": [{"index": 0, "sampleName": "Oligo", "targetAssignments": [{"targetName": "T1"}, {"targetName": "T2"}]}],
+        }))
+        zf.writestr("primary/multicomponent_data.json", json.dumps({
+            "wellData": [{"wellIndex": 0, "temperatures": [25.0], "dyeData": [{"dyeName": "FAM", "fluorescences": [100.0]}]}],
+        }))
+    meta, recs = parse_oligo_fluor_eds(eds)
+    assert [(r["Target"], r["Dye"]) for r in recs] == [("T1", "Unresolved"), ("T2", "Unresolved")]
+    assert any("Unresolved reporter dye" in w for w in meta["warnings"])
