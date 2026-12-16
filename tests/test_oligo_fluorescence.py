@@ -406,6 +406,9 @@ def test_oligo_fluor_all_null_signals_handled_cleanly(tmp_path, monkeypatch):
     out_dir = cli.output_dir_for(eds)
     assert (out_dir / "csv" / "14-12-2026 - NullSig.csv").is_file()
     assert (out_dir / "csv" / "14-12-2026 - NullSig_metadata.json").is_file()
+    prov = json.loads((out_dir / "provenance.json").read_text(encoding="utf-8"))
+    assert prov["status"] == "incomplete"
+    assert prov["error"]["type"] == "PartialOutput"
 
 
 def test_multi_dye_separation_across_n3_comparison_and_plots(tmp_path):

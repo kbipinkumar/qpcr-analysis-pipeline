@@ -449,9 +449,20 @@ def _run(args: argparse.Namespace) -> None:
         if stale_files:
             logger.warning("Stale file(s) from earlier run in %s: %s", out_root, ", ".join(stale_files))
 
-        atomic_write_text(prov_path, serialize_provenance(_make_prov("complete", written_files, stale_files)))
-
-        print(f"Done: {len(df_wells)} wells, {len(summary_df)} summary rows, {len(qc_flags)} QC flags.")
+        stage_outcome = run_meta.get("_stage_outcome", "complete") if use_oligo_fluor else "complete"
+        if stage_outcome != "complete":
+            err_info = {
+                "type": "PartialOutput",
+                "message": (
+                    f"Oligo fluorescence run completed partially ({stage_outcome}); "
+                    "requested summary/report outputs were skipped."
+                ),
+            }
+            atomic_write_text(prov_path, serialize_provenance(_make_prov("incomplete", written_files, stale_files, err_info)))
+            print(f"Done (partial: {stage_outcome}): {len(df_wells)} wells, {len(summary_df)} summary rows, {len(qc_flags)} QC flags.")
+        else:
+            atomic_write_text(prov_path, serialize_provenance(_make_prov("complete", written_files, stale_files)))
+            print(f"Done: {len(df_wells)} wells, {len(summary_df)} summary rows, {len(qc_flags)} QC flags.")
     finally:
         logger.removeHandler(stream_handler)
         logger.removeHandler(collector_handler)

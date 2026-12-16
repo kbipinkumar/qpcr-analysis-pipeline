@@ -65,6 +65,7 @@ def run_oligo_fluorescence(
         written_files.append(wells_csv)
         atomic_write_text(meta_json, json.dumps(meta, indent=2))
         written_files.append(meta_json)
+        meta["_stage_outcome"] = "partial:no_records"
         return meta, df_wells, pd.DataFrame(), 0, resolved_op, operator_source
 
     plate_samples = design_info.get("plate_samples") or []
@@ -84,6 +85,7 @@ def run_oligo_fluorescence(
         atomic_write_text(meta_json, json.dumps(meta, indent=2))
         written_files.append(meta_json)
         qc_cnt = int((df_wells["Assigned"] & (df_wells["QC_Flag"] != "OK")).sum())
+        meta["_stage_outcome"] = "partial:no_usable_signal"
         return meta, df_wells, pd.DataFrame(), qc_cnt, resolved_op, operator_source
 
     df_wells, selected_map, has_n3 = select_best_n3(df_wells)
@@ -222,4 +224,5 @@ def run_oligo_fluorescence(
             print("PDF:", pdf_out)
 
     qc_cnt = int((df_wells["Assigned"] & (df_wells["QC_Flag"] != "OK")).sum())
+    meta["_stage_outcome"] = "complete"
     return meta, df_wells, summary_primary, qc_cnt, resolved_op, operator_source
