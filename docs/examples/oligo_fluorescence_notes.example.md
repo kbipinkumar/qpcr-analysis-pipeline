@@ -16,9 +16,11 @@ Compare hybridization and quenching efficiency of synthetic fluorescent probes a
 ## Plate Samples
 | Sample | Description |
 | --- | --- |
-| Probe_A Only | Fluorescent Oligo Only |
+| Oligo | Fluorescent Oligo Only (reference control) |
 | Probe_A + Comp_A1 | Probe_A with Complement |
 | Probe_B + Quench_B1 | Probe_B with Quencher Complement |
+
+Note: For quenching and comparison calculations, the `.eds` plate setup itself must include a sample named `Oligo` (case-insensitive) for each relevant read/dye/target group; changing this Markdown description does not rename `.eds` samples.
 
 ## Read Temperatures
 - Read 1 (Pre): 25 °C

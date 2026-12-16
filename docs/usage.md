@@ -4,7 +4,7 @@ This guide covers input conventions, companion file auto-discovery, output layou
 
 ## 1. Input Naming & Companion File Auto-Discovery
 
-Name your run file `<Date> - <Experiment Title>.rdml` or `<Date> - <Experiment Title>.eds` (for example, `2026-12-14 - Melt Curve Gradient.rdml`). The pipeline parses `<Date>` and `<Experiment Title>` from the filename stem for report headers and slide titles.
+Name your run file `<Date> - <Experiment Title>.rdml` or `<Date> - <Experiment Title>.eds` (for example, `14-12-2026 - Melt Curve Gradient.rdml`). The `<Date>` prefix must use `DD-MM-YYYY` format; the pipeline parses `<Date>` and `<Experiment Title>` from the filename stem for report headers and slide titles.
 
 When you run `qpcr-analyze` (or `python -m qpcr_pipeline.cli`), it automatically looks in the same directory for companion files sharing the same stem:
 - `<stem>.md`: Experiment design notes (operator, oligo combinations, gradient temperature mapping, optional specificity assessment request)
@@ -37,14 +37,14 @@ Outputs are written next to the input file under `<stem>_rdml/` or `<stem>_eds/`
 
 ```powershell
 # Windows (PowerShell)
-qpcr-analyze "2026-12-14 - Melt Curve Gradient.rdml"
-python -m qpcr_pipeline.cli "2026-12-14 - QuantStudio Assay.eds" --operator "Jane Doe"
+qpcr-analyze "14-12-2026 - Melt Curve Gradient.rdml"
+python -m qpcr_pipeline.cli "14-12-2026 - QuantStudio Assay.eds" --operator "Jane Doe"
 ```
 
 ```bash
 # Linux (bash)
-qpcr-analyze "2026-12-14 - Melt Curve Gradient.rdml"
-python -m qpcr_pipeline.cli "2026-12-14 - QuantStudio Assay.eds" --operator "Jane Doe"
+qpcr-analyze "14-12-2026 - Melt Curve Gradient.rdml"
+python -m qpcr_pipeline.cli "14-12-2026 - QuantStudio Assay.eds" --operator "Jane Doe"
 ```
 
 ### Running Specific Stages (`--stage`)
@@ -53,21 +53,21 @@ Valid stages are `all` (default), `analyze`, `plots`, `reports`, and `pptx`:
 
 ```powershell
 # Windows (PowerShell)
-qpcr-analyze "2026-12-14 - QuantStudio Assay.eds" --stage analyze
-qpcr-analyze "2026-12-14 - QuantStudio Assay.eds" --stage plots
+qpcr-analyze "14-12-2026 - QuantStudio Assay.eds" --stage analyze
+qpcr-analyze "14-12-2026 - QuantStudio Assay.eds" --stage plots
 ```
 
 ```bash
 # Linux (bash)
-qpcr-analyze "2026-12-14 - QuantStudio Assay.eds" --stage analyze
-qpcr-analyze "2026-12-14 - QuantStudio Assay.eds" --stage plots
+qpcr-analyze "14-12-2026 - QuantStudio Assay.eds" --stage analyze
+qpcr-analyze "14-12-2026 - QuantStudio Assay.eds" --stage plots
 ```
 
 ### QC Controls, Classification, & Optional Diagnostics
 
 ```powershell
 # Windows (PowerShell)
-qpcr-analyze "2026-12-14 - QuantStudio Assay.eds" `
+qpcr-analyze "14-12-2026 - QuantStudio Assay.eds" `
   --ntc-sample "NTC" --pc-sample "PosCtrl" `
   --classify --low-rox-fraction 0.5 `
   --control-chart --cycle-diagram --specificity
@@ -75,7 +75,7 @@ qpcr-analyze "2026-12-14 - QuantStudio Assay.eds" `
 
 ```bash
 # Linux (bash)
-qpcr-analyze "2026-12-14 - QuantStudio Assay.eds" \
+qpcr-analyze "14-12-2026 - QuantStudio Assay.eds" \
   --ntc-sample "NTC" --pc-sample "PosCtrl" \
   --classify --low-rox-fraction 0.5 \
   --control-chart --cycle-diagram --specificity
@@ -88,17 +88,17 @@ qpcr-analyze "2026-12-14 - QuantStudio Assay.eds" \
 
 ```powershell
 # Windows (PowerShell)
-qpcr-analyze "2026-12-14 - Legacy V1 Run.eds" --cq-source heuristic
-qpcr-analyze "2026-12-14 - Assay.eds" `
-  --crossvalidate "2026-12-14 - Assay.rdml" --crossval-tol 1.0 `
+qpcr-analyze "14-12-2026 - Legacy V1 Run.eds" --cq-source heuristic
+qpcr-analyze "14-12-2026 - Assay.eds" `
+  --crossvalidate "14-12-2026 - Assay.rdml" --crossval-tol 1.0 `
   --telemetry on
 ```
 
 ```bash
 # Linux (bash)
-qpcr-analyze "2026-12-14 - Legacy V1 Run.eds" --cq-source heuristic
-qpcr-analyze "2026-12-14 - Assay.eds" \
-  --crossvalidate "2026-12-14 - Assay.rdml" --crossval-tol 1.0 \
+qpcr-analyze "14-12-2026 - Legacy V1 Run.eds" --cq-source heuristic
+qpcr-analyze "14-12-2026 - Assay.eds" \
+  --crossvalidate "14-12-2026 - Assay.rdml" --crossval-tol 1.0 \
   --telemetry on
 ```
 
@@ -111,14 +111,14 @@ Non-qPCR oligo hybridization / quenching `.eds` acquisitions are auto-detected u
 
 ```powershell
 # Windows (PowerShell)
-qpcr-analyze "2026-12-14 - Oligo Hybridization.eds"
-qpcr-analyze "2026-12-14 - Oligo Hybridization.eds" --mode oligo-fluorescence --md "docs/examples/oligo_fluorescence_notes.example.md" --xlsx "recipe.xlsx"
+qpcr-analyze "14-12-2026 - Oligo Hybridization.eds"
+qpcr-analyze "14-12-2026 - Oligo Hybridization.eds" --mode oligo-fluorescence --md "docs/examples/oligo_fluorescence_notes.example.md" --xlsx "recipe.xlsx"
 ```
 
 ```bash
 # Linux (bash)
-qpcr-analyze "2026-12-14 - Oligo Hybridization.eds"
-qpcr-analyze "2026-12-14 - Oligo Hybridization.eds" --mode oligo-fluorescence --md "docs/examples/oligo_fluorescence_notes.example.md" --xlsx "recipe.xlsx"
+qpcr-analyze "14-12-2026 - Oligo Hybridization.eds"
+qpcr-analyze "14-12-2026 - Oligo Hybridization.eds" --mode oligo-fluorescence --md "docs/examples/oligo_fluorescence_notes.example.md" --xlsx "recipe.xlsx"
 ```
 
 Key behavior in `oligo-fluorescence` mode:

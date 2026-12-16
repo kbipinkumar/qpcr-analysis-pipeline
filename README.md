@@ -51,14 +51,14 @@ Quick start:
 
 ```powershell
 # Windows (PowerShell)
-qpcr-analyze "2026-12-14 - Experiment Title.rdml"
-python -m qpcr_pipeline.cli "2026-12-14 - Experiment Title.eds"
+qpcr-analyze "14-12-2026 - Experiment Title.rdml"
+python -m qpcr_pipeline.cli "14-12-2026 - Experiment Title.eds"
 ```
 
 ```bash
 # Linux (bash)
-qpcr-analyze "2026-12-14 - Experiment Title.rdml"
-python -m qpcr_pipeline.cli "2026-12-14 - Experiment Title.eds"
+qpcr-analyze "14-12-2026 - Experiment Title.rdml"
+python -m qpcr_pipeline.cli "14-12-2026 - Experiment Title.eds"
 ```
 
 Optional overrides:
