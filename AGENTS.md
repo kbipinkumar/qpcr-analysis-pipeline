@@ -19,6 +19,7 @@ qpcr_pipeline/
 ├── eds_v1_heuristic.py # v1.3.x heuristic Cq and melt peak extraction
 ├── eds_v2_parser.py  # QuantStudio v2.0.0 JSON .eds parser
 ├── oligo_fluor_parser.py    # Non-qPCR oligo fluorescence .eds dispatcher & v2 JSON parser
+├── oligo_fluor_v2_helpers.py # v2 container validation, classification, and read-stage helpers
 ├── oligo_fluor_v1_parser.py # Non-qPCR oligo fluorescence v1.3.x XML parser
 ├── oligo_fluor_metrics.py   # Oligo fluorescence QC, replicate stats, quenching, n=3 selection
 ├── oligo_fluor_plotting.py  # Oligo fluorescence dual PNG/SVG plots & QC heatmaps

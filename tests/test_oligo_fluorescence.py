@@ -1230,3 +1230,23 @@ def test_v1_multiple_unresolved_targets_do_not_share_single_channel(tmp_path):
     meta, recs = parse_oligo_fluor_eds(eds)
     assert [(r["Target"], r["Dye"]) for r in recs] == [("T1", "Unresolved"), ("T2", "Unresolved")]
     assert any("Unresolved reporter dye" in w for w in meta["warnings"])
+
+
+def test_v2_malformed_fluorescence_and_temperature_elements_raise_input_error(tmp_path):
+    for field, dye_vals, temp_vals in (
+        ("fluorescences", [[100.0]], [25.0]),
+        ("temperatures", [100.0], [[25.0]]),
+    ):
+        eds = tmp_path / f"14-12-2026 - BadElem_{field}.eds"
+        with zipfile.ZipFile(eds, "w") as zf:
+            zf.writestr("summary.json", json.dumps({"name": "BadElem", "blockType": "BLOCK_96W"}))
+            zf.writestr("setup/plate_setup.json", json.dumps({
+                "blockType": "BLOCK_96W",
+                "targets": [{"name": "P1", "reporter": "FAM"}],
+                "wells": [{"index": 0, "sampleName": "Oligo", "targetAssignments": [{"targetName": "P1"}]}],
+            }))
+            zf.writestr("primary/multicomponent_data.json", json.dumps({
+                "wellData": [{"wellIndex": 0, "temperatures": temp_vals, "dyeData": [{"dyeName": "FAM", "fluorescences": dye_vals}]}],
+            }))
+        with pytest.raises(InputError, match="expected number or null"):
+            parse_oligo_fluor_eds(eds)
