@@ -13,7 +13,7 @@ logger = logging.getLogger("qpcr_pipeline")
 
 _QUENCHER_RE = re.compile(r"(?:bhq|quench|iad|eclipse|mgb)", re.IGNORECASE)
 _NEG_QUENCHER_RE = re.compile(
-    r"(?:\b(?:no|not|without|non[-\s]?|un)[-\s]*(?:\w+[-\s]+)?(?:quench(?:er|ed|ing)?|(?:bhq|iad|eclipse|mgb)\d*)\b"
+    r"(?:\b(?:no|not|without|non[-\s]?|un)[-\s]*(?:[a-z0-9-]+\s+){0,3}(?:quench(?:er|ed|ing)?|(?:bhq|iad|eclipse|mgb)\d*)\b"
     r"|\b(?:quench(?:er|ed|ing)?|(?:bhq|iad|eclipse|mgb)\d*)[-\s]*free\b)",
     re.IGNORECASE,
 )
