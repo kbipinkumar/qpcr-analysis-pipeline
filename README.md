@@ -27,13 +27,15 @@ Works on **Windows** and **Linux** (Python `>= 3.10`):
 
 ```powershell
 # Windows (PowerShell)
-pip install -e . --no-build-isolation --no-deps
+pip install -e .
 ```
 
 ```bash
 # Linux (bash)
-pip install -e . --no-build-isolation --no-deps
+pip install -e .
 ```
+
+If dependencies are already installed in an offline environment, you can pass `--no-build-isolation --no-deps` to `pip install -e .`.
 
 Package versions are derived automatically from Git tags (`vX.Y.Z`) via `setuptools-scm` (generating `qpcr_pipeline/_version.py` on build) and live `git describe` in editable checkouts. Create a release tag with:
 
