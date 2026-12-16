@@ -1324,3 +1324,49 @@ def test_provenance_includes_prefixed_assumed_sources(tmp_path):
     assert "read_order" in prov["assumptions"]
     assert prov["inputs"]["run_file_metadata_sources"]["reporter_inference"] == "assumed:single_non_passive_dye"
     assert prov["inputs"]["run_file_metadata_sources"]["read_order"] == "assumed:run_method_quant_array_order"
+
+
+def test_cli_cq_source_vendor_not_bypassed_by_auto_and_rejected_in_oligo_mode(tmp_path, monkeypatch, capsys):
+    import sys
+    from qpcr_pipeline.cli import main
+
+    eds = tmp_path / "14-12-2026 - V1VendorGuard.eds"
+    exp_xml = '<?xml version="1.0" encoding="UTF-8"?><Experiment><Name>V1VG</Name></Experiment>'
+    plate_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?><Plate><Rows>8</Rows><Columns>12</Columns>'
+        '<FeatureMap><Feature><Id>sample</Id></Feature>'
+        '<FeatureValue><Index>0</Index><FeatureItem><Sample><Name>Oligo</Name></Sample></FeatureItem></FeatureValue>'
+        '</FeatureMap></Plate>'
+    )
+    mc_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?><MulticomponentData><TCStageFlags>[3]</TCStageFlags>'
+        '<DyeData WellIndex="0"><DyeList>[FAM]</DyeList></DyeData>'
+        '<SignalData WellIndex="0"><ChannelData>[100.0]</ChannelData></SignalData>'
+        '</MulticomponentData>'
+    )
+    with zipfile.ZipFile(eds, "w") as zf:
+        zf.writestr("apldbio/sds/experiment.xml", exp_xml)
+        zf.writestr("apldbio/sds/plate_setup.xml", plate_xml)
+        zf.writestr("apldbio/sds/multicomponentdata.xml", mc_xml)
+
+    # --mode auto --cq-source vendor must stay in qPCR mode and fail on missing vendor results
+    auto_dir = tmp_path / "auto_case"
+    auto_dir.mkdir()
+    eds_auto = auto_dir / eds.name
+    eds_auto.write_bytes(eds.read_bytes())
+    monkeypatch.setattr(sys, "argv", ["qpcr-analyze", str(eds_auto), "--stage", "analyze", "--cq-source", "vendor"])
+    with pytest.raises(SystemExit) as exc_auto:
+        main()
+    assert exc_auto.value.code == 2
+    assert "analysis_result.txt is missing" in capsys.readouterr().err
+
+    # --mode oligo-fluorescence --cq-source vendor must be explicitly rejected
+    oligo_dir = tmp_path / "oligo_case"
+    oligo_dir.mkdir()
+    eds_oligo = oligo_dir / eds.name
+    eds_oligo.write_bytes(eds.read_bytes())
+    monkeypatch.setattr(sys, "argv", ["qpcr-analyze", str(eds_oligo), "--stage", "analyze", "--mode", "oligo-fluorescence", "--cq-source", "vendor"])
+    with pytest.raises(SystemExit) as exc_oligo:
+        main()
+    assert exc_oligo.value.code == 2
+    assert "Unsupported option(s) in oligo-fluorescence mode: --cq-source vendor" in capsys.readouterr().err

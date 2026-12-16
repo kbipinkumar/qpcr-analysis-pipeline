@@ -230,12 +230,15 @@ def _run(args: argparse.Namespace) -> None:
                     total_vol = design_info["md_total_vol"]
 
                 req_mode = getattr(args, "mode", "auto")
+                req_cq_source = getattr(args, "cq_source", "auto")
                 use_oligo_fluor = (req_mode == "oligo-fluorescence") or (
-                    req_mode == "auto" and is_oligo_fluorescence_eds(in_path)
+                    req_mode == "auto" and req_cq_source != "vendor" and is_oligo_fluorescence_eds(in_path)
                 )
                 resolved_args["effective_mode"] = "oligo-fluorescence" if use_oligo_fluor else "qpcr"
                 if use_oligo_fluor:
                     unsupported = []
+                    if req_cq_source == "vendor":
+                        unsupported.append("--cq-source vendor")
                     if getattr(args, "pptx", None):
                         unsupported.append("--pptx")
                     if getattr(args, "crossvalidate", None):
