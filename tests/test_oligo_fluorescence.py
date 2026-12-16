@@ -375,6 +375,33 @@ def test_cli_unsupported_flags_and_provenance_effective_mode(tmp_path, monkeypat
     assert "analysis_params" not in prov
 
 
+@pytest.mark.parametrize(
+    ("outcome", "expected_prefix"),
+    [
+        ("complete", "Done: 4 wells,"),
+        ("no_usable_signal", "Done (partial: partial:no_usable_signal): 4 wells,"),
+        ("no_records", "Done (partial: partial:no_records): 0 wells,"),
+    ],
+)
+def test_cli_completion_counts_distinct_wells(tmp_path, monkeypatch, capsys, outcome, expected_prefix):
+    from qpcr_pipeline import oligo_fluor_pipeline
+
+    eds = _write_synthetic_oligo_v2(tmp_path / "14-12-2026 - Count.eds", with_quencher=False, n_rep=2)
+    if outcome != "complete":
+        meta, records = parse_oligo_fluor_eds(eds)
+        if outcome == "no_records":
+            records = []
+        else:
+            for record in records:
+                record["Signal"] = None
+        monkeypatch.setattr(oligo_fluor_pipeline, "parse_oligo_fluor_eds", lambda *args: (meta, records))
+
+    monkeypatch.setattr("sys.argv", ["qpcr-analyze", str(eds), "--mode", "oligo-fluorescence", "--stage", "analyze"])
+    cli.main()
+
+    assert expected_prefix in capsys.readouterr().out
+
+
 def test_markdown_pipe_escaping():
     df_w = pd.DataFrame([{"Well": "A1", "Target": "P1", "Sample_Name": "S1", "Condition": "A | B", "Read_Label": "R1", "Signal": 100.0, "QC_Flag": "OK", "Selected_n3": True, "Assigned": True, "Read_Index": 0}])
     df_s = pd.DataFrame([{"Target": "P1", "Dye": "FAM", "Sample_Name": "S1", "Condition": "A | B", "Read_Index": 0, "Read_Label": "R1", "Read_Short": "R1", "Temp_C": 25.0, "N": 1, "Mean": 100.0, "SD": 0.0, "CV_Pct": 0.0, "Ratio_vs_Oligo": 1.0, "Delta_vs_Oligo": 0.0}])
