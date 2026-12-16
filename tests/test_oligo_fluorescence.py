@@ -1095,3 +1095,70 @@ def test_v1_tcstageflags_1_single_hold_auto_dispatches_and_parses(tmp_path):
     assert meta["total_timepoints"] == 1
     assert len(recs) == 1
     assert recs[0]["Dye"] == "FAM" and recs[0]["Signal"] == 777.0
+
+
+def test_grouped_bar_positions_contiguous_and_centered_across_unequal_groups(monkeypatch, tmp_path):
+    from qpcr_pipeline import oligo_fluor_plotting
+    rows = []
+    # Group A: 2 series (Shared, A_only); Group B: 4 series (Shared, B1, B2, B3); Group C: 1 series (C_only)
+    group_defs = [
+        ("GrpA", ["Shared", "A_only"]),
+        ("GrpB", ["Shared", "B1", "B2", "B3"]),
+        ("GrpC", ["C_only"]),
+    ]
+    for ri in (0, 1, 2):
+        for tgt, conds in group_defs:
+            for j, c in enumerate(conds):
+                rows.append({
+                    "Read_Index": ri, "Read_Label": f"Read {ri + 1}", "Read_Short": f"R{ri + 1}",
+                    "Target": tgt, "Sample_Name": c, "Dye": "FAM", "Condition": c,
+                    "Mean": 100.0 + j * 10.0, "SD": 5.0,
+                })
+    summary = pd.DataFrame(rows)
+    captured = []
+    monkeypatch.setattr(oligo_fluor_plotting, "save_dual", lambda fig, *a, **kw: (captured.append(fig), tmp_path / "out.png")[-1])
+    oligo_fluor_plotting.plot_grouped_stages(summary, tmp_path, tmp_path, "b", "s", "T", vertical_stack=True)
+    fig = captured[0]
+
+    expected_pairs = sum(len(conds) for _, conds in group_defs)
+    all_widths = set()
+    panel_series_colors = []
+
+    for ax in fig.axes:
+        ticks = ax.get_xticks()
+        patches = list(ax.patches)
+        # 4. Number of bars equals existing (group, series) pairs; no zero-height placeholders or extra text labels
+        assert len(patches) == expected_pairs
+        assert all(p.get_height() > 0 for p in patches)
+        assert len(ax.texts) == expected_pairs
+
+        for p in patches:
+            all_widths.add(round(p.get_width(), 9))
+        # 3. All bars share one width across groups and panels
+        assert len(all_widths) == 1
+        w = next(iter(all_widths))
+
+        for t_idx, (_tgt, conds) in enumerate(group_defs):
+            grp_patches = sorted(
+                [p for p in patches if abs((p.get_x() + p.get_width() / 2.0) - ticks[t_idx]) < 0.5],
+                key=lambda p: p.get_x(),
+            )
+            assert len(grp_patches) == len(conds)
+            centres = [p.get_x() + p.get_width() / 2.0 for p in grp_patches]
+            # 1. Adjacent bar centres differ by exactly one bar width (no gaps)
+            for c0, c1 in zip(centres, centres[1:]):
+                assert (c1 - c0) == pytest.approx(w, abs=1e-9)
+            # 2. Mean of a group's bar centres equals its tick position
+            assert np.mean(centres) == pytest.approx(ticks[t_idx], abs=1e-9)
+
+        # 6. Shared series appears in GrpA and GrpB with identical colour
+        grp_a_first = min([p for p in patches if abs((p.get_x() + p.get_width() / 2.0) - ticks[0]) < 0.5], key=lambda p: p.get_x())
+        grp_b_first = min([p for p in patches if abs((p.get_x() + p.get_width() / 2.0) - ticks[1]) < 0.5], key=lambda p: p.get_x())
+        assert grp_a_first.get_facecolor() == grp_b_first.get_facecolor()
+        panel_series_colors.append([p.get_facecolor() for p in sorted(patches, key=lambda p: p.get_x())])
+
+    # 5. Series order and colour identical across panels; legend lists every series once
+    assert all(cols == panel_series_colors[0] for cols in panel_series_colors)
+    leg_labels = [t.get_text() for t in fig.legends[0].get_texts()]
+    assert leg_labels == ["Shared", "A_only", "B1", "B2", "B3", "C_only"]
+    plt.close(fig)

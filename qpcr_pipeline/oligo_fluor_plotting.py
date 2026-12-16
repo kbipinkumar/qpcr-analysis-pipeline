@@ -1,7 +1,7 @@
 """Dual 240-DPI PNG and Inkscape-editable SVG plots for oligo fluorescence runs."""
 
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 import matplotlib
 matplotlib.use("Agg")
@@ -9,6 +9,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
+from qpcr_pipeline.layout_params import DEFAULT_LAYOUT_PARAMS
 from qpcr_pipeline.plotting import SAMPLE_PALETTE, save_dual
 
 plt.rcParams["svg.fonttype"] = "none"
@@ -17,6 +18,30 @@ plt.rcParams["font.family"] = "DejaVu Sans"
 
 def _condition_colors(keys: List[str]) -> Dict[str, str]:
     return {k: SAMPLE_PALETTE[i % len(SAMPLE_PALETTE)] for i, k in enumerate(keys)}
+
+
+def grouped_bar_positions(
+    groups: List[str],
+    series_order: List[Any],
+    present: Set[Tuple[str, Any]],
+    *,
+    group_span: float = DEFAULT_LAYOUT_PARAMS.oligo_bar_group_span,
+    max_width: float = DEFAULT_LAYOUT_PARAMS.oligo_bar_max_width,
+) -> Tuple[float, Dict[Tuple[str, Any], float]]:
+    """Compute contiguous, tick-centered bar x-positions and constant width per (group, series)."""
+    group_members: Dict[str, List[Any]] = {
+        g: [s for s in series_order if (g, s) in present]
+        for g in groups
+    }
+    max_members = max(1, max((len(m) for m in group_members.values()), default=1))
+    width = min(max_width, group_span / max_members)
+    positions: Dict[Tuple[str, Any], float] = {}
+    for t_idx, g in enumerate(groups):
+        members = group_members[g]
+        n = len(members)
+        for j, s in enumerate(members):
+            positions[(g, s)] = float(t_idx) + (j - (n - 1) / 2.0) * width
+    return width, positions
 
 
 def _place_fitted_figure_legend(fig, handles, labels) -> float:
@@ -83,19 +108,22 @@ def plot_grouped_stages(
     for _sn, _dy in series_keys:
         dyes_per_sample[_sn] = dyes_per_sample.get(_sn, 0) + 1
 
-    n_s = max(1, len(series_keys))
-    width = min(0.22, 0.78 / n_s)
+    present_pairs: Set[Tuple[str, Tuple[str, str]]] = {
+        (str(r["Target"]), (str(r["Sample_Name"]), str(r["Dye"])))
+        for _, r in summary_df.iterrows()
+        if pd.notna(r["Mean"])
+    }
+    width, bar_positions = grouped_bar_positions(targets, series_keys, present_pairs)
     x = np.arange(len(targets))
 
     for ax, (_, rk) in zip(axes_flat, reads.iterrows()):
         sub_r = summary_df[summary_df["Read_Index"] == int(rk["Read_Index"])]
         for s_idx, (sample, dye) in enumerate(series_keys):
-            offset = (s_idx - (n_s - 1) / 2.0) * width
             xs_plot, means, sds = [], [], []
-            for t_idx, tgt in enumerate(targets):
+            for tgt in targets:
                 row = sub_r[(sub_r["Target"] == tgt) & (sub_r["Sample_Name"] == sample) & (sub_r["Dye"] == dye)]
                 if len(row) and pd.notna(row["Mean"].iloc[0]):
-                    xs_plot.append(x[t_idx] + offset)
+                    xs_plot.append(bar_positions[(tgt, (sample, dye))])
                     means.append(float(row["Mean"].iloc[0]))
                     sds.append(0.0 if pd.isna(row["SD"].iloc[0]) else float(row["SD"].iloc[0]))
             col = cmap[sample] if dyes_per_sample.get(sample, 1) <= 1 else SAMPLE_PALETTE[s_idx % len(SAMPLE_PALETTE)]
