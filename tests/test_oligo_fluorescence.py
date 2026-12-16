@@ -1162,3 +1162,22 @@ def test_grouped_bar_positions_contiguous_and_centered_across_unequal_groups(mon
     leg_labels = [t.get_text() for t in fig.legends[0].get_texts()]
     assert leg_labels == ["Shared", "A_only", "B1", "B2", "B3", "C_only"]
     plt.close(fig)
+
+
+def test_v2_invalid_json_container_types_handled_cleanly(tmp_path):
+    eds = tmp_path / "14-12-2026 - BadStages.eds"
+    with zipfile.ZipFile(eds, "w") as zf:
+        zf.writestr("summary.json", json.dumps({"name": "Bad", "blockType": "BLOCK_96W"}))
+        zf.writestr("setup/run_method.json", json.dumps({"stages": 1}))
+        zf.writestr("primary/multicomponent_data.json", json.dumps({"wellData": []}))
+    assert is_oligo_fluorescence_eds(eds) is False
+    with pytest.raises(InputError, match="stages"):
+        parse_oligo_fluor_eds(eds)
+
+    eds2 = tmp_path / "14-12-2026 - BadWellData.eds"
+    with zipfile.ZipFile(eds2, "w") as zf:
+        zf.writestr("summary.json", json.dumps({"name": "Bad2", "blockType": "BLOCK_96W"}))
+        zf.writestr("primary/multicomponent_data.json", json.dumps({"wellData": [None]}))
+    assert is_oligo_fluorescence_eds(eds2) is False
+    with pytest.raises(InputError, match="wellData"):
+        parse_oligo_fluor_eds(eds2)

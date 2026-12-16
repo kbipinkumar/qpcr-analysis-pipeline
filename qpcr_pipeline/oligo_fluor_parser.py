@@ -17,6 +17,61 @@ from qpcr_pipeline.oligo_fluor_v1_parser import _parse_v1_oligo_fluor
 logger = logging.getLogger("qpcr_pipeline")
 
 
+def _validate_v2_containers(
+    summary: Any,
+    run_method: Any,
+    plate: Any,
+    multi: Any,
+    eds_name: str,
+) -> None:
+    """Validate expected dict/list container shapes in v2 .eds JSON members."""
+    for name, obj in (
+        ("summary.json", summary),
+        ("setup/run_method.json", run_method),
+        ("setup/plate_setup.json", plate),
+        ("primary/multicomponent_data.json", multi),
+    ):
+        if not isinstance(obj, dict):
+            raise InputError(f"Malformed {name} in {eds_name}: expected object, got {type(obj).__name__}")
+    stages = run_method.get("stages")
+    if stages is not None:
+        if not isinstance(stages, list):
+            raise InputError(f"Malformed setup/run_method.json#stages in {eds_name}: expected array")
+        for st in stages:
+            if not isinstance(st, dict):
+                raise InputError(f"Malformed stage entry in setup/run_method.json of {eds_name}: expected object")
+            steps = st.get("steps")
+            if steps is not None and not isinstance(steps, list):
+                raise InputError(f"Malformed stage steps in setup/run_method.json of {eds_name}: expected array")
+    for field, container, parent_name in (
+        ("collectionPoints", multi.get("collectionPoints"), "primary/multicomponent_data.json"),
+        ("wellData", multi.get("wellData"), "primary/multicomponent_data.json"),
+        ("targets", plate.get("targets"), "setup/plate_setup.json"),
+        ("wells", plate.get("wells"), "setup/plate_setup.json"),
+    ):
+        if container is not None and not isinstance(container, list):
+            raise InputError(f"Malformed {parent_name}#{field} in {eds_name}: expected array")
+    for mw in multi.get("wellData") or []:
+        if not isinstance(mw, dict):
+            raise InputError(f"Malformed wellData entry in primary/multicomponent_data.json of {eds_name}: expected object")
+        for sub_f in ("dyeData", "temperatures"):
+            sub_v = mw.get(sub_f)
+            if sub_v is not None and not isinstance(sub_v, list):
+                raise InputError(f"Malformed wellData.{sub_f} in primary/multicomponent_data.json of {eds_name}: expected array")
+        for dd in mw.get("dyeData") or []:
+            if not isinstance(dd, dict):
+                raise InputError(f"Malformed dyeData entry in primary/multicomponent_data.json of {eds_name}: expected object")
+            fl = dd.get("fluorescences")
+            if fl is not None and not isinstance(fl, list):
+                raise InputError(f"Malformed dyeData.fluorescences in primary/multicomponent_data.json of {eds_name}: expected array")
+    for w in plate.get("wells") or []:
+        if not isinstance(w, dict):
+            raise InputError(f"Malformed well entry in setup/plate_setup.json of {eds_name}: expected object")
+        ta = w.get("targetAssignments")
+        if ta is not None and not isinstance(ta, list):
+            raise InputError(f"Malformed well.targetAssignments in setup/plate_setup.json of {eds_name}: expected array")
+
+
 def _has_v2_cycling_or_melt(run_method: Dict[str, Any], multi: Dict[str, Any]) -> bool:
     """Return True if v2 run_method or multicomponent collectionPoints indicate PCR cycling or melt."""
     for st in run_method.get("stages") or []:
@@ -60,10 +115,11 @@ def is_oligo_fluorescence_eds(eds_path: Path) -> bool:
             if "summary.json" in names:
                 if "primary/analysis_result.json" in names or "primary/multicomponent_data.json" not in names:
                     return False
+                summary = json.loads(zf.read("summary.json").decode("utf-8"))
                 run_method = json.loads(zf.read("setup/run_method.json").decode("utf-8")) if "setup/run_method.json" in names else {}
+                plate = json.loads(zf.read("setup/plate_setup.json").decode("utf-8")) if "setup/plate_setup.json" in names else {}
                 multi = json.loads(zf.read("primary/multicomponent_data.json").decode("utf-8"))
-                if not isinstance(run_method, dict) or not isinstance(multi, dict):
-                    return False
+                _validate_v2_containers(summary, run_method, plate, multi, eds_path.name)
                 return not _has_v2_cycling_or_melt(run_method, multi)
             if "apldbio/sds/multicomponentdata.xml" in names and "apldbio/sds/analysis_result.txt" not in names:
                 mc_xml = ET.fromstring(zf.read("apldbio/sds/multicomponentdata.xml"))
@@ -82,7 +138,7 @@ def is_oligo_fluorescence_eds(eds_path: Path) -> bool:
                         if reps_txt.isdigit() and int(reps_txt) > 1:
                             return False
                 return True
-    except (zipfile.BadZipFile, OSError, UnicodeDecodeError, ET.ParseError, json.JSONDecodeError):
+    except (zipfile.BadZipFile, OSError, UnicodeDecodeError, ET.ParseError, json.JSONDecodeError, InputError):
         return False
     return False
 
@@ -157,6 +213,9 @@ def _parse_v2_oligo_fluor(zf: zipfile.ZipFile, names: Set[str], eds_path: Path) 
     if "primary/multicomponent_data.json" not in names:
         raise InputError(f"Missing required EDS v2 member 'primary/multicomponent_data.json' in {eds_path.name}")
     multi = json.loads(zf.read("primary/multicomponent_data.json").decode("utf-8"))
+    if not isinstance(run_sum, dict):
+        raise InputError(f"Malformed run/run_summary.json in {eds_path.name}: expected object")
+    _validate_v2_containers(summary, run_method, plate, multi, eds_path.name)
     if _has_v2_cycling_or_melt(run_method, multi):
         raise InputError(
             f"Archive '{eds_path.name}' contains cycling or continuous melt stages and cannot be parsed as oligo fluorescence."
