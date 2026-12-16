@@ -1071,6 +1071,21 @@ def test_v2_multiple_unresolved_targets_do_not_share_single_channel(tmp_path):
     assert [(r["Target"], r["Dye"]) for r in recs] == [("T1", "Unresolved"), ("T2", "Unresolved")]
     assert any("Unresolved reporter dye" in w for w in meta["warnings"])
 
+    # T1 has FAM, T2 has no reporter, and only FAM is measured -> T2 must remain Unresolved
+    eds_mixed = tmp_path / "14-12-2026 - MixedUnres.eds"
+    with zipfile.ZipFile(eds_mixed, "w") as zf:
+        zf.writestr("summary.json", json.dumps({"name": "MixedUnres", "blockType": "BLOCK_96W"}))
+        zf.writestr("setup/plate_setup.json", json.dumps({
+            "blockType": "BLOCK_96W",
+            "targets": [{"name": "T1", "reporter": "FAM"}],
+            "wells": [{"index": 0, "sampleName": "Oligo", "targetAssignments": [{"targetName": "T1"}, {"targetName": "T2"}]}],
+        }))
+        zf.writestr("primary/multicomponent_data.json", json.dumps({
+            "wellData": [{"wellIndex": 0, "temperatures": [25.0], "dyeData": [{"dyeName": "FAM", "fluorescences": [100.0]}]}],
+        }))
+    _, recs_m = parse_oligo_fluor_eds(eds_mixed)
+    assert [(r["Target"], r["Dye"]) for r in recs_m] == [("T1", "FAM"), ("T2", "Unresolved")]
+
 
 def test_v1_tcstageflags_1_single_hold_auto_dispatches_and_parses(tmp_path):
     eds = tmp_path / "14-12-2026 - V1HoldFlag1.eds"

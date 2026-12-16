@@ -364,10 +364,12 @@ def _parse_v2_oligo_fluor(zf: zipfile.ZipFile, names: Set[str], eds_path: Path) 
         else:
             target_dye_pairs = [(t, target_reporter.get(t)) for t in (ta_targets or [""])]
 
+        assigned_dyes = {rd for _tn, rd in target_dye_pairs if rd}
+        remaining_non_passive = [dn for dn in well_non_passive if dn not in assigned_dyes]
         unresolved_target_count = sum(1 for _tn, rd in target_dye_pairs if not rd)
         for target_name, rep_dye in target_dye_pairs:
-            if not rep_dye and len(well_non_passive) == 1 and unresolved_target_count == 1:
-                rep_dye = well_non_passive[0]
+            if not rep_dye and unresolved_target_count == 1 and len(remaining_non_passive) == 1:
+                rep_dye = remaining_non_passive[0]
                 if well not in inferred_rep_wells:
                     inferred_rep_wells.append(well)
             if not rep_dye:
