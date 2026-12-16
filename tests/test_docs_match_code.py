@@ -10,6 +10,7 @@ from qpcr_pipeline.thresholds import QCThresholds
 DOC_FILES = [
     Path("docs/formats.md"),
     Path("docs/NOT_IMPLEMENTED.md"),
+    Path("docs/usage.md"),
 ]
 SCAN_FILES = DOC_FILES + [Path("README.md")]
 
