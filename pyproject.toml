@@ -17,11 +17,13 @@ dependencies = [
     "python-pptx>=0.6.21",
     "pypdfium2>=4.0",
     "pillow>=10.0",
+    "scipy>=1.10",
 ]
 
 [project.optional-dependencies]
 test = ["pytest>=7.0"]
 telemetry = ["qslib>=0.15,<0.16"]
+probit = ["statsmodels>=0.14"]
 
 [project.scripts]
 qpcr-analyze = "qpcr_pipeline.cli:main"

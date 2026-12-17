@@ -41,7 +41,7 @@ def test_v2_control_roles_from_task_and_sample_type(tmp_path):
     assert [(w["Task"], w["Sample_Type"], w["Control_Role"], w["Control_Role_Source"], w["Control_Role_Basis"], w["Vendor_Task"]) for w in wells] == [
         ("NTC", None, "ntc", "file", "task", "NTC"),
         ("POSITIVE_CONTROL", None, "positive", "file", "task", "POSITIVE_CONTROL"),
-        ("STANDARD", None, "sample", "file", "task", "STANDARD"),
+        ("STANDARD", None, "standard", "file", "task", "STANDARD"),
         (None, "NTC", "ntc", "file", "sample_type", "NTC"),
         (None, None, "unknown", "none", "none", None),
     ]
@@ -296,3 +296,19 @@ def test_pptx_per_well_content_column_uses_task_sample_type_or_na(tmp_path, monk
     s_idx = headers.index("Sample")
     by_sample = {tbl.cell(i, s_idx).text: tbl.cell(i, c_idx).text for i in range(1, len(tbl.rows))}
     assert by_sample == {"S_NTC": "NTC", "S_POS": "POSITIVE_CONTROL", "S_NONE": "n/a"}
+
+
+def test_qc_metrics_excludes_standard_roles_when_requested():
+    import pandas as pd
+    from qpcr_pipeline.control_roles import ROLE_STANDARD, map_control_role
+    from qpcr_pipeline.qc_metrics import build_summary_and_qc
+
+    assert map_control_role(None, "std", is_rdml=True)[0] == ROLE_STANDARD
+    df = pd.DataFrame([
+        {"Well": "A1", "Oligo_Combination": "O1", "Annealing_Temp_C": 60.0, "Template": "STD1", "Control_Role": ROLE_STANDARD, "Amplified": True, "Cq": 20.0, "Cq_Adj": 20.0, "Tm_C": 80.0, "Melt_Peak_dFdT": 5.0, "Max_RFU": 1000.0},
+        {"Well": "A2", "Oligo_Combination": "O1", "Annealing_Temp_C": 60.0, "Template": "S1", "Control_Role": "sample", "Amplified": True, "Cq": 25.0, "Cq_Adj": 25.0, "Tm_C": 80.0, "Melt_Peak_dFdT": 5.0, "Max_RFU": 1000.0},
+    ])
+    summary_all, _ = build_summary_and_qc(df, n_cycles=40, exclude_standard_roles=False)
+    assert set(summary_all["Template"]) == {"STD1", "S1"}
+    summary_excl, _ = build_summary_and_qc(df, n_cycles=40, exclude_standard_roles=True)
+    assert set(summary_excl["Template"]) == {"S1"}

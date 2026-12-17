@@ -6,6 +6,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 logger = logging.getLogger("qpcr_pipeline")
 
 ROLE_NTC = "ntc"
+ROLE_STANDARD = "standard"
 NTC_LABEL = "NTC"
 
 
@@ -17,12 +18,14 @@ def is_ntc_raw_series(series: Any) -> Any:
 _EDS_TASK_MAP = {
     "NTC": "ntc",
     "POSITIVE_CONTROL": "positive",
+    "STANDARD": ROLE_STANDARD,
 }
 
 _RDML_TYPE_MAP = {
     "ntc": "ntc",
     "pos": "positive",
     "unkn": "sample",
+    "std": ROLE_STANDARD,
 }
 
 

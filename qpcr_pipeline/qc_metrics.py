@@ -6,7 +6,7 @@ from typing import Dict, List, Optional, Tuple
 import numpy as np
 import pandas as pd
 
-from qpcr_pipeline.control_roles import NTC_LABEL, ROLE_NTC, is_ntc_raw_series
+from qpcr_pipeline.control_roles import NTC_LABEL, ROLE_NTC, ROLE_STANDARD, is_ntc_raw_series
 from qpcr_pipeline.io_utils import unique_temps_sorted
 from qpcr_pipeline.thresholds import DEFAULT_THRESHOLDS, QCThresholds
 
@@ -79,6 +79,8 @@ def build_summary_and_qc(
     df: pd.DataFrame,
     thresholds: QCThresholds = DEFAULT_THRESHOLDS,
     n_cycles: Optional[int] = None,
+    *,
+    exclude_standard_roles: bool = False,
 ) -> Tuple[pd.DataFrame, List[Dict]]:
     """Aggregate well results by (Oligo, Temp, Template) and flag replicate variation."""
     if n_cycles is None:
@@ -92,6 +94,8 @@ def build_summary_and_qc(
     omitted_mask = df["Vendor_Omitted"].fillna(False).astype(bool) if "Vendor_Omitted" in df.columns else pd.Series(False, index=df.index)
     omitted_wells = df.loc[omitted_mask, "Well"].tolist()
     stats_df = df.loc[~omitted_mask]
+    if exclude_standard_roles and "Control_Role" in stats_df.columns:
+        stats_df = stats_df[stats_df["Control_Role"] != ROLE_STANDARD]
 
     oligos = list(dict.fromkeys(stats_df["Oligo_Combination"]))
     samples = list(dict.fromkeys(stats_df["Template"]))
