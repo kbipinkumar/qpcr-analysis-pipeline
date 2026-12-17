@@ -299,7 +299,10 @@ def plot_single_panel(
     ax_a.grid(True, which="major", linestyle=":", alpha=0.55, color="#B0B0B0")
     ax_a.tick_params(labelsize=8, direction="in", top=True, right=True)
     if seen_a:
-        ax_a.legend(fontsize=8, loc="upper left", frameon=True, framealpha=0.88)
+        ax_a.legend(
+            fontsize=7.5, loc="upper center", bbox_to_anchor=(0.5, -0.18),
+            ncol=min(3, len(seen_a)), frameon=True, framealpha=0.88,
+        )
     fig_a.tight_layout()
     t_str = "na" if pd.isna(temp) else (f"{int(temp)}" if float(temp).is_integer() else f"{temp}")
     safe_oligo = safe_filename_part(oligo)
@@ -323,7 +326,10 @@ def plot_single_panel(
     ax_m.grid(True, which="major", linestyle=":", alpha=0.55, color="#B0B0B0")
     ax_m.tick_params(labelsize=8, direction="in", top=True, right=True)
     if seen_m:
-        ax_m.legend(fontsize=8, loc="lower right", frameon=True, framealpha=0.88)
+        ax_m.legend(
+            fontsize=7.5, loc="upper center", bbox_to_anchor=(0.5, -0.18),
+            ncol=min(3, len(seen_m)), frameon=True, framealpha=0.88,
+        )
     fig_m.tight_layout()
     melt_png = save_dual(fig_m, png_dir, svg_dir, base_name, f"{safe_oligo}_{t_str}C_Row{row_ch}_melt")
 
@@ -344,7 +350,8 @@ def plot_oligo_combined(
     samples = list(dict.fromkeys(w["Template"] for w in sub_wells))
     linestyles = ["-", "--", "-.", ":"]
 
-    fig, axes = plt.subplots(len(temps), 2, figsize=(12.5, 3.2 * len(temps)), squeeze=False)
+    fig_h = 3.2 * len(temps) + 0.65
+    fig, axes = plt.subplots(len(temps), 2, figsize=(12.5, fig_h), squeeze=False)
     fig.suptitle(f"{oligo} — Amplification & Melt Curves", fontsize=13, fontweight="bold", y=0.98)
 
     for r_idx, temp in enumerate(temps):
@@ -369,7 +376,6 @@ def plot_oligo_combined(
         ax_amp.set_xlabel("Cycle", fontsize=9)
         ax_amp.set_ylabel("RFU", fontsize=9)
         ax_amp.grid(True, linestyle=":", alpha=0.5)
-        ax_amp.legend(fontsize=8, loc="upper left")
 
         ax_melt.set_title(f"{t_lbl} — Melt Curve (-dF/dT)", fontsize=10, fontweight="bold")
         ax_melt.set_xlabel("Temperature (°C)", fontsize=9)
@@ -379,7 +385,19 @@ def plot_oligo_combined(
         melt_max = max(melt_vals) if melt_vals else 50.0
         ax_melt.set_ylim(-10, max(50.0, melt_max * 1.18))
         ax_melt.grid(True, linestyle=":", alpha=0.5)
-        ax_melt.legend(fontsize=8, loc="upper left")
 
-    fig.tight_layout(rect=[0, 0, 1, 0.95])
+    handles, labels = axes[0, 0].get_legend_handles_labels()
+    if not handles:
+        handles, labels = axes[0, 1].get_legend_handles_labels()
+    bot_rect = 0.0
+    if handles:
+        ncol_leg = min(4, len(handles))
+        leg_rows = math.ceil(len(handles) / ncol_leg)
+        bot_rect = min(0.30, 0.07 + 0.055 * leg_rows)
+        fig.legend(
+            handles, labels,
+            loc="lower center", bbox_to_anchor=(0.5, 0.01),
+            ncol=ncol_leg, frameon=True, fontsize=8.5,
+        )
+    fig.tight_layout(rect=[0, bot_rect, 1, 0.95])
     return save_dual(fig, png_dir, svg_dir, base_name, safe_filename_part(oligo))

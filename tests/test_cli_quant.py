@@ -205,3 +205,41 @@ def test_plot_cq_comparison_groups_by_role_and_places_legend_below(tmp_path, mon
     # Legend placed below the horizontal axis
     assert len(captured["legends"]) == 4
     assert captured["fig_legend_y"][0] < captured["ax_y0"]
+
+
+def test_plot_single_panel_and_oligo_combined_place_legends_below(tmp_path, monkeypatch):
+    import numpy as np
+    import pandas as pd
+    import qpcr_pipeline.plotting as plotting
+
+    sub_df = pd.DataFrame([
+        {"Well": "A1", "Template": "STD1", "Min_RFU": 0.0, "Max_RFU": 1.0},
+        {"Well": "A2", "Template": "NTC", "Min_RFU": 0.0, "Max_RFU": 0.1},
+    ])
+    wells = [
+        {"Well": "A1", "Oligo_Combination": "T1", "Annealing_Temp_C": 60.0, "Template": "STD1", "cycs": np.array([1, 2, 3]), "fls": np.array([0.1, 0.5, 1.0]), "tmps": np.array([70.0, 80.0]), "dflt": np.array([10.0, 100.0])},
+        {"Well": "A2", "Oligo_Combination": "T1", "Annealing_Temp_C": 60.0, "Template": "NTC", "cycs": np.array([1, 2, 3]), "fls": np.array([0.0, 0.0, 0.0]), "tmps": np.array([70.0, 80.0]), "dflt": np.array([5.0, 6.0])},
+    ]
+    wells_lookup = {w["Well"]: w for w in wells}
+    cmap = plotting.get_sample_color_map(["STD1", "NTC"], ntc_samples=["NTC"])
+
+    recorded = []
+
+    def _capture(fig, png_dir, svg_dir, base_name, suffix, **kwargs):
+        fig.canvas.draw()
+        if fig.legends:
+            leg_y1 = fig.legends[0].get_window_extent().y1
+            ax_y0 = min(ax.get_window_extent().y0 for ax in fig.axes)
+            recorded.append((suffix, leg_y1, ax_y0))
+        else:
+            leg = fig.axes[0].get_legend()
+            recorded.append((suffix, leg.get_window_extent().y1, fig.axes[0].get_window_extent().y0))
+        return png_dir / f"{base_name} - {suffix}.png"
+
+    monkeypatch.setattr(plotting, "save_dual", _capture)
+    plotting.plot_single_panel("T1", 60.0, "A", sub_df, wells_lookup, tmp_path, tmp_path, "run", cmap)
+    plotting.plot_oligo_combined("T1", wells, tmp_path, tmp_path, "run", cmap)
+
+    assert len(recorded) == 3
+    for suffix, leg_y1, ax_y0 in recorded:
+        assert leg_y1 < ax_y0, f"Legend for {suffix} overlapped or sat above x-axis ({leg_y1} >= {ax_y0})"
