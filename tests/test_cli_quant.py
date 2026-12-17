@@ -243,3 +243,38 @@ def test_plot_single_panel_and_oligo_combined_place_legends_below(tmp_path, monk
     assert len(recorded) == 3
     for suffix, leg_y1, ax_y0 in recorded:
         assert leg_y1 < ax_y0, f"Legend for {suffix} overlapped or sat above x-axis ({leg_y1} >= {ax_y0})"
+
+
+def test_plot_standard_curves_distinct_colors_per_standard_and_legend_below(tmp_path, monkeypatch):
+    import pandas as pd
+    import qpcr_pipeline.plotting as plotting
+    import qpcr_pipeline.quant_plotting as quant_plotting
+
+    wells_df = pd.DataFrame([
+        {"Oligo_Combination": "A1", "Annealing_Temp_C": 60.0, "Curve_ID": "default", "Control_Role": "standard", "Template": "STD1", "Concentration": 1e6, "Amplified": True, "Cq": 16.0},
+        {"Oligo_Combination": "A1", "Annealing_Temp_C": 60.0, "Curve_ID": "default", "Control_Role": "standard", "Template": "STD2", "Concentration": 1e4, "Amplified": True, "Cq": 22.6},
+        {"Oligo_Combination": "A1", "Annealing_Temp_C": 60.0, "Curve_ID": "default", "Control_Role": "standard", "Template": "STD3", "Concentration": 1e2, "Amplified": True, "Cq": 29.2},
+    ])
+    curve_df = pd.DataFrame([
+        {"Oligo_Combination": "A1", "Annealing_Temp_C": 60.0, "Curve_ID": "default", "Conc_Unit": "copies", "Status": "OK", "Slope": -3.3, "Intercept": 35.8, "R_Squared": 0.9999, "Efficiency_Pct": 100.9},
+    ])
+    cmap = {"STD1": "#111111", "STD2": "#222222", "STD3": "#333333"}
+
+    captured = {}
+
+    def _capture(fig, png_dir, svg_dir, base_name, suffix, **kwargs):
+        fig.canvas.draw()
+        ax = fig.axes[0]
+        leg = ax.get_legend()
+        captured["labels"] = [t.get_text() for t in leg.get_texts()]
+        captured["leg_y1"] = leg.get_window_extent().y1
+        captured["ax_y0"] = ax.get_window_extent().y0
+        captured["scatter_colors"] = [tuple(c.get_facecolor()[0]) for c in ax.collections]
+        return png_dir / f"{base_name} - {suffix}.png"
+
+    monkeypatch.setattr(quant_plotting, "save_dual", _capture)
+    quant_plotting.plot_standard_curves(wells_df, curve_df, tmp_path, tmp_path, "run", color_map=cmap)
+
+    assert captured["labels"][:3] == ["STD1", "STD2", "STD3"]
+    assert len(set(captured["scatter_colors"])) == 3
+    assert captured["leg_y1"] < captured["ax_y0"]

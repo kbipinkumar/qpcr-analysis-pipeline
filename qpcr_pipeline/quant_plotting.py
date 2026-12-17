@@ -1,7 +1,7 @@
 """Dual PNG/Inkscape-SVG plotting for standard curves and LoB/LoD/LoQ hit-rate summaries."""
 
 from pathlib import Path
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 import matplotlib
 matplotlib.use("Agg")
@@ -26,6 +26,7 @@ def plot_standard_curves(
     base_name: str,
     thresholds: QCThresholds = DEFAULT_THRESHOLDS,
     written_files: Optional[List[Path]] = None,
+    color_map: Optional[Dict[str, str]] = None,
 ) -> List[Path]:
     """Render standard-curve OLS regression plots (with censored NaN markers) as PNG and SVG."""
     out_paths: List[Path] = []
@@ -62,11 +63,23 @@ def plot_standard_curves(
         cens_sub = sub[~(sub["Amplified"].astype(bool) & sub["Cq"].notna())]
 
         if not amp_sub.empty:
-            ax.scatter(
-                np.log10(amp_sub["Concentration"].astype(float)),
-                amp_sub["Cq"].astype(float),
-                color=color, s=48, zorder=4, label="Amplified standards",
+            std_templates = list(
+                dict.fromkeys(
+                    amp_sub.sort_values("Concentration", ascending=False)["Template"].astype(str)
+                )
             )
+            for s_idx, tmpl in enumerate(std_templates):
+                t_df = amp_sub[amp_sub["Template"].astype(str) == tmpl]
+                dot_col = (
+                    color_map[tmpl]
+                    if color_map and tmpl in color_map
+                    else SAMPLE_PALETTE[s_idx % len(SAMPLE_PALETTE)]
+                )
+                ax.scatter(
+                    np.log10(t_df["Concentration"].astype(float)),
+                    t_df["Cq"].astype(float),
+                    color=dot_col, s=48, zorder=4, label=tmpl,
+                )
         if not cens_sub.empty:
             ax.scatter(
                 np.log10(cens_sub["Concentration"].astype(float)),
@@ -88,7 +101,14 @@ def plot_standard_curves(
         ax.set_xlabel(f"log10(Concentration [{unit}])", fontsize=10)
         ax.set_ylabel("Cq", fontsize=10)
         ax.grid(True, linestyle="--", alpha=0.35)
-        ax.legend(fontsize=8, loc="upper center", bbox_to_anchor=(0.5, -0.16), ncol=2, frameon=True)
+        n_leg = len(ax.get_legend_handles_labels()[0])
+        ax.legend(
+            fontsize=8,
+            loc="upper center",
+            bbox_to_anchor=(0.5, -0.16),
+            ncol=min(3, max(1, n_leg)),
+            frameon=True,
+        )
         fig.tight_layout()
 
         stem = (
@@ -250,7 +270,14 @@ def plot_lod_probit(
         ax.set_ylabel("Detection Rate (%)", fontsize=10)
         ax.set_ylim(-5, 108)
         ax.grid(True, linestyle="--", alpha=0.35)
-        ax.legend(fontsize=8, loc="upper center", bbox_to_anchor=(0.5, -0.16), ncol=2, frameon=True)
+        n_leg = len(ax.get_legend_handles_labels()[0])
+        ax.legend(
+            fontsize=8,
+            loc="upper center",
+            bbox_to_anchor=(0.5, -0.16),
+            ncol=min(3, max(1, n_leg)),
+            frameon=True,
+        )
         fig.tight_layout()
 
         stem = (

@@ -450,7 +450,7 @@ def _run(args: argparse.Namespace) -> None:
                             qcq_png = plot_quant_cq_comparison(df_wells, dirs["png"], dirs["svg"], base_name, thresholds=DEFAULT_THRESHOLDS, written_files=written_files)
                             if qcq_png is not None:
                                 quant_pngs.append(qcq_png)
-                            quant_pngs.extend(plot_standard_curves(df_wells, curve_df, dirs["png"], dirs["svg"], base_name, thresholds=DEFAULT_THRESHOLDS, written_files=written_files))
+                            quant_pngs.extend(plot_standard_curves(df_wells, curve_df, dirs["png"], dirs["svg"], base_name, thresholds=DEFAULT_THRESHOLDS, written_files=written_files, color_map=color_map))
                             if lod_df is not None and not lod_df.empty:
                                 quant_pngs.extend(plot_lod_probit(df_wells, lod_df, dirs["png"], dirs["svg"], base_name, written_files=written_files))
 
