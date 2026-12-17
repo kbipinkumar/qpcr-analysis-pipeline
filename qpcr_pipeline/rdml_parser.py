@@ -224,6 +224,19 @@ def parse_rdml(
         for s in root.findall(f"{ns}sample")
         if s.attrib.get("id", "").strip()
     }
+    sample_quantities: Dict[str, Tuple[float, Optional[str]]] = {}
+    for s in root.findall(f"{ns}sample"):
+        sid = s.attrib.get("id", "").strip()
+        q_el = s.find(f"{ns}quantity")
+        if sid and q_el is not None:
+            q_val_str = txt(q_el, "value")
+            if q_val_str:
+                try:
+                    q_val = float(q_val_str)
+                    if np.isfinite(q_val) and q_val > 0:
+                        sample_quantities[sid] = (q_val, txt(q_el, "unit") or None)
+                except ValueError:
+                    pass
     unmapped_sample_types: Set[str] = set()
 
     wells: List[Dict] = []
@@ -297,6 +310,9 @@ def parse_rdml(
             else:
                 tm_peak, melt_peak_h = np.nan, np.nan
 
+            q_pair = sample_quantities.get(sample.strip())
+            conc = q_pair[0] if q_pair is not None else np.nan
+            conc_unit = q_pair[1] if q_pair is not None else None
             wells.append({
                 "Reaction_ID": rid,
                 "Well": well,
@@ -311,6 +327,10 @@ def parse_rdml(
                 "Control_Role": ctrl_role,
                 "Control_Role_Source": ctrl_src,
                 "Control_Role_Basis": ctrl_basis,
+                "Concentration": conc,
+                "Conc_Unit": conc_unit,
+                "Conc_Source": "file:rdml_sample_quantity" if q_pair is not None else "not_recorded",
+                "Curve_ID": None,
                 "Vendor_Task": deprecated_vendor_task(None, raw_sample_type),
                 "Cq": cq,
                 "Cq_Adj": thresholds.undetermined_cq if np.isnan(cq) else cq,

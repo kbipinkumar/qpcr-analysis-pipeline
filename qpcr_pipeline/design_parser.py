@@ -143,6 +143,7 @@ def parse_md_design(md_path: Optional[Path]) -> Dict:
         "complement_oligos": [],
         "plate_samples": [],
         "read_temperatures": [],
+        "sample_concentrations": [],
     }
     if not md_path or not md_path.exists():
         return info
@@ -216,7 +217,59 @@ def parse_md_design(md_path: Optional[Path]) -> Dict:
             parsed_temps.append(int(val) if val.is_integer() else val)
         info["read_temperatures"] = parsed_temps
 
+    sc_sec = _extract_section_body(text, r"Sample\s+Concentrations")
+    sc_cols, sc_rows = _parse_md_table(sc_sec)
+    if sc_cols and sc_rows:
+        info["sample_concentrations"] = _parse_sample_concentrations_table(sc_cols, sc_rows)
+
     return info
+
+
+def _parse_sample_concentrations_table(cols: List[str], rows: List[List[str]]) -> List[Dict]:
+    """Parse '## Sample Concentrations' table into structured concentration/Curve_ID records."""
+    norm = [c.strip().lower() for c in cols]
+    if "sample" not in norm:
+        raise InputError("'## Sample Concentrations' table must include a 'Sample' column.")
+    s_idx = norm.index("sample")
+    t_idx = norm.index("target") if "target" in norm else None
+    c_idx = next((i for i, h in enumerate(norm) if h in ("curve_id", "curve id")), None)
+    conc_idx = None
+    conc_unit: Optional[str] = None
+    for i, h in enumerate(cols):
+        m_c = re.match(r"^\s*concentration(?:\s*\(([^)]+)\))?\s*$", h, re.IGNORECASE)
+        if m_c:
+            conc_idx = i
+            conc_unit = (m_c.group(1) or "").strip() or None
+            break
+
+    entries: List[Dict] = []
+    for r in rows:
+        if s_idx >= len(r):
+            continue
+        sample = r[s_idx].strip()
+        if not sample:
+            continue
+        target = r[t_idx].strip() or None if (t_idx is not None and t_idx < len(r)) else None
+        curve_id = r[c_idx].strip() or None if (c_idx is not None and c_idx < len(r)) else None
+        conc_val: Optional[float] = None
+        if conc_idx is not None and conc_idx < len(r) and r[conc_idx].strip():
+            raw_c = r[conc_idx].strip()
+            try:
+                conc_val = float(raw_c)
+            except ValueError as exc:
+                raise InputError(f"Invalid concentration {raw_c!r} for sample '{sample}' in '## Sample Concentrations'.") from exc
+            if conc_val <= 0:
+                raise InputError(f"Concentration for sample '{sample}' in '## Sample Concentrations' must be > 0 (got {conc_val}).")
+        if conc_val is None and curve_id is None:
+            raise InputError(f"Row for sample '{sample}' in '## Sample Concentrations' must specify Concentration or Curve_ID.")
+        entries.append({
+            "sample": sample,
+            "target": target,
+            "concentration": conc_val,
+            "unit": conc_unit if conc_val is not None else None,
+            "curve_id": curve_id,
+        })
+    return entries
 
 
 def _is_total_row_label(label: object) -> bool:
