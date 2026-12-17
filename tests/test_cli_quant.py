@@ -276,5 +276,6 @@ def test_plot_standard_curves_distinct_colors_per_standard_and_legend_below(tmp_
     quant_plotting.plot_standard_curves(wells_df, curve_df, tmp_path, tmp_path, "run", color_map=cmap)
 
     assert captured["labels"][:3] == ["STD1", "STD2", "STD3"]
+    assert any(lbl.startswith("Slope=") for lbl in captured["labels"])
     assert len(set(captured["scatter_colors"])) == 3
     assert captured["leg_y1"] < captured["ax_y0"]

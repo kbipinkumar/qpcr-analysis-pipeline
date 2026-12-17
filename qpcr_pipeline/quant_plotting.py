@@ -93,7 +93,7 @@ def plot_standard_curves(
         y_line = float(crow["Slope"]) * x_line + float(crow["Intercept"])
         ax.plot(
             x_line, y_line, color=color, linewidth=2.0, linestyle="-",
-            label=f"OLS: slope={crow['Slope']:.2f}, R²={crow['R_Squared']:.4f}, Eff={crow['Efficiency_Pct']:.1f}%",
+            label=f"Slope={crow['Slope']:.2f}, R²={crow['R_Squared']:.4f}, Eff={crow['Efficiency_Pct']:.1f}%",
         )
 
         t_lbl = "n/a" if pd.isna(temp) else f"{temp:g} °C"
