@@ -12,6 +12,7 @@ from qpcr_pipeline.io_utils import (
     safe_filename_part,
     unique_temps_sorted,
 )
+from qpcr_pipeline.quant_sections import format_quant_md, format_quant_tex
 from qpcr_pipeline.report_sections import (
     _meta_disp,
     build_tex_recipe_section,
@@ -46,6 +47,9 @@ def build_markdown(
     cycle_diagram_png: Optional[Path] = None,
     crossval_summary: Optional[Dict] = None,
     telemetry_summary: Optional[Dict] = None,
+    curve_df: Optional[pd.DataFrame] = None,
+    lod_df: Optional[pd.DataFrame] = None,
+    quant_pngs: Optional[List[Path]] = None,
 ) -> str:
     """Generate the Markdown summary report."""
     date_disp = run_date or format_meta_value(meta.get("date_made"), "")[:10] or "not recorded"
@@ -188,8 +192,12 @@ def build_markdown(
         )
     cv_tex = format_crossval_tex(crossval_summary)
     tel_tex = format_telemetry_tex(telemetry_summary)
+    quant_tex = format_quant_tex(curve_df, lod_df, quant_pngs or [])
 
     n_amp_total = int(wells_df["Amplified"].sum())
+    quant_md = format_quant_md(curve_df, lod_df, quant_pngs or [])
+    if quant_md:
+        lines.extend(quant_md)
     lines.extend([
         "## 6. QC & Diagnostics",
         "",
@@ -244,6 +252,9 @@ def build_latex_and_pdf(
     cycle_diagram_png: Optional[Path] = None,
     crossval_summary: Optional[Dict] = None,
     telemetry_summary: Optional[Dict] = None,
+    curve_df: Optional[pd.DataFrame] = None,
+    lod_df: Optional[pd.DataFrame] = None,
+    quant_pngs: Optional[List[Path]] = None,
 ) -> Optional[Path]:
     """Generate LaTeX report and compile to PDF using pdflatex."""
     recipe_section = build_tex_recipe_section(recipe_cols, recipe_rows, total_vol)
@@ -341,6 +352,7 @@ def build_latex_and_pdf(
         )
     cv_tex = format_crossval_tex(crossval_summary)
     tel_tex = format_telemetry_tex(telemetry_summary)
+    quant_tex = format_quant_tex(curve_df, lod_df, quant_pngs or [])
 
     n_amp_total = int(wells_df["Amplified"].sum())
     footer_tex = (
@@ -419,7 +431,7 @@ Baseline / Cq Method & {tex_escape(_meta_disp(meta, 'bg_method'))} / {tex_escape
 \clearpage
 \section*{{5. Individual Target \& Temperature Plots}}
 {chr(10).join(oligo_figs)}
-
+{quant_tex}
 \clearpage
 \section*{{6. QC \& Diagnostics}}
 \begin{{itemize}}

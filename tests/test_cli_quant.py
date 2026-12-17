@@ -1,0 +1,157 @@
+"""End-to-end CLI integration tests for quantitative standard-curve and LoB/LoD/LoQ workflows."""
+
+import builtins
+import json
+import sys
+import zipfile
+
+import numpy as np
+import pandas as pd
+import pytest
+from pptx import Presentation
+
+from qpcr_pipeline import cli
+
+
+def _write_quant_eds(path, *, include_third_level=True):
+    slope = -3.321928094887362
+    intercept = 40.0
+    wells_setup = []
+    wells_res = []
+    idx = 0
+    # 2 NTC blanks
+    for b in range(2):
+        wells_setup.append({"index": idx, "sampleName": f"NTC_{b}", "targetAssignments": [{"targetName": "T1", "task": "NTC"}]})
+        wells_res.append({"wellIndex": idx, "reactionResults": [{"targetName": "T1", "task": "NTC", "amplificationResult": {"cq": -1.0, "deltaRn": [0.01] * 10}, "meltResult": {"derivativeRnTemperatures": [60.0, 80.0, 95.0], "derivativeRn": [0.0, 0.2, 0.0]}}]})
+        idx += 1
+
+    levels = [1e5, 1e4, 1e3] if include_third_level else [1e5, 1e4]
+    for cid_prefix, offset in (("W", 0.0), ("B", 0.5)):
+        for conc in levels:
+            cq = intercept + offset + slope * np.log10(conc)
+            sname = f"STD-{cid_prefix}-{int(conc)}"
+            wells_setup.append({"index": idx, "sampleName": sname, "targetAssignments": [{"targetName": "T1", "task": "STANDARD", "quantity": conc}]})
+            wells_res.append({"wellIndex": idx, "reactionResults": [{"targetName": "T1", "task": "STANDARD", "amplificationResult": {"cq": float(cq), "deltaRn": [0.1] * 10}, "meltResult": {"derivativeRnTemperatures": [60.0, 80.0, 95.0], "derivativeRn": [0.0, 5.0, 0.0]}}]})
+            idx += 1
+
+    # 1 unknown in Water
+    wells_setup.append({"index": idx, "sampleName": "UNK_W", "targetAssignments": [{"targetName": "T1", "task": "UNKNOWN"}]})
+    wells_res.append({"wellIndex": idx, "reactionResults": [{"targetName": "T1", "task": "UNKNOWN", "amplificationResult": {"cq": float(intercept + slope * np.log10(5e3)), "deltaRn": [0.1] * 10}, "meltResult": {"derivativeRnTemperatures": [60.0, 80.0, 95.0], "derivativeRn": [0.0, 5.0, 0.0]}}]})
+
+    with zipfile.ZipFile(path, "w") as zf:
+        zf.writestr("summary.json", json.dumps({"name": "QuantTest", "blockType": "BLOCK_96W"}))
+        zf.writestr("setup/plate_setup.json", json.dumps({"blockType": "BLOCK_96W", "wells": wells_setup}))
+        zf.writestr("primary/analysis_result.json", json.dumps({"wellResults": wells_res}))
+        zf.writestr("primary/multicomponent_data.json", json.dumps({"wellData": []}))
+
+
+def _write_curve_md(path, *, include_third_level=True):
+    levels = [1e5, 1e4, 1e3] if include_third_level else [1e5, 1e4]
+    lines = ["Operator: Jane Doe", "", "## Sample Concentrations", "| Sample | Curve_ID |", "| --- | --- |"]
+    for cid_prefix, cname in (("W", "Water"), ("B", "Buffer_X")):
+        for conc in levels:
+            lines.append(f"| STD-{cid_prefix}-{int(conc)} | {cname} |")
+    lines.append("| UNK_W | Water |")
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def test_cli_quant_auto_activates_with_multi_matrix_and_reports(tmp_path, monkeypatch):
+    eds = tmp_path / "14-12-2026 - QuantMatrix.eds"
+    md = tmp_path / "14-12-2026 - QuantMatrix.md"
+    _write_quant_eds(eds)
+    _write_curve_md(md)
+
+    monkeypatch.setattr(sys, "argv", ["qpcr-analyze", str(eds), "--stage", "all"])
+    cli.main()
+    out = cli.output_dir_for(eds)
+
+    sc_csv = out / "csv" / "14-12-2026 - QuantMatrix_standard_curve.csv"
+    lod_csv = out / "csv" / "14-12-2026 - QuantMatrix_lod_loq.csv"
+    assert sc_csv.is_file()
+    assert lod_csv.is_file()
+    sc_df = pd.read_csv(sc_csv)
+    assert set(sc_df["Curve_ID"]) == {"Water", "Buffer_X"}
+    assert (sc_df["Status"] == "OK").all()
+
+    assert (out / "png" / "14-12-2026 - QuantMatrix - Standard_Curve_Water.png").is_file()
+    assert (out / "svg" / "14-12-2026 - QuantMatrix - Standard_Curve_Buffer_X.svg").is_file()
+    assert (out / "png" / "14-12-2026 - QuantMatrix - LoD_Probit_Water.png").is_file()
+
+    md_txt = (out / "markdown" / "14-12-2026 - QuantMatrix.md").read_text(encoding="utf-8")
+    assert "## Quantitative Standard Curve & Sensitivity Analysis" in md_txt
+    assert md_txt.index("## Quantitative Standard Curve") < md_txt.index("## 6. QC & Diagnostics")
+
+    prs = Presentation(str(out / "pptx" / "14-12-2026 - QuantMatrix.pptx"))
+    last_title = next(sh.text for sh in prs.slides[-1].shapes if sh.has_text_frame and sh.text.strip())
+    assert "QC & Diagnostics" in last_title
+
+    prov = json.loads((out / "provenance.json").read_text(encoding="utf-8"))
+    assert prov["status"] == "complete"
+    assert "scipy" in prov["environment"]["packages"]
+    assert "curve_id_sources" in prov["derived"]
+
+
+def test_cli_lod_method_none_and_no_standard_curve_and_insufficient_levels(tmp_path, monkeypatch):
+    # --lod-method none keeps standard_curve.csv but skips lod_loq.csv
+    d1 = tmp_path / "case1"
+    d1.mkdir()
+    eds1 = d1 / "14-12-2026 - LodNone.eds"
+    _write_quant_eds(eds1)
+    _write_curve_md(d1 / "14-12-2026 - LodNone.md")
+    monkeypatch.setattr(sys, "argv", ["qpcr-analyze", str(eds1), "--stage", "analyze", "--lod-method", "none"])
+    cli.main()
+    out1 = cli.output_dir_for(eds1)
+    assert (out1 / "csv" / "14-12-2026 - LodNone_standard_curve.csv").is_file()
+    assert not (out1 / "csv" / "14-12-2026 - LodNone_lod_loq.csv").exists()
+
+    # --no-standard-curve skips both
+    d2 = tmp_path / "case2"
+    d2.mkdir()
+    eds2 = d2 / "14-12-2026 - NoSC.eds"
+    _write_quant_eds(eds2)
+    _write_curve_md(d2 / "14-12-2026 - NoSC.md")
+    monkeypatch.setattr(sys, "argv", ["qpcr-analyze", str(eds2), "--stage", "analyze", "--no-standard-curve"])
+    cli.main()
+    out2 = cli.output_dir_for(eds2)
+    assert not (out2 / "csv" / "14-12-2026 - NoSC_standard_curve.csv").exists()
+
+    # < 3 standard levels stays qualitative with warning
+    d3 = tmp_path / "case3"
+    d3.mkdir()
+    eds3 = d3 / "14-12-2026 - TwoLvl.eds"
+    _write_quant_eds(eds3, include_third_level=False)
+    _write_curve_md(d3 / "14-12-2026 - TwoLvl.md", include_third_level=False)
+    monkeypatch.setattr(sys, "argv", ["qpcr-analyze", str(eds3), "--stage", "analyze"])
+    cli.main()
+    out3 = cli.output_dir_for(eds3)
+    assert not (out3 / "csv" / "14-12-2026 - TwoLvl_standard_curve.csv").exists()
+    prov3 = json.loads((out3 / "provenance.json").read_text(encoding="utf-8"))
+    assert any("without >= 3 valid concentration levels" in w for w in prov3["warnings"])
+
+
+def test_cli_oligo_fluor_rejects_quant_flags_and_probit_preflight(tmp_path, monkeypatch, capsys):
+    eds = tmp_path / "14-12-2026 - OligoGuard.eds"
+    with zipfile.ZipFile(eds, "w") as zf:
+        zf.writestr("summary.json", json.dumps({"name": "OG", "blockType": "BLOCK_96W"}))
+        zf.writestr("setup/plate_setup.json", json.dumps({"blockType": "BLOCK_96W", "targets": [{"name": "P1", "reporter": "FAM"}], "wells": [{"index": 0, "sampleName": "Oligo", "targetAssignments": [{"targetName": "P1"}]}]}))
+        zf.writestr("primary/multicomponent_data.json", json.dumps({"wellData": [{"wellIndex": 0, "temperatures": [25.0], "dyeData": [{"dyeName": "FAM", "fluorescences": [100.0]}]}]}))
+
+    monkeypatch.setattr(sys, "argv", ["qpcr-analyze", str(eds), "--mode", "oligo-fluorescence", "--lod-method", "none"])
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+    assert exc.value.code == 2
+    assert "--lod-method" in capsys.readouterr().err
+
+    # Preflight statsmodels missing -> fails fast before creating standard_curve.csv
+    d4 = tmp_path / "case_probit"
+    d4.mkdir()
+    eds4 = d4 / "14-12-2026 - ProbitMissing.eds"
+    _write_quant_eds(eds4)
+    import importlib.util
+    orig_find_spec = importlib.util.find_spec
+    monkeypatch.setattr(importlib.util, "find_spec", lambda name, *a, **kw: None if name == "statsmodels" else orig_find_spec(name, *a, **kw))
+    monkeypatch.setattr(sys, "argv", ["qpcr-analyze", str(eds4), "--stage", "analyze", "--lod-method", "probit"])
+    with pytest.raises(SystemExit) as exc2:
+        cli.main()
+    assert exc2.value.code == 2
+    assert "[probit]" in capsys.readouterr().err

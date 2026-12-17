@@ -14,6 +14,7 @@ from pptx.util import Inches, Pt
 
 from qpcr_pipeline.io_utils import format_meta_value, unique_temps_sorted
 from qpcr_pipeline.plotting import plot_single_panel
+from qpcr_pipeline.quant_sections import build_quant_slides
 from qpcr_pipeline.pptx_helpers import (
     AMBER_BG,
     RED_BG,
@@ -65,6 +66,9 @@ def build_pptx(
     control_chart_pngs: Optional[List[Path]] = None,
     cycle_diagram_png: Optional[Path] = None,
     crossval_summary: Optional[Dict] = None,
+    curve_df: Optional[pd.DataFrame] = None,
+    lod_df: Optional[pd.DataFrame] = None,
+    quant_pngs: Optional[List[Path]] = None,
 ) -> Path:
     """Build the standardized qPCR PowerPoint deck."""
     if template_pptx and template_pptx.exists():
@@ -193,6 +197,7 @@ def build_pptx(
             add_footer(s, slide_num, run_date, meta, operator)
             slide_num += 1
 
+    slide_num = build_quant_slides(prs, layout, slide_num, run_date, meta, operator, curve_df, lod_df, quant_pngs or [])
     build_qc_slide(prs, layout, slide_num, run_date, meta, operator, wells_df, summary_df, qc_flags, thresholds, provenance_footer, crossval_summary=crossval_summary)
 
     out_pptx = pptx_dir / f"{base_name}.pptx"

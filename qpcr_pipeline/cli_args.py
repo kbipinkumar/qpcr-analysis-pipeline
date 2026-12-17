@@ -74,4 +74,6 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--crossval-tol", type=float, default=None, help="Max |ΔCq| tolerance for PASS/FAIL cross-validation verdict")
     parser.add_argument("--telemetry", default="off", choices=["off", "on"], help="Extract optional qslib instrument telemetry from .eds")
     parser.add_argument("--mode", default="auto", choices=["auto", "qpcr", "oligo-fluorescence"], help="Analysis mode (auto-detects non-qPCR oligo fluorescence .eds runs)")
+    parser.add_argument("--lod-method", default="ep17", choices=["ep17", "probit", "both", "none"], help="LoB/LoD/LoQ method when standard curve is active (default: ep17)")
+    parser.add_argument("--no-standard-curve", action="store_true", help="Disable automatic standard-curve and LoB/LoD/LoQ analysis")
     return parser
