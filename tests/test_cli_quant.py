@@ -279,3 +279,132 @@ def test_plot_standard_curves_distinct_colors_per_standard_and_legend_below(tmp_
     assert any(lbl.startswith("Slope=") for lbl in captured["labels"])
     assert len(set(captured["scatter_colors"])) == 3
     assert captured["leg_y1"] < captured["ax_y0"]
+
+
+def _make_synthetic_pptx_inputs(templates_spec):
+    import numpy as np
+    import pandas as pd
+
+    wells_rows, wells_raw, summary_rows = [], [], []
+    col_idx = 1
+    for tmpl, role, n_rep, cq_base, conc in templates_spec:
+        cqs = []
+        for r in range(n_rep):
+            row_ch = "A" if col_idx <= 24 else "B"
+            col_num = ((col_idx - 1) % 24) + 1
+            well_id = f"{row_ch}{col_num:02d}"
+            col_idx += 1
+            amp = cq_base is not None
+            cq = (cq_base + 0.1 * r) if amp else np.nan
+            tm = (83.0 + 0.1 * r) if amp else np.nan
+            if amp:
+                cqs.append(cq)
+            wells_rows.append({
+                "Well": well_id, "Row": row_ch, "Column": col_num,
+                "Oligo_Combination": "TargetX", "Annealing_Temp_C": 60.0,
+                "Template": tmpl, "Control_Role": role, "Task": role.upper(),
+                "Sample_Type": role, "Fluor": "SYBR",
+                "Concentration": conc, "Conc_Unit": "copies",
+                "Amplified": amp, "Cq": cq, "Cq_Adj": cq if amp else 45.0,
+                "Tm_C": tm, "Melt_Peak_dFdT": 1000.0 if amp else 10.0,
+                "Min_RFU": 0.0, "Max_RFU": 1.0 if amp else 0.02,
+            })
+            wells_raw.append({
+                "Well": well_id, "Oligo_Combination": "TargetX",
+                "Annealing_Temp_C": 60.0, "Template": tmpl,
+                "cycs": np.array([1, 20, 40]),
+                "fls": np.array([0.0, 0.5, 1.0]) if amp else np.array([0.0, 0.0, 0.01]),
+                "tmps": np.array([70.0, 83.0, 90.0]),
+                "dflt": np.array([10.0, 1000.0, 10.0]) if amp else np.array([5.0, 10.0, 5.0]),
+            })
+        n_amp = len(cqs)
+        mean_cq = float(np.mean(cqs)) if n_amp else np.nan
+        sd_cq = float(np.std(cqs, ddof=1)) if n_amp > 1 else np.nan
+        cv = (100.0 * sd_cq / mean_cq) if (n_amp > 1 and mean_cq > 0) else np.nan
+        summary_rows.append({
+            "Oligo_Combination": "TargetX", "Annealing_Temp_C": 60.0, "Template": tmpl,
+            "Replicates_Amplified": f"{n_amp}/{n_rep}", "Amp_Pct": 100.0 * n_amp / n_rep,
+            "Mean_Cq": mean_cq, "SD_Cq": sd_cq,
+            "Mean_Cq_Adj": mean_cq if n_amp else 45.0,
+            "Mean_Tm_C": 83.1 if n_amp else np.nan, "SD_Tm_C": 0.1 if n_amp > 1 else np.nan,
+            "Melt_Curve_Analysis": "Peak" if n_amp else "No peak",
+        })
+    return pd.DataFrame(wells_rows), wells_raw, pd.DataFrame(summary_rows)
+
+
+def test_pptx_classic_layout_for_max_optimization_15_replicates(tmp_path):
+    from pptx import Presentation
+    from qpcr_pipeline.plotting import get_sample_color_map, plot_cq_comparison, plot_oligo_combined
+    from qpcr_pipeline.pptx_builder import build_pptx
+
+    spec = [
+        ("Hi", "positive", 3, 18.0, None),
+        ("Med", "positive", 3, 24.0, None),
+        ("Lo", "positive", 3, 30.0, None),
+        ("NTC", "ntc", 6, None, None),
+    ]
+    wells_df, wells_raw, summary_df = _make_synthetic_pptx_inputs(spec)
+    cmap = get_sample_color_map(["Hi", "Med", "Lo", "NTC"], ntc_samples=["NTC"])
+    png_dir, svg_dir, pptx_dir = tmp_path / "png", tmp_path / "svg", tmp_path / "pptx"
+    png_dir.mkdir(); svg_dir.mkdir(); pptx_dir.mkdir()
+    plot_cq_comparison(summary_df, png_dir, svg_dir, "opt", cmap)
+    plot_oligo_combined("TargetX", wells_raw, png_dir, svg_dir, "opt", cmap)
+
+    out = build_pptx(
+        "opt", "17-12-2026", "Max Opt", "Tester", {"plate_format": "96-well"}, {},
+        [], [], "10 uL", summary_df, wells_df, wells_raw, [], False, cmap,
+        png_dir, svg_dir, pptx_dir, quant_active=False,
+    )
+    prs = Presentation(str(out))
+    target_slides = [s for s in prs.slides if any(sh.has_text_frame and "TargetX - 60.0 °C" in sh.text for sh in s.shapes)]
+    assert len(target_slides) == 1
+    tbl = [sh.table for sh in target_slides[0].shapes if sh.has_table][0]
+    assert len(tbl.rows) == 16  # 1 header + 15 replicates
+
+
+def test_pptx_quant_30well_split_layout_concise_overview_and_per_sample_slides(tmp_path):
+    from pptx import Presentation
+    from pptx.enum.shapes import MSO_SHAPE_TYPE
+    from qpcr_pipeline.plotting import get_sample_color_map, plot_cq_comparison, plot_oligo_combined
+    from qpcr_pipeline.pptx_builder import build_pptx
+
+    spec = [
+        ("Cal1", "standard", 3, 16.0, 1e7),
+        ("Cal2", "standard", 3, 19.3, 1e6),
+        ("Cal3", "standard", 3, 22.6, 1e5),
+        ("Cal4", "standard", 3, 26.0, 1e4),
+        ("Cal5", "standard", 3, 29.3, 1e3),
+        ("SpecA", "sample", 3, 21.0, None),
+        ("Blank1", "ntc", 6, None, None),
+        ("Blank2", "ntc", 6, None, None),
+    ]
+    wells_df, wells_raw, summary_df = _make_synthetic_pptx_inputs(spec)
+    cmap = get_sample_color_map([t[0] for t in spec], ntc_samples=["Blank1", "Blank2"])
+    png_dir, svg_dir, pptx_dir = tmp_path / "png", tmp_path / "svg", tmp_path / "pptx"
+    png_dir.mkdir(); svg_dir.mkdir(); pptx_dir.mkdir()
+    plot_cq_comparison(summary_df, png_dir, svg_dir, "qrun", cmap)
+    plot_oligo_combined("TargetX", wells_raw, png_dir, svg_dir, "qrun", cmap)
+
+    out = build_pptx(
+        "qrun", "17-12-2026", "Quant 30W", "Tester", {"plate_format": "96-well"}, {},
+        [], [], "10 uL", summary_df, wells_df, wells_raw, [], False, cmap,
+        png_dir, svg_dir, pptx_dir, quant_active=True,
+    )
+    prs = Presentation(str(out))
+    overview = [s for s in prs.slides if any(sh.has_text_frame and "TargetX - 60.0 °C (Row" in sh.text for sh in s.shapes)]
+    assert len(overview) == 1
+    ov = overview[0]
+    ov_tbl = [sh.table for sh in ov.shapes if sh.has_table][0]
+    assert len(ov_tbl.rows) == 9  # 1 header + 8 templates
+    assert [ov_tbl.cell(0, j).text for j in range(6)] == [
+        "Sample", "Role", "Amp (n/N)", "Mean Cq ± SD", "%CV", "Melt Peak (Tm °C)"
+    ]
+    pills = [sh for sh in ov.shapes if sh.shape_type == MSO_SHAPE_TYPE.AUTO_SHAPE]
+    assert len(pills) == 8
+    assert max((sh.top + sh.height) / 914400.0 for sh in pills) <= 4.15
+
+    detail_slides = [s for s in prs.slides if any(sh.has_text_frame and "TargetX - 60.0 °C — " in sh.text for sh in s.shapes)]
+    assert len(detail_slides) == 8
+    # First 5 are standards (3 reps each -> 4 rows), last 2 are NTCs (6 reps each -> 7 rows)
+    assert len([sh.table for sh in detail_slides[0].shapes if sh.has_table][0].rows) == 4
+    assert len([sh.table for sh in detail_slides[-1].shapes if sh.has_table][0].rows) == 7

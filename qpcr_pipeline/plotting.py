@@ -275,6 +275,7 @@ def plot_single_panel(
     svg_dir: Path,
     base_name: str,
     color_map: Dict[str, str],
+    sample_tag: Optional[str] = None,
 ) -> Tuple[Path, Path]:
     """Generate individual Amplification & Melt Peak plots for one (Oligo, Temp) condition."""
     fig_a, ax_a = plt.subplots(figsize=(5.1, 3.35))
@@ -306,7 +307,8 @@ def plot_single_panel(
     fig_a.tight_layout()
     t_str = "na" if pd.isna(temp) else (f"{int(temp)}" if float(temp).is_integer() else f"{temp}")
     safe_oligo = safe_filename_part(oligo)
-    amp_png = save_dual(fig_a, png_dir, svg_dir, base_name, f"{safe_oligo}_{t_str}C_Row{row_ch}_amp")
+    tag_part = f"_{safe_filename_part(sample_tag)}" if sample_tag else ""
+    amp_png = save_dual(fig_a, png_dir, svg_dir, base_name, f"{safe_oligo}_{t_str}C_Row{row_ch}{tag_part}_amp")
 
     fig_m, ax_m = plt.subplots(figsize=(5.1, 3.35))
     seen_m = set()
@@ -331,7 +333,7 @@ def plot_single_panel(
             ncol=min(3, len(seen_m)), frameon=True, framealpha=0.88,
         )
     fig_m.tight_layout()
-    melt_png = save_dual(fig_m, png_dir, svg_dir, base_name, f"{safe_oligo}_{t_str}C_Row{row_ch}_melt")
+    melt_png = save_dual(fig_m, png_dir, svg_dir, base_name, f"{safe_oligo}_{t_str}C_Row{row_ch}{tag_part}_melt")
 
     return amp_png, melt_png
 

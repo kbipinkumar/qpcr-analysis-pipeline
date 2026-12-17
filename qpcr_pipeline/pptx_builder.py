@@ -16,14 +16,9 @@ from qpcr_pipeline.io_utils import format_meta_value, unique_temps_sorted
 from qpcr_pipeline.plotting import plot_single_panel
 from qpcr_pipeline.quant_sections import build_quant_slides
 from qpcr_pipeline.pptx_helpers import (
-    AMBER_BG,
-    RED_BG,
-    RGB_ALT_ROW,
     RGB_DARK,
-    RGB_HDR,
     RGB_MUTED,
     RGB_NAVY,
-    RGB_WHITE,
     _add_picture_fit,
     _hex_to_rgb,
     add_footer,
@@ -34,6 +29,12 @@ from qpcr_pipeline.pptx_helpers import (
     build_qc_slide,
     build_recipe_slide,
     build_summary_slides,
+)
+from qpcr_pipeline.pptx_target_helpers import (
+    add_concise_sample_table,
+    add_overview_pills,
+    add_replicate_table,
+    ordered_templates,
 )
 from qpcr_pipeline.thresholds import DEFAULT_THRESHOLDS, QCThresholds
 
@@ -69,6 +70,7 @@ def build_pptx(
     curve_df: Optional[pd.DataFrame] = None,
     lod_df: Optional[pd.DataFrame] = None,
     quant_pngs: Optional[List[Path]] = None,
+    quant_active: bool = False,
 ) -> Path:
     """Build the standardized qPCR PowerPoint deck."""
     if template_pptx and template_pptx.exists():
@@ -138,14 +140,19 @@ def build_pptx(
         )
 
     # Individual Target + Temperature Slides
-    tcols = ["Well", "Fluor", "Target", "Content", "Sample", "Cq", "Melt Temperature"]
-    tw = [Inches(0.95), Inches(0.95), Inches(2.05), Inches(1.35), Inches(1.95), Inches(1.45), Inches(2.10)]
+    role_map = (
+        dict(zip(wells_df["Template"], wells_df["Control_Role"]))
+        if "Control_Role" in wells_df.columns
+        else {}
+    )
     for oligo in oligos:
         sub_o = wells_df[wells_df["Oligo_Combination"] == oligo]
         for temp in unique_temps_sorted(sub_o["Annealing_Temp_C"]):
             sub_t = (sub_o[sub_o["Annealing_Temp_C"].isna()] if pd.isna(temp) else sub_o[sub_o["Annealing_Temp_C"] == temp]).copy()
             sub_t = sub_t.sort_values(["Template", "Column"])
             row_ch = sub_t["Row"].iloc[0]
+            tmpls_ordered = ordered_templates(list(dict.fromkeys(sub_t["Template"])), role_map)
+            split_mode = quant_active or len(sub_t) > 15
 
             amp_png, melt_png = plot_single_panel(oligo, temp, row_ch, sub_t, wells_lookup, png_dir, svg_dir, base_name, color_map)
             if written_files is not None:
@@ -164,38 +171,62 @@ def build_pptx(
 
             s.shapes.add_picture(str(amp_png), Inches(0.55), Inches(0.92), width=Inches(5.05))
             s.shapes.add_picture(str(melt_png), Inches(5.75), Inches(0.92), width=Inches(5.05))
+            add_overview_pills(s, tmpls_ordered, color_map)
 
-            for s_idx, tmpl in enumerate(list(dict.fromkeys(sub_t["Template"]))):
-                add_pill(s, Inches(11.10), Inches(1.45 + s_idx * 0.58), Inches(1.65), Inches(0.45), _hex_to_rgb(color_map[tmpl]), tmpl)
+            if not split_mode:
+                add_replicate_table(s, sub_t)
+                add_footer(s, slide_num, run_date, meta, operator)
+                slide_num += 1
+                continue
 
-            tbl = s.shapes.add_table(len(sub_t) + 1, len(tcols), Inches(0.55), Inches(4.42), sum(tw), Inches(2.35)).table
-            for j, w in enumerate(tw):
-                tbl.columns[j].width = w
-            for j, h in enumerate(tcols):
-                c = tbl.cell(0, j); c.fill.solid(); c.fill.fore_color.rgb = RGB_HDR; c.vertical_anchor = MSO_ANCHOR.MIDDLE
-                p = c.text_frame.paragraphs[0]; p.text = h; p.font.bold = True; p.font.size = Pt(10); p.font.color.rgb = RGB_WHITE
-                p.alignment = PP_ALIGN.RIGHT if j >= 5 else PP_ALIGN.CENTER
-            for i, (_, r) in enumerate(sub_t.iterrows(), start=1):
-                w_pad = f"{r['Row']}{int(r['Column']):02d}"
-                cq_str = "N/A" if pd.isna(r["Cq"]) else f"{r['Cq']:.2f}"
-                tm_str = "N/A" if pd.isna(r["Tm_C"]) else f"{float(r['Tm_C']):.2f}"
-                fluor_val = r.get("Fluor")
-                fluor_str = str(fluor_val).strip() if fluor_val is not None and not pd.isna(fluor_val) and str(fluor_val).strip() else "n/a"
-                task_v = r.get("Task")
-                stype_v = r.get("Sample_Type")
-                if task_v is not None and not pd.isna(task_v) and str(task_v).strip():
-                    content_str = str(task_v).strip()
-                elif stype_v is not None and not pd.isna(stype_v) and str(stype_v).strip():
-                    content_str = str(stype_v).strip()
-                else:
-                    content_str = "n/a"
-                for j, val in enumerate([w_pad, fluor_str, r["Oligo_Combination"], content_str, r["Template"], cq_str, tm_str]):
-                    c = tbl.cell(i, j); c.fill.solid(); c.fill.fore_color.rgb = RGB_ALT_ROW if i % 2 == 0 else RGB_WHITE
-                    c.vertical_anchor = MSO_ANCHOR.MIDDLE
-                    p = c.text_frame.paragraphs[0]; p.text = val; p.font.size = Pt(9.5); p.font.color.rgb = RGB_DARK
-                    p.alignment = PP_ALIGN.RIGHT if j >= 5 else PP_ALIGN.CENTER
+            t_sum_mask = summary_df["Annealing_Temp_C"].isna() if pd.isna(temp) else (summary_df["Annealing_Temp_C"] == temp)
+            sum_sub = summary_df[(summary_df["Oligo_Combination"] == oligo) & t_sum_mask].copy()
+            order_idx = {t: idx for idx, t in enumerate(tmpls_ordered)}
+            sum_sub["_ord"] = sum_sub["Template"].map(lambda t: order_idx.get(t, 999))
+            sum_sub = sum_sub.sort_values("_ord").drop(columns=["_ord"])
+
+            chunk_size = 9
+            sum_chunks = [sum_sub.iloc[i:i + chunk_size] for i in range(0, max(1, len(sum_sub)), chunk_size)]
+            add_concise_sample_table(s, sum_chunks[0], role_map=role_map)
             add_footer(s, slide_num, run_date, meta, operator)
             slide_num += 1
+
+            for extra_idx, extra_chunk in enumerate(sum_chunks[1:], start=2):
+                s_ex = prs.slides.add_slide(layout)
+                add_title(s_ex, f"{oligo} - {t_hdr} — Sample Summary ({extra_idx}/{len(sum_chunks)})")
+                add_concise_sample_table(s_ex, extra_chunk, role_map=role_map, top=1.25, max_height=5.40)
+                add_footer(s_ex, slide_num, run_date, meta, operator)
+                slide_num += 1
+
+            for tmpl in tmpls_ordered:
+                sub_tmpl = sub_t[sub_t["Template"] == tmpl].copy()
+                s_amp, s_melt = plot_single_panel(
+                    oligo, temp, row_ch, sub_tmpl, wells_lookup, png_dir, svg_dir, base_name, color_map, sample_tag=tmpl,
+                )
+                if written_files is not None:
+                    written_files.extend([
+                        s_amp,
+                        svg_dir / f"{s_amp.stem}.svg",
+                        s_melt,
+                        svg_dir / f"{s_melt.stem}.svg",
+                    ])
+
+                sd = prs.slides.add_slide(layout)
+                conc_vals = sub_tmpl["Concentration"].dropna().unique() if "Concentration" in sub_tmpl.columns else []
+                unit_vals = sub_tmpl["Conc_Unit"].dropna().unique() if "Conc_Unit" in sub_tmpl.columns else []
+                role_txt = (role_map.get(tmpl) or "sample").capitalize()
+                if len(conc_vals) == 1:
+                    u_str = f" {unit_vals[0]}" if len(unit_vals) and str(unit_vals[0]).strip() else ""
+                    sub_txt = f"{role_txt} | Concentration: {float(conc_vals[0]):g}{u_str}"
+                else:
+                    sub_txt = f"{role_txt} | {len(sub_tmpl)} replicates"
+                add_title(sd, f"{oligo} - {t_hdr} — {tmpl}", sub_txt)
+                sd.shapes.add_picture(str(s_amp), Inches(0.55), Inches(1.04), width=Inches(4.90))
+                sd.shapes.add_picture(str(s_melt), Inches(5.65), Inches(1.04), width=Inches(4.90))
+                add_pill(sd, Inches(11.10), Inches(1.45), Inches(1.65), Inches(0.45), _hex_to_rgb(color_map[tmpl]), tmpl)
+                add_replicate_table(sd, sub_tmpl, top=4.22, height=2.55)
+                add_footer(sd, slide_num, run_date, meta, operator)
+                slide_num += 1
 
     slide_num = build_quant_slides(prs, layout, slide_num, run_date, meta, operator, curve_df, lod_df, quant_pngs or [])
     build_qc_slide(prs, layout, slide_num, run_date, meta, operator, wells_df, summary_df, qc_flags, thresholds, provenance_footer, crossval_summary=crossval_summary)

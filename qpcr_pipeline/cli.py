@@ -468,6 +468,7 @@ def _run(args: argparse.Namespace) -> None:
                             curve_df=curve_df,
                             lod_df=lod_df,
                             quant_pngs=quant_pngs,
+                            quant_active=quant_active,
                         )
                         written_files.append(out_pptx)
                         print("PPTX:", out_pptx)
