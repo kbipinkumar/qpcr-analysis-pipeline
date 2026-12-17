@@ -13,6 +13,7 @@ When you run `qpcr-analyze` (or `python -m qpcr_pipeline.cli`), it automatically
 
 You can override any auto-discovered companion file with `--md`, `--xlsx`, or `--pptx`. Ready-to-copy companion markdown templates are provided under `docs/examples/`:
 - qPCR (`.rdml` / `.eds`): [docs/examples/qpcr_design_notes.example.md](examples/qpcr_design_notes.example.md)
+- qPCR Standard Curve & Multi-Matrix `Curve_ID`: [docs/examples/qpcr_standard_curve_notes.example.md](examples/qpcr_standard_curve_notes.example.md)
 - Oligo fluorescence (`.eds`): [docs/examples/oligo_fluorescence_notes.example.md](examples/oligo_fluorescence_notes.example.md)
 
 ## 2. Output Directory Layout
@@ -104,6 +105,32 @@ qpcr-analyze "14-12-2026 - Assay.eds" \
 
 - `--cq-source auto` (default) uses vendor `Ct` values in v1.3.x `.eds` files when `FinalAnalysisCompleted` is `"true"`, falling back to the heuristic algorithm otherwise. Use `--cq-source vendor` to require vendor values or `--cq-source heuristic` to force heuristic calculation.
 - `--telemetry on` requires `pip install -e ".[telemetry]"`.
+
+### Standard Curve, LoB, LoD, & LoQ Analysis
+
+When an `.eds` or `.rdml` run contains at least 3 distinct standard concentration levels within a `(Oligo_Combination, Annealing_Temp_C, Curve_ID)` group (read from the run file, or from `## Sample Concentrations` in the companion `.md` when omitted from the run file), standard-curve OLS regression and CLSI EP17-A2 LoB/LoD/LoQ run automatically by default:
+
+```powershell
+# Windows (PowerShell)
+qpcr-analyze "14-12-2026 - Standard Curve Assay.eds"
+qpcr-analyze "14-12-2026 - Matrix Comparison.eds" --md "docs/examples/qpcr_standard_curve_notes.example.md"
+qpcr-analyze "14-12-2026 - Exploratory LoD.eds" --lod-method probit
+qpcr-analyze "14-12-2026 - Standard Curve Assay.eds" --lod-method none
+qpcr-analyze "14-12-2026 - Standard Curve Assay.eds" --no-standard-curve
+```
+
+```bash
+# Linux (bash)
+qpcr-analyze "14-12-2026 - Standard Curve Assay.eds"
+qpcr-analyze "14-12-2026 - Matrix Comparison.eds" --md "docs/examples/qpcr_standard_curve_notes.example.md"
+qpcr-analyze "14-12-2026 - Exploratory LoD.eds" --lod-method probit
+qpcr-analyze "14-12-2026 - Standard Curve Assay.eds" --lod-method none
+qpcr-analyze "14-12-2026 - Standard Curve Assay.eds" --no-standard-curve
+```
+
+- **`Curve_ID` setup**: Use `## Sample Concentrations` with `Sample` (required) and optional `Concentration (<unit>)` (unit once in header, numeric cells like `1e7`) and `Curve_ID` columns to separate dilution matrices (e.g., `Water` vs. `Buffer_X`) in the same run.
+- **Outputs**: Writes `<stem>_standard_curve.csv` and `<stem>_lod_loq.csv` under `csv/`, `Standard_Curve_<Curve_ID>` and `LoD_Probit_<Curve_ID>` PNG/SVG plots, and quantitative tables/slides before `QC & Diagnostics`.
+- **Optional Probit extra**: `--lod-method probit` or `both` requires `pip install -e ".[probit]"`.
 
 ### Non-qPCR Oligo Fluorescence `.eds` Mode
 

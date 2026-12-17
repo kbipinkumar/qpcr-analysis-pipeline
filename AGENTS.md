@@ -26,8 +26,12 @@ qpcr_pipeline/
 ├── oligo_fluor_pptx.py      # Oligo fluorescence 16:9 PowerPoint deck builder
 ├── oligo_fluor_reports.py   # Oligo fluorescence Markdown, LaTeX, and PDF report builder
 ├── oligo_fluor_pipeline.py  # End-to-end orchestration for oligo fluorescence mode
-├── control_roles.py  # Control role mapping (`ntc`, `positive`, `sample`, `unknown`) & CLI overrides
+├── control_roles.py  # Control role mapping (`ntc`, `positive`, `standard`, `sample`, `unknown`) & CLI overrides
 ├── qc_metrics.py     # Cq_Adj, Amp %, ΔCq, summary aggregation, replicate variation QC flags
+├── standard_curve.py # Standard-curve concentration merging, Curve_ID resolution, OLS & back-calculation
+├── lod_loq.py        # CLSI EP17-A2 LoB/LoD/LoQ and optional Probit LoD
+├── quant_plotting.py # Standard-curve and LoD/hit-rate dual PNG/SVG plots
+├── quant_sections.py # Quantitative Markdown, LaTeX, and PPTX table/figure sections
 ├── classification.py # Opt-in operational target classification (`--classify`, `--low-rox-fraction`)
 ├── plotting.py       # Dual 240-DPI PNG and Inkscape-editable SVG (`svg.fonttype = "none"`) plots
 ├── control_chart.py  # Opt-in positive-vs-negative-control summary chart (`--control-chart`)
