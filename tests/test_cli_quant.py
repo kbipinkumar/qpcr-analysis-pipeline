@@ -168,3 +168,40 @@ def test_sample_color_map_distinct_for_many_samples_red_ntc_and_custom_override(
     assert cmap["MilliQ"] in NTC_PALETTE
     assert cmap["Dilution Buffer"] != cmap["MilliQ"]
     assert len(set(cmap.values())) == len(samples)
+
+
+def test_plot_cq_comparison_groups_by_role_and_places_legend_below(tmp_path, monkeypatch):
+    import pandas as pd
+    import qpcr_pipeline.plotting as plotting
+
+    df_summary = pd.DataFrame([
+        {"Oligo_Combination": "T1", "Annealing_Temp_C": 60.0, "Template": "NTC", "Mean_Cq": 38.0, "Mean_Cq_Adj": 38.0, "SD_Cq": 0.2},
+        {"Oligo_Combination": "T1", "Annealing_Temp_C": 60.0, "Template": "SampleA", "Mean_Cq": 25.0, "Mean_Cq_Adj": 25.0, "SD_Cq": 0.1},
+        {"Oligo_Combination": "T1", "Annealing_Temp_C": 60.0, "Template": "STD-1", "Mean_Cq": 15.0, "Mean_Cq_Adj": 15.0, "SD_Cq": 0.1},
+        {"Oligo_Combination": "T1", "Annealing_Temp_C": 60.0, "Template": "POS", "Mean_Cq": 20.0, "Mean_Cq_Adj": 20.0, "SD_Cq": 0.1},
+    ])
+    role_map = {"NTC": "ntc", "SampleA": "sample", "STD-1": "standard", "POS": "positive"}
+    cmap = plotting.get_sample_color_map(["NTC", "SampleA", "STD-1", "POS"], ntc_samples=["NTC"])
+
+    captured = {}
+
+    def _capture_save_dual(fig, png_dir, svg_dir, base_name, suffix, **kwargs):
+        fig.canvas.draw()
+        captured["patches"] = [(p.get_x() + p.get_width() / 2.0, p.get_height(), p.get_width()) for p in fig.axes[0].patches]
+        captured["legends"] = [leg.get_texts()[i].get_text() for leg in fig.legends for i in range(len(leg.get_texts()))]
+        captured["fig_legend_y"] = [leg.get_window_extent().y0 for leg in fig.legends] if fig.legends else []
+        captured["ax_y0"] = fig.axes[0].get_window_extent().y0
+        return png_dir / f"{base_name} - {suffix}.png"
+
+    monkeypatch.setattr(plotting, "save_dual", _capture_save_dual)
+    plotting.plot_cq_comparison(df_summary, tmp_path, tmp_path, "test_run", cmap, role_map=role_map)
+
+    assert captured["legends"] == ["STD-1", "POS", "SampleA", "NTC"]
+    xs = [x for x, _, _ in captured["patches"]]
+    assert xs == sorted(xs)
+    # Gap between adjacent different role groups > gap within same group (here each group has 1 bar, all > width)
+    w = captured["patches"][0][2]
+    assert all((xs[i + 1] - xs[i]) > w * 1.1 for i in range(len(xs) - 1))
+    # Legend placed below the horizontal axis
+    assert len(captured["legends"]) == 4
+    assert captured["fig_legend_y"][0] < captured["ax_y0"]

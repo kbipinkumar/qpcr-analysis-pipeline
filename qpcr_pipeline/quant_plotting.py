@@ -88,7 +88,8 @@ def plot_standard_curves(
         ax.set_xlabel(f"log10(Concentration [{unit}])", fontsize=10)
         ax.set_ylabel("Cq", fontsize=10)
         ax.grid(True, linestyle="--", alpha=0.35)
-        ax.legend(fontsize=8, loc="best")
+        ax.legend(fontsize=8, loc="upper center", bbox_to_anchor=(0.5, -0.16), ncol=2, frameon=True)
+        fig.tight_layout()
 
         stem = (
             f"Standard_Curve_{safe_filename_part(oligo)}_{safe_filename_part(cid)}"
@@ -174,7 +175,14 @@ def plot_quant_cq_comparison(
         ax.set_ylabel("Mean Cq (cycles)", fontsize=9.5)
         ax.set_ylim(0, thresholds.undetermined_cq + 7.0)
         ax.grid(axis="y", linestyle=":", alpha=0.45)
-        ax.legend(fontsize=8, ncol=min(5, len(curves) + len(ntc_names)), loc="upper left")
+        ax.legend(
+            fontsize=8,
+            ncol=min(5, len(curves) + len(ntc_names)),
+            loc="upper center",
+            bbox_to_anchor=(0.5, -0.15),
+            frameon=True,
+        )
+        fig.tight_layout()
 
     fig.tight_layout()
     return save_dual(fig, png_dir, svg_dir, base_name, "Cq_Comparison_By_Matrix", written_files=written_files)
@@ -242,7 +250,8 @@ def plot_lod_probit(
         ax.set_ylabel("Detection Rate (%)", fontsize=10)
         ax.set_ylim(-5, 108)
         ax.grid(True, linestyle="--", alpha=0.35)
-        ax.legend(fontsize=8, loc="best")
+        ax.legend(fontsize=8, loc="upper center", bbox_to_anchor=(0.5, -0.16), ncol=2, frameon=True)
+        fig.tight_layout()
 
         stem = (
             f"LoD_Probit_{safe_filename_part(oligo)}_{safe_filename_part(cid)}"
@@ -328,7 +337,14 @@ def plot_quant_cq_comparison(
         ax.set_ylabel("Mean Cq (cycles)", fontsize=9.5)
         ax.set_ylim(0, thresholds.undetermined_cq + 7.0)
         ax.grid(axis="y", linestyle=":", alpha=0.45)
-        ax.legend(fontsize=8, ncol=min(5, len(curves) + len(ntc_names)), loc="upper left")
+        ax.legend(
+            fontsize=8,
+            ncol=min(5, len(curves) + len(ntc_names)),
+            loc="upper center",
+            bbox_to_anchor=(0.5, -0.15),
+            frameon=True,
+        )
+        fig.tight_layout()
 
     fig.tight_layout()
     return save_dual(fig, png_dir, svg_dir, base_name, "Cq_Comparison_By_Matrix", written_files=written_files)

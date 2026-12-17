@@ -11,6 +11,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
+from qpcr_pipeline.control_roles import ROLE_NTC, ROLE_STANDARD
 from qpcr_pipeline.io_utils import format_temp_label, safe_filename_part, unique_temps_sorted
 from qpcr_pipeline.thresholds import DEFAULT_THRESHOLDS, QCThresholds
 
@@ -143,6 +144,16 @@ def _cq_comparison_grid(n_oligos: int, max_temps: int) -> Tuple[int, int, float,
     return best[2], best[3], best[4], best[5]
 
 
+def _role_group_rank(role: Optional[str]) -> int:
+    if role == ROLE_STANDARD:
+        return 0
+    if role == "positive":
+        return 1
+    if role == ROLE_NTC:
+        return 3
+    return 2
+
+
 def plot_cq_comparison(
     summary_df: pd.DataFrame,
     png_dir: Path,
@@ -150,10 +161,15 @@ def plot_cq_comparison(
     base_name: str,
     color_map: Dict[str, str],
     thresholds: QCThresholds = DEFAULT_THRESHOLDS,
+    role_map: Optional[Dict[str, str]] = None,
 ) -> Path:
     """Bar chart comparing Mean Cq across oligo combinations, temperatures, and samples."""
     oligos = list(dict.fromkeys(summary_df["Oligo_Combination"]))
-    samples = list(dict.fromkeys(summary_df["Template"]))
+    raw_samples = list(dict.fromkeys(summary_df["Template"]))
+    if role_map:
+        samples = sorted(raw_samples, key=lambda s: _role_group_rank(role_map.get(s)))
+    else:
+        samples = raw_samples
     n_oligos = max(1, len(oligos))
     max_temps = max(
         (summary_df[summary_df["Oligo_Combination"] == o]["Annealing_Temp_C"].nunique(dropna=False) for o in oligos),
@@ -171,7 +187,24 @@ def plot_cq_comparison(
     )
 
     n_s = max(1, len(samples))
-    width = min(0.36, 0.72 / n_s)
+    if role_map:
+        ranks = [_role_group_rank(role_map.get(s)) for s in samples]
+        n_gaps = sum(1 for i in range(1, len(ranks)) if ranks[i] != ranks[i - 1])
+    else:
+        ranks = [0] * len(samples)
+        n_gaps = 0
+    gap_units = 0.35
+    total_units = n_s + n_gaps * gap_units
+    width = min(0.36, 0.78 / max(1.0, total_units))
+    rel_centers: List[float] = []
+    cur = 0.0
+    for i in range(len(samples)):
+        if i > 0 and role_map and ranks[i] != ranks[i - 1]:
+            cur += gap_units
+        rel_centers.append(cur + 0.5)
+        cur += 1.0
+    mid = cur / 2.0
+    offsets = [(c - mid) * width for c in rel_centers]
 
     for ax, oligo in zip(axes_flat, oligos):
         sub = summary_df[summary_df["Oligo_Combination"] == oligo].sort_values("Annealing_Temp_C")
@@ -179,7 +212,7 @@ def plot_cq_comparison(
         x = np.arange(len(temps))
 
         for s_idx, tmpl in enumerate(samples):
-            offset = (s_idx - (n_s - 1) / 2.0) * width
+            offset = offsets[s_idx]
             vals, errs, raws = [], [], []
             for t in temps:
                 if pd.isna(t):
@@ -219,14 +252,16 @@ def plot_cq_comparison(
     for r_idx in range(nrows):
         axes[r_idx, 0].set_ylabel("Mean Cq (cycles)", fontsize=10, fontweight="bold")
     handles, labels = axes_flat[0].get_legend_handles_labels()
-    leg_y = 0.89 if nrows == 1 else max(0.86, 1.0 - 0.60 / fig_h)
-    top_rect = 0.83 if nrows == 1 else max(0.80, 1.0 - 1.10 / fig_h)
+    ncol_leg = min(4, max(1, len(samples)))
+    leg_rows = math.ceil(len(samples) / ncol_leg)
+    bot_rect = min(0.28, 0.08 + 0.055 * leg_rows)
+    top_rect = 0.89 if nrows == 1 else max(0.84, 1.0 - 0.65 / fig_h)
     fig.legend(
         handles, labels,
-        loc="upper center", bbox_to_anchor=(0.5, leg_y),
-        ncol=min(4, max(1, len(samples))), frameon=True, fontsize=9.5,
+        loc="lower center", bbox_to_anchor=(0.5, 0.01),
+        ncol=ncol_leg, frameon=True, fontsize=9.5,
     )
-    fig.tight_layout(rect=[0, 0, 1, top_rect])
+    fig.tight_layout(rect=[0, bot_rect, 1, top_rect])
     return save_dual(fig, png_dir, svg_dir, base_name, "Cq_Comparison")
 
 

@@ -412,9 +412,17 @@ def _run(args: argparse.Namespace) -> None:
                     control_chart_pngs: List[Path] = []
                     cycle_diagram_png: Optional[Path] = None
                     quant_pngs: List[Path] = []
+                    role_map = (
+                        dict(zip(df_wells["Template"], df_wells["Control_Role"]))
+                        if "Control_Role" in df_wells.columns
+                        else {}
+                    )
                     if args.stage in ("all", "plots", "reports", "pptx"):
                         current_target = dirs["png"] / f"{base_name} - Cq_Comparison.png"
-                        cq_png = plot_cq_comparison(summary_df, dirs["png"], dirs["svg"], base_name, color_map, thresholds=DEFAULT_THRESHOLDS)
+                        cq_png = plot_cq_comparison(
+                            summary_df, dirs["png"], dirs["svg"], base_name, color_map,
+                            thresholds=DEFAULT_THRESHOLDS, role_map=role_map,
+                        )
                         written_files.extend([cq_png, dirs["svg"] / f"{cq_png.stem}.svg"])
                         if getattr(args, "control_chart", False):
                             layout_params_out = asdict(DEFAULT_LAYOUT_PARAMS)
