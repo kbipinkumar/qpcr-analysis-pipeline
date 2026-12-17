@@ -167,7 +167,9 @@ def build_pptx(
             t_hdr = "n/a" if pd.isna(temp) else f"{int(temp) if float(temp).is_integer() else temp}.0 °C"
             tb_t = s.shapes.add_textbox(Inches(0.55), Inches(0.28), Inches(11.5), Inches(0.55))
             p_t = tb_t.text_frame.paragraphs[0]
-            p_t.text = f"{oligo} - {t_hdr} (Row {row_ch})"; p_t.font.size = Pt(24); p_t.font.bold = True; p_t.font.color.rgb = RGBColor(0x11, 0x11, 0x11)
+            show_row = bool(is_gradient and not quant_active)
+            p_t.text = f"{oligo} - {t_hdr} (Row {row_ch})" if show_row else f"{oligo} - {t_hdr}"
+            p_t.font.size = Pt(24); p_t.font.bold = True; p_t.font.color.rgb = RGBColor(0x11, 0x11, 0x11)
 
             s.shapes.add_picture(str(amp_png), Inches(0.55), Inches(0.92), width=Inches(5.05))
             s.shapes.add_picture(str(melt_png), Inches(5.75), Inches(0.92), width=Inches(5.05))
@@ -185,16 +187,23 @@ def build_pptx(
             sum_sub["_ord"] = sum_sub["Template"].map(lambda t: order_idx.get(t, 999))
             sum_sub = sum_sub.sort_values("_ord").drop(columns=["_ord"])
 
+            wells_map = {
+                tmpl: ", ".join(
+                    f"{rw['Row']}{int(rw['Column']):02d}"
+                    for _, rw in sub_t[sub_t["Template"] == tmpl].iterrows()
+                )
+                for tmpl in tmpls_ordered
+            }
             chunk_size = 9
             sum_chunks = [sum_sub.iloc[i:i + chunk_size] for i in range(0, max(1, len(sum_sub)), chunk_size)]
-            add_concise_sample_table(s, sum_chunks[0], role_map=role_map)
+            add_concise_sample_table(s, sum_chunks[0], role_map=role_map, wells_map=wells_map)
             add_footer(s, slide_num, run_date, meta, operator)
             slide_num += 1
 
             for extra_idx, extra_chunk in enumerate(sum_chunks[1:], start=2):
                 s_ex = prs.slides.add_slide(layout)
                 add_title(s_ex, f"{oligo} - {t_hdr} — Sample Summary ({extra_idx}/{len(sum_chunks)})")
-                add_concise_sample_table(s_ex, extra_chunk, role_map=role_map, top=1.25, max_height=5.40)
+                add_concise_sample_table(s_ex, extra_chunk, role_map=role_map, wells_map=wells_map, top=1.25, max_height=5.40)
                 add_footer(s_ex, slide_num, run_date, meta, operator)
                 slide_num += 1
 

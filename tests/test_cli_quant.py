@@ -391,14 +391,18 @@ def test_pptx_quant_30well_split_layout_concise_overview_and_per_sample_slides(t
         png_dir, svg_dir, pptx_dir, quant_active=True,
     )
     prs = Presentation(str(out))
-    overview = [s for s in prs.slides if any(sh.has_text_frame and "TargetX - 60.0 °C (Row" in sh.text for sh in s.shapes)]
+    overview = [
+        s for s in prs.slides
+        if any(sh.has_text_frame and sh.text.strip() == "TargetX - 60.0 °C" for sh in s.shapes)
+    ]
     assert len(overview) == 1
     ov = overview[0]
     ov_tbl = [sh.table for sh in ov.shapes if sh.has_table][0]
     assert len(ov_tbl.rows) == 9  # 1 header + 8 templates
-    assert [ov_tbl.cell(0, j).text for j in range(6)] == [
-        "Sample", "Role", "Amp (n/N)", "Mean Cq ± SD", "%CV", "Melt Peak (Tm °C)"
+    assert [ov_tbl.cell(0, j).text for j in range(7)] == [
+        "Sample", "Role", "Wells", "Amp (n/N)", "Mean Cq ± SD", "%CV", "Melt Peak (Tm °C)"
     ]
+    assert ov_tbl.cell(1, 2).text == "A01, A02, A03"
     pills = [sh for sh in ov.shapes if sh.shape_type == MSO_SHAPE_TYPE.AUTO_SHAPE]
     assert len(pills) == 8
     assert max((sh.top + sh.height) / 914400.0 for sh in pills) <= 4.15
