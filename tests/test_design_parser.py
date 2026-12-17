@@ -420,17 +420,24 @@ def test_parse_md_sample_concentrations_and_rdml_quantity(tmp_path):
     md = tmp_path / "notes.md"
     md.write_text(
         "Operator: Jane Doe\n\n## Sample Concentrations\n"
-        "| Sample | Concentration (copies/uL) | Curve_ID |\n"
-        "| --- | --- | --- |\n"
-        "| STD-W-1 | 1e7 | Water |\n"
-        "| UNK-1 | | Buffer_X |\n",
+        "| Sample | Concentration (copies/uL) | Curve_ID | Colour |\n"
+        "| --- | --- | --- | --- |\n"
+        "| STD-W-1 | 1e7 | Water | #1a2b3c |\n"
+        "| UNK-1 | | Buffer_X | <Hex code 1> |\n\n"
+        "- [NTC_1] - [Color: #f00]\n",
         encoding="utf-8",
     )
     info = parse_md_design(md)
     assert info["sample_concentrations"] == [
-        {"sample": "STD-W-1", "target": None, "concentration": 1e7, "unit": "copies/uL", "curve_id": "Water"},
-        {"sample": "UNK-1", "target": None, "concentration": None, "unit": None, "curve_id": "Buffer_X"},
+        {"sample": "STD-W-1", "target": None, "concentration": 1e7, "unit": "copies/uL", "curve_id": "Water", "color": "#1A2B3C"},
+        {"sample": "UNK-1", "target": None, "concentration": None, "unit": None, "curve_id": "Buffer_X", "color": None},
     ]
+    assert info["sample_colors"] == {"STD-W-1": "#1A2B3C", "NTC_1": "#FF0000"}
+
+    bad_hex_md = tmp_path / "bad_hex.md"
+    bad_hex_md.write_text("- [STD1] - [Color: not-a-hex]\n", encoding="utf-8")
+    with pytest.raises(InputError, match="Invalid hex color"):
+        parse_md_design(bad_hex_md)
 
     bad_md = tmp_path / "bad.md"
     bad_md.write_text("## Sample Concentrations\n| Sample | Curve_ID |\n| --- | --- |\n| S1 | |\n", encoding="utf-8")

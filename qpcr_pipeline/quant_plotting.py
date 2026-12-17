@@ -9,9 +9,9 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from qpcr_pipeline.control_roles import ROLE_STANDARD
+from qpcr_pipeline.control_roles import ROLE_NTC, ROLE_STANDARD
 from qpcr_pipeline.io_utils import safe_filename_part
-from qpcr_pipeline.plotting import SAMPLE_PALETTE, save_dual
+from qpcr_pipeline.plotting import NTC_PALETTE, SAMPLE_PALETTE, save_dual
 from qpcr_pipeline.thresholds import DEFAULT_THRESHOLDS, QCThresholds
 
 plt.rcParams["svg.fonttype"] = "none"
@@ -99,6 +99,87 @@ def plot_standard_curves(
     return out_paths
 
 
+def plot_quant_cq_comparison(
+    wells_df: pd.DataFrame,
+    png_dir: Path,
+    svg_dir: Path,
+    base_name: str,
+    thresholds: QCThresholds = DEFAULT_THRESHOLDS,
+    written_files: Optional[List[Path]] = None,
+) -> Optional[Path]:
+    """Render Cq comparison grouped by concentration level and colored by Curve_ID (matrix), with NTCs in red."""
+    if wells_df.empty or "Control_Role" not in wells_df.columns or "Concentration" not in wells_df.columns:
+        return None
+    omitted = wells_df["Vendor_Omitted"].fillna(False).astype(bool) if "Vendor_Omitted" in wells_df.columns else pd.Series(False, index=wells_df.index)
+    active = wells_df[~omitted].copy()
+    active["Curve_ID"] = active["Curve_ID"].fillna("default") if "Curve_ID" in active.columns else "default"
+
+    std_all = active[(active["Control_Role"] == ROLE_STANDARD) & active["Concentration"].notna() & (active["Concentration"] > 0)]
+    if std_all.empty:
+        return None
+
+    groups = list(std_all.groupby(["Oligo_Combination", "Annealing_Temp_C"], dropna=False, sort=False))
+    fig, axes = plt.subplots(len(groups), 1, figsize=(11.5, max(4.2, 3.8 * len(groups))), squeeze=False)
+    curves = list(dict.fromkeys(std_all["Curve_ID"]))
+    curve_colors = {cid: SAMPLE_PALETTE[i % len(SAMPLE_PALETTE)] for i, cid in enumerate(curves)}
+
+    for r_i, ((oligo, temp), _sub_std) in enumerate(groups):
+        ax = axes[r_i, 0]
+        t_mask = active["Annealing_Temp_C"].isna() if pd.isna(temp) else (active["Annealing_Temp_C"] == temp)
+        sub_ot = active[(active["Oligo_Combination"] == oligo) & t_mask]
+        sub_s = sub_ot[(sub_ot["Control_Role"] == ROLE_STANDARD) & sub_ot["Concentration"].notna() & (sub_ot["Concentration"] > 0)]
+        ntc_s = sub_ot[sub_ot["Control_Role"] == ROLE_NTC]
+
+        concs = sorted({float(c) for c in sub_s["Concentration"].unique()}, reverse=True)
+        ntc_names = list(dict.fromkeys(ntc_s["Template"]))
+        x_labels = [f"{c:.3g}" for c in concs] + ntc_names
+        x_pos = np.arange(len(x_labels), dtype=float)
+        n_c = max(1, len(curves))
+        width = min(0.28, 0.78 / n_c)
+
+        for c_idx, cid in enumerate(curves):
+            offset = (c_idx - (n_c - 1) / 2.0) * width
+            means, sds, xs = [], [], []
+            for k_idx, conc in enumerate(concs):
+                grp = sub_s[(sub_s["Curve_ID"] == cid) & (sub_s["Concentration"] == conc)]
+                if grp.empty:
+                    continue
+                cqs = grp.loc[grp["Amplified"].astype(bool), "Cq"].dropna()
+                m_val = float(cqs.mean()) if len(cqs) > 0 else thresholds.undetermined_cq
+                s_val = float(cqs.std(ddof=1)) if len(cqs) > 1 else 0.0
+                means.append(m_val)
+                sds.append(s_val)
+                xs.append(x_pos[k_idx] + offset)
+                lbl = "ND" if len(cqs) == 0 else f"{m_val:.1f}"
+                ax.text(x_pos[k_idx] + offset, m_val + s_val + 0.6, lbl, ha="center", va="bottom", fontsize=7.5, fontweight="bold", color=curve_colors[cid])
+            if xs:
+                ax.bar(xs, means, width=width, yerr=sds, capsize=2.5, color=curve_colors[cid], alpha=0.9, label=str(cid))
+
+        for n_i, n_name in enumerate(ntc_names):
+            pos = x_pos[len(concs) + n_i]
+            grp = ntc_s[ntc_s["Template"] == n_name]
+            cqs = grp.loc[grp["Amplified"].astype(bool), "Cq"].dropna()
+            m_val = float(cqs.mean()) if len(cqs) > 0 else thresholds.undetermined_cq
+            s_val = float(cqs.std(ddof=1)) if len(cqs) > 1 else 0.0
+            ncol = NTC_PALETTE[n_i % len(NTC_PALETTE)]
+            ax.bar([pos], [m_val], width=min(0.45, width * 1.4), yerr=[s_val], capsize=2.5, color=ncol, alpha=0.9, label=f"NTC: {n_name}")
+            lbl = "ND" if len(cqs) == 0 else f"{m_val:.1f}"
+            ax.text(pos, m_val + s_val + 0.6, lbl, ha="center", va="bottom", fontsize=7.5, fontweight="bold", color=ncol)
+
+        ax.axhline(thresholds.undetermined_cq, color="#94A3B8", linestyle="--", linewidth=1.0)
+        t_lbl = "n/a" if pd.isna(temp) else f"{temp:g} °C"
+        ax.set_title(f"Cq Comparison by Concentration & Matrix: {oligo} ({t_lbl})", fontsize=11, fontweight="bold")
+        ax.set_xticks(x_pos)
+        ax.set_xticklabels(x_labels, fontsize=8.5, rotation=20 if len(x_labels) > 8 else 0)
+        ax.set_ylabel("Mean Cq (cycles)", fontsize=9.5)
+        ax.set_ylim(0, thresholds.undetermined_cq + 7.0)
+        ax.grid(axis="y", linestyle=":", alpha=0.45)
+        ax.legend(fontsize=8, ncol=min(5, len(curves) + len(ntc_names)), loc="upper left")
+
+    fig.tight_layout()
+    return save_dual(fig, png_dir, svg_dir, base_name, "Cq_Comparison_By_Matrix", written_files=written_files)
+
+
 def plot_lod_probit(
     wells_df: pd.DataFrame,
     lod_df: pd.DataFrame,
@@ -170,3 +251,84 @@ def plot_lod_probit(
         )
         out_paths.append(save_dual(fig, png_dir, svg_dir, base_name, stem, written_files=written_files))
     return out_paths
+
+
+def plot_quant_cq_comparison(
+    wells_df: pd.DataFrame,
+    png_dir: Path,
+    svg_dir: Path,
+    base_name: str,
+    thresholds: QCThresholds = DEFAULT_THRESHOLDS,
+    written_files: Optional[List[Path]] = None,
+) -> Optional[Path]:
+    """Render Cq comparison grouped by concentration level and colored by Curve_ID (matrix), with NTCs in red."""
+    if wells_df.empty or "Control_Role" not in wells_df.columns or "Concentration" not in wells_df.columns:
+        return None
+    omitted = wells_df["Vendor_Omitted"].fillna(False).astype(bool) if "Vendor_Omitted" in wells_df.columns else pd.Series(False, index=wells_df.index)
+    active = wells_df[~omitted].copy()
+    active["Curve_ID"] = active["Curve_ID"].fillna("default") if "Curve_ID" in active.columns else "default"
+
+    std_all = active[(active["Control_Role"] == ROLE_STANDARD) & active["Concentration"].notna() & (active["Concentration"] > 0)]
+    if std_all.empty:
+        return None
+
+    groups = list(std_all.groupby(["Oligo_Combination", "Annealing_Temp_C"], dropna=False, sort=False))
+    fig, axes = plt.subplots(len(groups), 1, figsize=(11.5, max(4.2, 3.8 * len(groups))), squeeze=False)
+    curves = list(dict.fromkeys(std_all["Curve_ID"]))
+    curve_colors = {cid: SAMPLE_PALETTE[i % len(SAMPLE_PALETTE)] for i, cid in enumerate(curves)}
+
+    for r_i, ((oligo, temp), _sub_std) in enumerate(groups):
+        ax = axes[r_i, 0]
+        t_mask = active["Annealing_Temp_C"].isna() if pd.isna(temp) else (active["Annealing_Temp_C"] == temp)
+        sub_ot = active[(active["Oligo_Combination"] == oligo) & t_mask]
+        sub_s = sub_ot[(sub_ot["Control_Role"] == ROLE_STANDARD) & sub_ot["Concentration"].notna() & (sub_ot["Concentration"] > 0)]
+        ntc_s = sub_ot[sub_ot["Control_Role"] == ROLE_NTC]
+
+        concs = sorted({float(c) for c in sub_s["Concentration"].unique()}, reverse=True)
+        ntc_names = list(dict.fromkeys(ntc_s["Template"]))
+        x_labels = [f"{c:.3g}" for c in concs] + ntc_names
+        x_pos = np.arange(len(x_labels), dtype=float)
+        n_c = max(1, len(curves))
+        width = min(0.28, 0.78 / n_c)
+
+        for c_idx, cid in enumerate(curves):
+            offset = (c_idx - (n_c - 1) / 2.0) * width
+            means, sds, xs = [], [], []
+            for k_idx, conc in enumerate(concs):
+                grp = sub_s[(sub_s["Curve_ID"] == cid) & (sub_s["Concentration"] == conc)]
+                if grp.empty:
+                    continue
+                cqs = grp.loc[grp["Amplified"].astype(bool), "Cq"].dropna()
+                m_val = float(cqs.mean()) if len(cqs) > 0 else thresholds.undetermined_cq
+                s_val = float(cqs.std(ddof=1)) if len(cqs) > 1 else 0.0
+                means.append(m_val)
+                sds.append(s_val)
+                xs.append(x_pos[k_idx] + offset)
+                lbl = "ND" if len(cqs) == 0 else f"{m_val:.1f}"
+                ax.text(x_pos[k_idx] + offset, m_val + s_val + 0.6, lbl, ha="center", va="bottom", fontsize=7.5, fontweight="bold", color=curve_colors[cid])
+            if xs:
+                ax.bar(xs, means, width=width, yerr=sds, capsize=2.5, color=curve_colors[cid], alpha=0.9, label=str(cid))
+
+        for n_i, n_name in enumerate(ntc_names):
+            pos = x_pos[len(concs) + n_i]
+            grp = ntc_s[ntc_s["Template"] == n_name]
+            cqs = grp.loc[grp["Amplified"].astype(bool), "Cq"].dropna()
+            m_val = float(cqs.mean()) if len(cqs) > 0 else thresholds.undetermined_cq
+            s_val = float(cqs.std(ddof=1)) if len(cqs) > 1 else 0.0
+            ncol = NTC_PALETTE[n_i % len(NTC_PALETTE)]
+            ax.bar([pos], [m_val], width=min(0.45, width * 1.4), yerr=[s_val], capsize=2.5, color=ncol, alpha=0.9, label=f"NTC: {n_name}")
+            lbl = "ND" if len(cqs) == 0 else f"{m_val:.1f}"
+            ax.text(pos, m_val + s_val + 0.6, lbl, ha="center", va="bottom", fontsize=7.5, fontweight="bold", color=ncol)
+
+        ax.axhline(thresholds.undetermined_cq, color="#94A3B8", linestyle="--", linewidth=1.0)
+        t_lbl = "n/a" if pd.isna(temp) else f"{temp:g} °C"
+        ax.set_title(f"Cq Comparison by Concentration & Matrix: {oligo} ({t_lbl})", fontsize=11, fontweight="bold")
+        ax.set_xticks(x_pos)
+        ax.set_xticklabels(x_labels, fontsize=8.5, rotation=20 if len(x_labels) > 8 else 0)
+        ax.set_ylabel("Mean Cq (cycles)", fontsize=9.5)
+        ax.set_ylim(0, thresholds.undetermined_cq + 7.0)
+        ax.grid(axis="y", linestyle=":", alpha=0.45)
+        ax.legend(fontsize=8, ncol=min(5, len(curves) + len(ntc_names)), loc="upper left")
+
+    fig.tight_layout()
+    return save_dual(fig, png_dir, svg_dir, base_name, "Cq_Comparison_By_Matrix", written_files=written_files)

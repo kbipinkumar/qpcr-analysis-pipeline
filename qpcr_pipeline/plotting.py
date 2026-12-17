@@ -1,8 +1,9 @@
 """Dual PNG (240 DPI) and Inkscape-editable SVG (svg.fonttype = 'none') plotting."""
 
+import colorsys
 import math
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, Iterable, List, Optional, Set, Tuple
 
 import matplotlib
 matplotlib.use("Agg")
@@ -16,12 +17,83 @@ from qpcr_pipeline.thresholds import DEFAULT_THRESHOLDS, QCThresholds
 plt.rcParams["svg.fonttype"] = "none"
 plt.rcParams["font.family"] = "DejaVu Sans"
 
-SAMPLE_PALETTE = ["#00897B", "#1565C0", "#D81B60", "#F4511E", "#6A1B9A", "#2E7D32"]
+# 12 perceptually distinct non-red colors (reserving red/crimson hues for NTCs)
+SAMPLE_PALETTE = [
+    "#00897B", "#1565C0", "#7B1FA2", "#EF6C00", "#2E7D32", "#0097A7",
+    "#D97706", "#3949AB", "#558B2F", "#6D4C41", "#0288D1", "#455A64",
+]
+NTC_PALETTE = ["#C62828", "#E53935", "#AD1457", "#B71C1C"]
 
 
-def get_sample_color_map(samples: List[str]) -> Dict[str, str]:
-    """Assign a consistent distinct color to each sample."""
-    return {s: SAMPLE_PALETTE[i % len(SAMPLE_PALETTE)] for i, s in enumerate(samples)}
+def _hsv_to_hex(h_deg: float, s: float, v: float) -> str:
+    r, g, b = colorsys.hsv_to_rgb((h_deg % 360.0) / 360.0, s, v)
+    return f"#{int(round(r * 255)):02X}{int(round(g * 255)):02X}{int(round(b * 255)):02X}"
+
+
+def _next_distinct_color(palette: List[str], used: Set[str], seed_idx: int, *, red_only: bool = False) -> str:
+    for col in palette:
+        if col.upper() not in used:
+            return col
+    idx = seed_idx
+    while True:
+        if red_only:
+            hue = (340.0 + (idx * 11.0) % 36.0) % 360.0
+            sat = 0.72 + 0.18 * ((idx % 3) / 2.0)
+            val = 0.68 + 0.20 * (((idx // 3) % 2))
+        else:
+            # Golden-angle step mapped strictly outside red band [338..360, 0..22]
+            hue = 25.0 + ((idx * 137.508) % 310.0)
+            sat = 0.70 if (idx % 2 == 0) else 0.85
+            val = 0.78 if (idx % 3 != 0) else 0.62
+        cand = _hsv_to_hex(hue, sat, val)
+        if cand.upper() not in used:
+            return cand
+        idx += 1
+
+
+def get_sample_color_map(
+    samples: List[str],
+    *,
+    ntc_samples: Optional[Iterable[str]] = None,
+    custom_colors: Optional[Dict[str, str]] = None,
+) -> Dict[str, str]:
+    """Assign a distinct color to each sample, reserving red hues for NTCs and honoring custom hex overrides."""
+    custom_exact = {str(k).strip(): str(v).upper() for k, v in (custom_colors or {}).items()}
+    custom_ci = {k.lower(): v for k, v in custom_exact.items()}
+    ntc_set = {str(s).strip() for s in (ntc_samples or []) if s and str(s).strip()}
+    ntc_ci = {s.lower() for s in ntc_set}
+
+    result: Dict[str, str] = {}
+    used: Set[str] = set()
+
+    for s in samples:
+        key = str(s).strip()
+        col = custom_exact.get(key) or custom_ci.get(key.lower())
+        if col:
+            result[s] = col
+            used.add(col.upper())
+
+    ntc_idx = 0
+    for s in samples:
+        if s in result:
+            continue
+        key = str(s).strip()
+        if key in ntc_set or key.lower() in ntc_ci:
+            col = _next_distinct_color(NTC_PALETTE, used, ntc_idx, red_only=True)
+            result[s] = col
+            used.add(col.upper())
+            ntc_idx += 1
+
+    std_idx = 0
+    for s in samples:
+        if s in result:
+            continue
+        col = _next_distinct_color(SAMPLE_PALETTE, used, std_idx, red_only=False)
+        result[s] = col
+        used.add(col.upper())
+        std_idx += 1
+
+    return result
 
 
 def save_dual(

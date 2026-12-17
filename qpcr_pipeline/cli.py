@@ -16,7 +16,7 @@ import pandas as pd
 from qpcr_pipeline.classification import ClassificationParams, classify_summary
 from qpcr_pipeline.cli_args import _DedupeFilter, _WarningCollector, build_arg_parser
 from qpcr_pipeline.control_chart import plot_control_summary
-from qpcr_pipeline.control_roles import ROLE_STANDARD, apply_cli_control_overrides
+from qpcr_pipeline.control_roles import ROLE_NTC, ROLE_STANDARD, apply_cli_control_overrides
 from qpcr_pipeline.crossvalidation import crossvalidate_eds_with_rdml
 from qpcr_pipeline.cycle_diagram import plot_cycle_diagram
 from qpcr_pipeline.design_parser import parse_md_design, parse_run_name, parse_xlsx_recipe, resolve_target_name
@@ -30,7 +30,7 @@ from qpcr_pipeline.oligo_fluor_parser import is_oligo_fluorescence_eds
 from qpcr_pipeline.oligo_fluor_pipeline import run_oligo_fluorescence
 from qpcr_pipeline.protocol_model import extract_protocol_model
 from qpcr_pipeline.plotting import get_sample_color_map, plot_cq_comparison, plot_oligo_combined
-from qpcr_pipeline.quant_plotting import plot_lod_probit, plot_standard_curves
+from qpcr_pipeline.quant_plotting import plot_lod_probit, plot_quant_cq_comparison, plot_standard_curves
 from qpcr_pipeline.pptx_builder import build_pptx
 from qpcr_pipeline.provenance import (
     build_provenance,
@@ -398,7 +398,16 @@ def _run(args: argparse.Namespace) -> None:
                         written_files.append(tel_json)
 
                     samples = list(dict.fromkeys(df_wells["Template"]))
-                    color_map = get_sample_color_map(samples)
+                    ntc_sample_names = (
+                        list(dict.fromkeys(df_wells.loc[df_wells["Control_Role"] == ROLE_NTC, "Template"]))
+                        if "Control_Role" in df_wells.columns
+                        else []
+                    )
+                    color_map = get_sample_color_map(
+                        samples,
+                        ntc_samples=ntc_sample_names,
+                        custom_colors=design_info.get("sample_colors"),
+                    )
 
                     control_chart_pngs: List[Path] = []
                     cycle_diagram_png: Optional[Path] = None
@@ -430,6 +439,9 @@ def _run(args: argparse.Namespace) -> None:
                             ol_png = plot_oligo_combined(oligo, wells_raw, dirs["png"], dirs["svg"], base_name, color_map)
                             written_files.extend([ol_png, dirs["svg"] / f"{ol_png.stem}.svg"])
                         if quant_active and curve_df is not None:
+                            qcq_png = plot_quant_cq_comparison(df_wells, dirs["png"], dirs["svg"], base_name, thresholds=DEFAULT_THRESHOLDS, written_files=written_files)
+                            if qcq_png is not None:
+                                quant_pngs.append(qcq_png)
                             quant_pngs.extend(plot_standard_curves(df_wells, curve_df, dirs["png"], dirs["svg"], base_name, thresholds=DEFAULT_THRESHOLDS, written_files=written_files))
                             if lod_df is not None and not lod_df.empty:
                                 quant_pngs.extend(plot_lod_probit(df_wells, lod_df, dirs["png"], dirs["svg"], base_name, written_files=written_files))

@@ -128,8 +128,9 @@ qpcr-analyze "14-12-2026 - Standard Curve Assay.eds" --lod-method none
 qpcr-analyze "14-12-2026 - Standard Curve Assay.eds" --no-standard-curve
 ```
 
-- **`Curve_ID` setup**: Use `## Sample Concentrations` with `Sample` (required) and optional `Concentration (<unit>)` (unit once in header, numeric cells like `1e7`) and `Curve_ID` columns to separate dilution matrices (e.g., `Water` vs. `Buffer_X`) in the same run.
-- **Outputs**: Writes `<stem>_standard_curve.csv` and `<stem>_lod_loq.csv` under `csv/`, `Standard_Curve_<Curve_ID>` and `LoD_Probit_<Curve_ID>` PNG/SVG plots, and quantitative tables/slides before `QC & Diagnostics`.
+- **`Curve_ID` setup**: Use `## Sample Concentrations` with `Sample` (required) and optional `Concentration (<unit>)` (unit once in header, numeric cells like `1e7`), `Curve_ID`, and `Color` / `Colour` columns to separate dilution matrices (e.g., `Water` vs. `Buffer_X`) in the same run.
+- **Custom sample colors**: Specify hex colors either in the `Color` / `Colour` column of `## Sample Concentrations` or as `[Sample Name] - [Color: #RRGGBB]` lines in the companion `.md`. Negative (`NTC`) samples default to red hues, and all other samples receive distinct colors automatically.
+- **Outputs**: Writes `<stem>_standard_curve.csv` and `<stem>_lod_loq.csv` under `csv/`, `Cq_Comparison_By_Matrix`, `Standard_Curve_<Curve_ID>`, and `LoD_Probit_<Curve_ID>` PNG/SVG plots, and quantitative tables/slides before `QC & Diagnostics`.
 - **Optional Probit extra**: `--lod-method probit` or `both` requires `pip install -e ".[probit]"`.
 
 ### Non-qPCR Oligo Fluorescence `.eds` Mode

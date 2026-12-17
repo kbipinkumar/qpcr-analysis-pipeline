@@ -73,6 +73,7 @@ def test_cli_quant_auto_activates_with_multi_matrix_and_reports(tmp_path, monkey
     assert set(sc_df["Curve_ID"]) == {"Water", "Buffer_X"}
     assert (sc_df["Status"] == "OK").all()
 
+    assert (out / "png" / "14-12-2026 - QuantMatrix - Cq_Comparison_By_Matrix.png").is_file()
     assert (out / "png" / "14-12-2026 - QuantMatrix - Standard_Curve_Water.png").is_file()
     assert (out / "svg" / "14-12-2026 - QuantMatrix - Standard_Curve_Buffer_X.svg").is_file()
     assert (out / "png" / "14-12-2026 - QuantMatrix - LoD_Probit_Water.png").is_file()
@@ -155,3 +156,15 @@ def test_cli_oligo_fluor_rejects_quant_flags_and_probit_preflight(tmp_path, monk
         cli.main()
     assert exc2.value.code == 2
     assert "[probit]" in capsys.readouterr().err
+
+
+def test_sample_color_map_distinct_for_many_samples_red_ntc_and_custom_override():
+    from qpcr_pipeline.plotting import NTC_PALETTE, get_sample_color_map
+
+    samples = [f"S{i}" for i in range(18)] + ["Dilution Buffer", "MilliQ"]
+    cmap = get_sample_color_map(samples, ntc_samples=["Dilution Buffer", "MilliQ"], custom_colors={"S0": "#123456"})
+    assert cmap["S0"] == "#123456"
+    assert cmap["Dilution Buffer"] in NTC_PALETTE
+    assert cmap["MilliQ"] in NTC_PALETTE
+    assert cmap["Dilution Buffer"] != cmap["MilliQ"]
+    assert len(set(cmap.values())) == len(samples)

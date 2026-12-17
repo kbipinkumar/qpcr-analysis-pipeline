@@ -144,6 +144,7 @@ def parse_md_design(md_path: Optional[Path]) -> Dict:
         "plate_samples": [],
         "read_temperatures": [],
         "sample_concentrations": [],
+        "sample_colors": {},
     }
     if not md_path or not md_path.exists():
         return info
@@ -220,19 +221,44 @@ def parse_md_design(md_path: Optional[Path]) -> Dict:
     sc_sec = _extract_section_body(text, r"Sample\s+Concentrations")
     sc_cols, sc_rows = _parse_md_table(sc_sec)
     if sc_cols and sc_rows:
-        info["sample_concentrations"] = _parse_sample_concentrations_table(sc_cols, sc_rows)
+        entries = _parse_sample_concentrations_table(sc_cols, sc_rows)
+        info["sample_concentrations"] = entries
+        for e in entries:
+            if e.get("color"):
+                info["sample_colors"][e["sample"]] = e["color"]
+
+    for m_col in re.finditer(r"^\s*(?:[-*]\s+)?\[([^\]]+)\]\s*-\s*\[Color:\s*([^\]]+)\]\s*$", text, re.IGNORECASE | re.MULTILINE):
+        s_name = m_col.group(1).strip()
+        hex_col = _normalize_hex_color(m_col.group(2), f"sample '{s_name}'")
+        if s_name and hex_col:
+            info["sample_colors"][s_name] = hex_col
 
     return info
 
 
+def _normalize_hex_color(raw: str, context: str) -> Optional[str]:
+    """Validate and normalize #RGB or #RRGGBB hex codes, ignoring empty cells and <placeholder> tokens."""
+    val = (raw or "").strip()
+    if not val or (val.startswith("<") and val.endswith(">")):
+        return None
+    m = re.fullmatch(r"#?([0-9a-fA-F]{3}|[0-9a-fA-F]{6})", val)
+    if not m:
+        raise InputError(f"Invalid hex color {raw!r} for {context}; expected #RRGGBB or #RGB.")
+    hx = m.group(1).upper()
+    if len(hx) == 3:
+        hx = "".join(ch * 2 for ch in hx)
+    return f"#{hx}"
+
+
 def _parse_sample_concentrations_table(cols: List[str], rows: List[List[str]]) -> List[Dict]:
-    """Parse '## Sample Concentrations' table into structured concentration/Curve_ID records."""
+    """Parse '## Sample Concentrations' table into structured concentration/Curve_ID/color records."""
     norm = [c.strip().lower() for c in cols]
     if "sample" not in norm:
         raise InputError("'## Sample Concentrations' table must include a 'Sample' column.")
     s_idx = norm.index("sample")
     t_idx = norm.index("target") if "target" in norm else None
     c_idx = next((i for i, h in enumerate(norm) if h in ("curve_id", "curve id")), None)
+    col_idx = next((i for i, h in enumerate(norm) if h in ("color", "colour")), None)
     conc_idx = None
     conc_unit: Optional[str] = None
     for i, h in enumerate(cols):
@@ -251,6 +277,11 @@ def _parse_sample_concentrations_table(cols: List[str], rows: List[List[str]]) -
             continue
         target = r[t_idx].strip() or None if (t_idx is not None and t_idx < len(r)) else None
         curve_id = r[c_idx].strip() or None if (c_idx is not None and c_idx < len(r)) else None
+        color_hex = (
+            _normalize_hex_color(r[col_idx], f"sample '{sample}' in '## Sample Concentrations'")
+            if (col_idx is not None and col_idx < len(r))
+            else None
+        )
         conc_val: Optional[float] = None
         if conc_idx is not None and conc_idx < len(r) and r[conc_idx].strip():
             raw_c = r[conc_idx].strip()
@@ -260,7 +291,7 @@ def _parse_sample_concentrations_table(cols: List[str], rows: List[List[str]]) -
                 raise InputError(f"Invalid concentration {raw_c!r} for sample '{sample}' in '## Sample Concentrations'.") from exc
             if conc_val <= 0:
                 raise InputError(f"Concentration for sample '{sample}' in '## Sample Concentrations' must be > 0 (got {conc_val}).")
-        if conc_val is None and curve_id is None:
+        if conc_val is None and curve_id is None and color_hex is None and col_idx is None:
             raise InputError(f"Row for sample '{sample}' in '## Sample Concentrations' must specify Concentration or Curve_ID.")
         entries.append({
             "sample": sample,
@@ -268,6 +299,7 @@ def _parse_sample_concentrations_table(cols: List[str], rows: List[List[str]]) -
             "concentration": conc_val,
             "unit": conc_unit if conc_val is not None else None,
             "curve_id": curve_id,
+            "color": color_hex,
         })
     return entries
 
