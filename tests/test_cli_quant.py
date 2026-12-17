@@ -356,6 +356,11 @@ def test_pptx_classic_layout_for_max_optimization_15_replicates(tmp_path):
         png_dir, svg_dir, pptx_dir, quant_active=False,
     )
     prs = Presentation(str(out))
+    sum_slide = [s for s in prs.slides if any(sh.has_text_frame and "Summary of qPCR Results" in sh.text for sh in s.shapes)][0]
+    sum_tbl = [sh.table for sh in sum_slide.shapes if sh.has_table][0]
+    assert [sum_tbl.cell(0, j).text for j in range(len(sum_tbl.columns))] == [
+        "Oligo", "Temp", "Template", "Amp %", "Cq (Mean ± SD)", "Melt Curve Analysis"
+    ]
     target_slides = [s for s in prs.slides if any(sh.has_text_frame and "TargetX - 60.0 °C" in sh.text for sh in s.shapes)]
     assert len(target_slides) == 1
     tbl = [sh.table for sh in target_slides[0].shapes if sh.has_table][0]
@@ -391,6 +396,13 @@ def test_pptx_quant_30well_split_layout_concise_overview_and_per_sample_slides(t
         png_dir, svg_dir, pptx_dir, quant_active=True,
     )
     prs = Presentation(str(out))
+    sum_slide = [s for s in prs.slides if any(sh.has_text_frame and "Summary of qPCR Results" in sh.text for sh in s.shapes)][0]
+    sum_tbl = [sh.table for sh in sum_slide.shapes if sh.has_table][0]
+    assert [sum_tbl.cell(0, j).text for j in range(len(sum_tbl.columns))] == [
+        "Oligo", "Temp", "Template", "Concentration", "Amp %", "Cq (Mean ± SD)", "Melt Curve Analysis"
+    ]
+    assert sum_tbl.cell(1, 3).text == "1e+07 copies"
+    assert sum_tbl.cell(6, 3).text == "—"
     overview = [
         s for s in prs.slides
         if any(sh.has_text_frame and sh.text.strip() == "TargetX - 60.0 °C" for sh in s.shapes)

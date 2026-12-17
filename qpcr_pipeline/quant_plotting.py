@@ -253,7 +253,7 @@ def plot_lod_probit(
         ys = [r[1] for r in rates]
         color = SAMPLE_PALETTE[idx_row % len(SAMPLE_PALETTE)]
         ax.plot(xs, ys, marker="o", color=color, linewidth=2.0, label="Observed Detection %")
-        ax.axhline(95.0, color="#64748B", linestyle=":", linewidth=1.2, label="95% Hit Rate")
+        ax.axhline(95.0, color="#E11D48", linestyle="--", linewidth=1.5, label="95% Hit Rate")
 
         for col_name, lbl, lstyle, lcol in (
             ("LoD_EP17", "LoD (EP17)", "--", "#0F766E"),
