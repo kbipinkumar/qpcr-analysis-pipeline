@@ -112,8 +112,9 @@ def plot_standard_curves(
         )
         fig.tight_layout()
 
+        t_part = "na" if pd.isna(temp) else safe_filename_part(f"{float(temp):g}C")
         stem = (
-            f"Standard_Curve_{safe_filename_part(oligo)}_{safe_filename_part(cid)}"
+            f"Standard_Curve_{safe_filename_part(oligo)}_{t_part}_{safe_filename_part(cid)}"
             if multi_oligo
             else f"Standard_Curve_{safe_filename_part(cid)}"
         )
@@ -283,8 +284,9 @@ def plot_lod_probit(
         )
         fig.tight_layout()
 
+        t_part = "na" if pd.isna(temp) else safe_filename_part(f"{float(temp):g}C")
         stem = (
-            f"LoD_Probit_{safe_filename_part(oligo)}_{safe_filename_part(cid)}"
+            f"LoD_Probit_{safe_filename_part(oligo)}_{t_part}_{safe_filename_part(cid)}"
             if multi_oligo
             else f"LoD_Probit_{safe_filename_part(cid)}"
         )

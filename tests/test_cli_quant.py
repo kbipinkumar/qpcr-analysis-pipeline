@@ -321,6 +321,38 @@ def test_all_standard_two_levels_qualitative_fallback_schema_qc_and_stage_all(tm
     assert "Wide Cq spread" in md_text
 
 
+def test_multi_temp_same_oligo_and_curve_retains_distinct_plots_and_slide_rows(tmp_path):
+    from qpcr_pipeline.quant_plotting import plot_lod_probit, plot_standard_curves
+    from qpcr_pipeline.quant_sections import build_quant_slides
+
+    wells_df = pd.DataFrame([
+        {"Oligo_Combination": "T1", "Annealing_Temp_C": t, "Curve_ID": "Water", "Control_Role": "standard", "Template": f"S{i}", "Concentration": c, "Amplified": True, "Cq": 15.0 + i * 3.3}
+        for t in (60.0, 65.0)
+        for i, c in enumerate((1e5, 1e4, 1e3))
+    ])
+    curve_df = pd.DataFrame([
+        {"Oligo_Combination": "T1", "Annealing_Temp_C": t, "Curve_ID": "Water", "Conc_Unit": "copies", "Status": "OK", "Slope": -3.3, "Intercept": 35.0, "R_Squared": 0.999, "Efficiency_Pct": 100.9}
+        for t in (60.0, 65.0)
+    ])
+    lod_df = pd.DataFrame([
+        {"Oligo_Combination": "T1", "Annealing_Temp_C": 60.0, "Curve_ID": "Water", "Conc_Unit": "copies", "LoB": 0.0, "LoD_EP17": 100.0, "LoD_EP17_Method": "parametric", "LoD_Probit": np.nan, "Probit_Status": "SKIPPED", "LoQ": 100.0},
+        {"Oligo_Combination": "T1", "Annealing_Temp_C": 65.0, "Curve_ID": "Water", "Conc_Unit": "copies", "LoB": 0.0, "LoD_EP17": 500.0, "LoD_EP17_Method": "parametric", "LoD_Probit": np.nan, "Probit_Status": "SKIPPED", "LoQ": 500.0},
+    ])
+    png_dir, svg_dir = tmp_path / "png", tmp_path / "svg"
+    png_dir.mkdir(); svg_dir.mkdir()
+    sc_paths = plot_standard_curves(wells_df, curve_df, png_dir, svg_dir, "mt")
+    lod_paths = plot_lod_probit(wells_df, lod_df, png_dir, svg_dir, "mt")
+    assert len(sc_paths) == 2 and len({p.name for p in sc_paths}) == 2
+    assert len(lod_paths) == 2 and len({p.name for p in lod_paths}) == 2
+
+    prs = Presentation()
+    prs.slide_width, prs.slide_height = 12192000, 6858000
+    build_quant_slides(prs, prs.slide_layouts[6], 1, "18-12-2026", {}, "Tester", curve_df, lod_df, [])
+    tbl = [sh.table for sh in prs.slides[0].shapes if sh.has_table][0]
+    assert [tbl.cell(1, 1).text, tbl.cell(2, 1).text] == ["60 °C", "65 °C"]
+    assert tbl.cell(1, 8).text != tbl.cell(2, 8).text  # distinct LoD_EP17 per temp
+
+
 def _make_synthetic_pptx_inputs(templates_spec):
     import numpy as np
     import pandas as pd

@@ -143,15 +143,21 @@ def build_quant_slides(
     s = prs.slides.add_slide(layout)
     add_title(s, "Quantitative Standard Curve & LoB / LoD / LoQ", "CLSI EP17-A2 & Linear-Range OLS Summary")
 
+    def _tkey(val):
+        return None if pd.isna(val) else float(val)
+
     rows_data: List[List[str]] = []
     lod_lookup = {
-        (r["Oligo_Combination"], str(r["Curve_ID"])): r
+        (r["Oligo_Combination"], _tkey(r.get("Annealing_Temp_C")), str(r["Curve_ID"])): r
         for _, r in (lod_df.iterrows() if lod_df is not None else [])
     }
     for _, cr in (curve_df.iterrows() if curve_df is not None else []):
-        lr = lod_lookup.get((cr["Oligo_Combination"], str(cr["Curve_ID"])))
+        t_val = cr.get("Annealing_Temp_C")
+        lr = lod_lookup.get((cr["Oligo_Combination"], _tkey(t_val), str(cr["Curve_ID"])))
+        t_disp = "n/a" if pd.isna(t_val) else f"{float(t_val):g} °C"
         rows_data.append([
             str(cr["Oligo_Combination"]),
+            t_disp,
             str(cr["Curve_ID"]),
             str(cr["Conc_Unit"] or "n/a"),
             _fmt_num(cr["Slope"], ".2f"),
@@ -163,8 +169,8 @@ def build_quant_slides(
         ])
 
     if rows_data:
-        headers = ["Oligo", "Curve_ID", "Unit", "Slope", "Eff %", "R²", "LoB", "LoD (EP17)", "LoQ"]
-        widths = [Inches(1.8), Inches(1.4), Inches(1.1), Inches(0.95), Inches(0.95), Inches(0.95), Inches(1.2), Inches(1.4), Inches(1.4)]
+        headers = ["Oligo", "Temp", "Curve_ID", "Unit", "Slope", "Eff %", "R²", "LoB", "LoD (EP17)", "LoQ"]
+        widths = [Inches(1.65), Inches(0.75), Inches(1.25), Inches(0.95), Inches(0.85), Inches(0.85), Inches(0.85), Inches(1.15), Inches(1.35), Inches(1.35)]
         display_rows = rows_data[:12]
         tbl = s.shapes.add_table(len(display_rows) + 1, len(headers), Inches(0.55), Inches(1.25), sum(widths), Inches(0.42 * (len(display_rows) + 1))).table
         for j, w in enumerate(widths):
