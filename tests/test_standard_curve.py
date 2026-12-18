@@ -142,3 +142,28 @@ def test_rdml_target_scoped_quantities_and_dil_reciprocal(tmp_path):
     assert by_t["T_B"]["Concentration"] == pytest.approx(0.1)
     assert by_t["T_B"]["Conc_Unit"] == "dil"
     assert by_t["T_B"]["Conc_Source"] == "derived:rdml_dil_reciprocal"
+
+
+def test_cop_unit_equivalence_unknown_promotion_and_overflow_guards():
+    wells = [
+        _std_well("A1", "S1", conc=100.0, unit="cop", cq=20.0, role="unknown"),
+        _std_well("A2", "S2", conc=10.0, unit="cop", cq=20.001, role="unknown"),
+        _std_well("A3", "S3", conc=1.0, unit="cop", cq=20.002, role="unknown"),
+        _std_well("A4", "UNK_EXTREME", conc=np.nan, unit=None, cq=5.0, role="sample"),
+    ]
+    design_info = {
+        "sample_concentrations": [
+            {"sample": "S1", "target": None, "concentration": 100.0, "unit": "copies/µL", "curve_id": "C1"},
+            {"sample": "S2", "target": None, "concentration": 10.0, "unit": "copies/µL", "curve_id": "C1"},
+            {"sample": "S3", "target": None, "concentration": 1.0, "unit": "copies/µL", "curve_id": "C1"},
+        ]
+    }
+    merged = merge_concentrations(wells, design_info, [])
+    assert all(w["Control_Role"] == "standard" for w in merged[:3])
+
+    warns = []
+    curve_df, ann_df = fit_standard_curves(pd.DataFrame(merged), warnings_out=warns)
+    assert len(curve_df) == 1
+    assert np.isnan(curve_df.iloc[0]["Efficiency_Pct"])
+    assert np.isnan(ann_df.loc[ann_df["Template"] == "UNK_EXTREME", "Back_Calc_Conc"].iloc[0])
+    assert any("overflow" in w.lower() for w in warns)

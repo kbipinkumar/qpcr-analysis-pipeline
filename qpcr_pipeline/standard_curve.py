@@ -23,7 +23,10 @@ def _canon_unit(unit: Optional[str]) -> Optional[str]:
     s = " ".join(str(unit).strip().split())
     if not s:
         return None
-    return s.replace("µ", "u").replace("μ", "u").lower()
+    norm = s.replace("µ", "u").replace("μ", "u").lower()
+    if norm == "cop":
+        return "copies/ul"
+    return norm
 
 
 def _match_md_entry(well: Dict[str, Any], entries: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
@@ -79,6 +82,10 @@ def merge_concentrations(
                     )
                 if f_unit is None and md_unit is not None:
                     w["Conc_Unit"] = md_unit
+                if w.get("Control_Role") not in (ROLE_NTC, "positive"):
+                    w["Control_Role"] = ROLE_STANDARD
+                    w["Control_Role_Source"] = "design_doc"
+                    w["Control_Role_Basis"] = "md_sample_concentrations"
             else:
                 w["Concentration"] = float(md_conc)
                 w["Conc_Unit"] = md_unit
@@ -242,7 +249,19 @@ def fit_standard_curves(
                 ss_res = float(np.sum((y - y_pred) ** 2))
                 ss_tot = float(np.sum((y - np.mean(y)) ** 2))
                 r2 = 1.0 - (ss_res / ss_tot) if ss_tot > 0 else np.nan
-                eff = (10.0 ** (-1.0 / slope) - 1.0) * 100.0 if slope != 0 else np.nan
+                if slope != 0:
+                    try:
+                        eff_val = (10.0 ** (-1.0 / slope) - 1.0) * 100.0
+                        eff = eff_val if math.isfinite(eff_val) else np.nan
+                    except OverflowError:
+                        eff = np.nan
+                    if np.isnan(eff):
+                        msg = f"Efficiency overflow for curve ({oligo}, {temp}, {cid}) with slope={slope:.4g}; recording NaN."
+                        logger.warning(msg)
+                        if warnings_out is not None:
+                            warnings_out.append(msg)
+                else:
+                    eff = np.nan
 
                 fit_params[(oligo, t_key, cid)] = (slope, intercept, conc_unit)
                 rows.append({
@@ -262,8 +281,18 @@ def fit_standard_curves(
         if key in fit_params:
             slope, intercept, unit = fit_params[key]
             if slope != 0:
-                df.at[idx, "Back_Calc_Conc"] = float(10.0 ** ((float(row["Cq"]) - intercept) / slope))
-                df.at[idx, "Back_Calc_Unit"] = unit
+                try:
+                    bc_val = float(10.0 ** ((float(row["Cq"]) - intercept) / slope))
+                except OverflowError:
+                    bc_val = np.nan
+                if math.isfinite(bc_val):
+                    df.at[idx, "Back_Calc_Conc"] = bc_val
+                    df.at[idx, "Back_Calc_Unit"] = unit
+                else:
+                    msg = f"Back-calculation overflow for well {row.get('Well')} in curve {key}; recording NaN."
+                    logger.warning(msg)
+                    if warnings_out is not None:
+                        warnings_out.append(msg)
 
     cols = [
         "Oligo_Combination", "Annealing_Temp_C", "Curve_ID", "Conc_Unit", "Slope", "Intercept",
