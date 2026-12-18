@@ -97,3 +97,48 @@ def test_fit_standard_curves_excludes_omitted_and_partial_detection_levels():
     unk_row = ann_df[ann_df["Template"] == "UNK1"].iloc[0]
     assert unk_row["Back_Calc_Conc"] == pytest.approx(500.0, rel=1e-4)
     assert unk_row["Back_Calc_Unit"] == "copies/uL"
+
+
+def test_rdml_target_scoped_quantities_and_dil_reciprocal(tmp_path):
+    import zipfile
+    from qpcr_pipeline.rdml_parser import parse_rdml
+
+    rdml_xml = """<?xml version="1.0" encoding="UTF-8"?>
+<rdml xmlns="http://www.rdml.org" version="1.3">
+  <dateMade>2026-12-18T00:00:00Z</dateMade>
+  <sample id="S_MULTI">
+    <type>std</type>
+    <quantity><targetId id="T_A"/><value>100</value><unit>cop</unit></quantity>
+    <quantity><targetId id="T_B"/><value>10</value><unit>dil</unit></quantity>
+  </sample>
+  <target id="T_A"><dyeId id="SYBR"/></target>
+  <target id="T_B"><dyeId id="SYBR"/></target>
+  <thermalCyclingConditions id="TC1">
+    <lidTemperature>105</lidTemperature>
+    <step><nr>1</nr><temperature><temperature>60</temperature><duration>30</duration></temperature></step>
+  </thermalCyclingConditions>
+  <experiment id="E1">
+    <run id="R1">
+      <pcrFormat><rows>8</rows><columns>12</columns><rowLabel>ABC</rowLabel><columnLabel>123</columnLabel></pcrFormat>
+      <thermalCyclingConditionsId id="TC1"/>
+      <react id="1">
+        <sample id="S_MULTI"/>
+        <data><tar id="T_A"/><cq>20.0</cq><adp><cyc>1</cyc><fluor>100</fluor></adp><adp><cyc>2</cyc><fluor>500</fluor></adp></data>
+        <data><tar id="T_B"/><cq>23.32</cq><adp><cyc>1</cyc><fluor>100</fluor></adp><adp><cyc>2</cyc><fluor>500</fluor></adp></data>
+      </react>
+    </run>
+  </experiment>
+</rdml>"""
+    rdml_path = tmp_path / "18-12-2026 - RdmlQuant.rdml"
+    with zipfile.ZipFile(rdml_path, "w") as zf:
+        zf.writestr("rdml_data.xml", rdml_xml)
+
+    _meta, wells = parse_rdml(rdml_path)
+    by_t = {w["Oligo_Combination"]: w for w in wells}
+    assert by_t["T_A"]["Concentration"] == pytest.approx(100.0)
+    assert by_t["T_A"]["Conc_Unit"] == "cop"
+    assert by_t["T_A"]["Conc_Source"] == "file:rdml_sample_quantity"
+    assert by_t["T_B"]["Raw_Quantity"] == pytest.approx(10.0)
+    assert by_t["T_B"]["Concentration"] == pytest.approx(0.1)
+    assert by_t["T_B"]["Conc_Unit"] == "dil"
+    assert by_t["T_B"]["Conc_Source"] == "derived:rdml_dil_reciprocal"
