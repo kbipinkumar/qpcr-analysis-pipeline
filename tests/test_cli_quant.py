@@ -267,6 +267,7 @@ def test_plot_standard_curves_distinct_colors_per_standard_and_legend_below(tmp_
         ax = fig.axes[0]
         leg = ax.get_legend()
         captured["labels"] = [t.get_text() for t in leg.get_texts()]
+        captured["xlabel"] = ax.get_xlabel()
         captured["leg_y1"] = leg.get_window_extent().y1
         captured["ax_y0"] = ax.get_window_extent().y0
         captured["scatter_colors"] = [tuple(c.get_facecolor()[0]) for c in ax.collections]
@@ -277,8 +278,13 @@ def test_plot_standard_curves_distinct_colors_per_standard_and_legend_below(tmp_
 
     assert captured["labels"][:3] == ["STD1", "STD2", "STD3"]
     assert any(lbl.startswith("Slope=") for lbl in captured["labels"])
+    assert captured["xlabel"] == "log10(Concentration [copies])"
     assert len(set(captured["scatter_colors"])) == 3
     assert captured["leg_y1"] < captured["ax_y0"]
+
+    curve_df["Conc_Unit"] = None
+    quant_plotting.plot_standard_curves(wells_df, curve_df, tmp_path, tmp_path, "run", color_map=cmap)
+    assert captured["xlabel"] == "log10(Concentration)"
 
 
 def _make_synthetic_pptx_inputs(templates_spec):

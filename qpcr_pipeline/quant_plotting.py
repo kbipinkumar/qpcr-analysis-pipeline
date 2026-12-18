@@ -42,7 +42,7 @@ def plot_standard_curves(
         oligo = crow["Oligo_Combination"]
         temp = crow["Annealing_Temp_C"]
         cid = str(crow["Curve_ID"])
-        unit = crow["Conc_Unit"] or "conc"
+        unit = str(crow["Conc_Unit"] or "").strip()
 
         t_mask = active["Annealing_Temp_C"].isna() if pd.isna(temp) else (active["Annealing_Temp_C"] == temp)
         sub = active[
@@ -98,7 +98,7 @@ def plot_standard_curves(
 
         t_lbl = "n/a" if pd.isna(temp) else f"{temp:g} °C"
         ax.set_title(f"Standard Curve: {oligo} ({t_lbl}) — {cid}", fontsize=11, fontweight="bold")
-        ax.set_xlabel(f"log10(Concentration [{unit}])", fontsize=10)
+        ax.set_xlabel(f"log10(Concentration [{unit}])" if unit else "log10(Concentration)", fontsize=10)
         ax.set_ylabel("Cq", fontsize=10)
         ax.grid(True, linestyle="--", alpha=0.35)
         n_leg = len(ax.get_legend_handles_labels()[0])
@@ -266,7 +266,8 @@ def plot_lod_probit(
 
         t_lbl = "n/a" if pd.isna(temp) else f"{temp:g} °C"
         ax.set_title(f"Detection & Sensitivity Profile: {oligo} ({t_lbl}) — {cid}", fontsize=11, fontweight="bold")
-        ax.set_xlabel(f"log10(Concentration [{unit}])", fontsize=10)
+        u_str = str(lrow.get("Conc_Unit") or "").strip()
+        ax.set_xlabel(f"log10(Concentration [{u_str}])" if u_str else "log10(Concentration)", fontsize=10)
         ax.set_ylabel("Detection Rate (%)", fontsize=10)
         ax.set_ylim(-5, 108)
         ax.grid(True, linestyle="--", alpha=0.35)
