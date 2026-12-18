@@ -286,6 +286,10 @@ def test_plot_standard_curves_distinct_colors_per_standard_and_legend_below(tmp_
     quant_plotting.plot_standard_curves(wells_df, curve_df, tmp_path, tmp_path, "run", color_map=cmap)
     assert captured["xlabel"] == "log10(Concentration)"
 
+    curve_df["Conc_Unit"] = float("nan")
+    quant_plotting.plot_standard_curves(wells_df, curve_df, tmp_path, tmp_path, "run", color_map=cmap)
+    assert captured["xlabel"] == "log10(Concentration)"
+
 
 def _make_synthetic_pptx_inputs(templates_spec):
     import numpy as np
