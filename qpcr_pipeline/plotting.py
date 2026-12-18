@@ -252,6 +252,11 @@ def plot_cq_comparison(
     for r_idx in range(nrows):
         axes[r_idx, 0].set_ylabel("Mean Cq (cycles)", fontsize=10, fontweight="bold")
     handles, labels = axes_flat[0].get_legend_handles_labels()
+    if not oligos:
+        axes_flat[0].set_axis_off()
+        axes_flat[0].text(0.5, 0.5, "No summary rows available", ha="center", va="center", fontsize=11, transform=axes_flat[0].transAxes)
+        fig.tight_layout(rect=[0, 0.02, 1, 0.89])
+        return save_dual(fig, png_dir, svg_dir, base_name, "Cq_Comparison")
     ncol_leg = min(4, max(1, len(samples)))
     leg_rows = math.ceil(len(samples) / ncol_leg)
     bot_rect = min(0.28, 0.08 + 0.055 * leg_rows)

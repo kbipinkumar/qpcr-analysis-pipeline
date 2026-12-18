@@ -291,6 +291,36 @@ def test_plot_standard_curves_distinct_colors_per_standard_and_legend_below(tmp_
     assert captured["xlabel"] == "log10(Concentration)"
 
 
+def test_all_standard_two_levels_qualitative_fallback_schema_qc_and_stage_all(tmp_path, monkeypatch):
+    eds = tmp_path / "14-12-2026 - TwoLevelsOnly.eds"
+    wells = [
+        {"index": 0, "sampleName": "STD1", "targetAssignments": [{"targetName": "T1", "task": "STANDARD", "quantity": 1000.0}]},
+        {"index": 1, "sampleName": "STD1", "targetAssignments": [{"targetName": "T1", "task": "STANDARD", "quantity": 1000.0}]},
+        {"index": 2, "sampleName": "STD2", "targetAssignments": [{"targetName": "T1", "task": "STANDARD", "quantity": 100.0}]},
+    ]
+    cqs = {0: 20.0, 1: 23.0, 2: 24.0}
+    with zipfile.ZipFile(eds, "w") as zf:
+        zf.writestr("summary.json", json.dumps({"name": "TwoLevelsOnly", "blockType": "BLOCK_96W"}))
+        zf.writestr("setup/plate_setup.json", json.dumps({"blockType": "BLOCK_96W", "wells": wells}))
+        zf.writestr("primary/analysis_result.json", json.dumps({"wellResults": [
+            {"wellIndex": i, "reactionResults": [{"targetName": "T1", "task": "STANDARD", "amplificationResult": {"cq": cqs[i], "deltaRn": [0.1] * 10}, "meltResult": {"derivativeRnTemperatures": [70.0, 82.5, 90.0], "derivativeRn": [10.0, 100.0, 5.0]}}]}
+            for i in range(3)
+        ]}))
+        zf.writestr("primary/multicomponent_data.json", json.dumps({"wellData": []}))
+
+    monkeypatch.setattr(sys, "argv", ["qpcr-analyze", str(eds), "--stage", "all"])
+    cli.main()
+
+    out_dir = tmp_path / "14-12-2026 - TwoLevelsOnly_eds"
+    assert (out_dir / "png" / "14-12-2026 - TwoLevelsOnly - Cq_Comparison.png").exists()
+    assert (out_dir / "pptx" / "14-12-2026 - TwoLevelsOnly.pptx").exists()
+    assert (out_dir / "markdown" / "14-12-2026 - TwoLevelsOnly.md").exists()
+    prov = json.loads((out_dir / "provenance.json").read_text(encoding="utf-8"))
+    assert prov["status"] == "complete"
+    md_text = (out_dir / "markdown" / "14-12-2026 - TwoLevelsOnly.md").read_text(encoding="utf-8")
+    assert "Wide Cq spread" in md_text
+
+
 def _make_synthetic_pptx_inputs(templates_spec):
     import numpy as np
     import pandas as pd
