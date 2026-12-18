@@ -7,7 +7,7 @@ import pandas as pd
 from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 from pptx.util import Inches, Pt
 
-from qpcr_pipeline.control_roles import ROLE_NTC, ROLE_STANDARD
+from qpcr_pipeline.control_roles import NTC_LABEL, ROLE_NTC, ROLE_STANDARD
 from qpcr_pipeline.pptx_helpers import (
     RGB_ALT_ROW,
     RGB_DARK,
@@ -22,7 +22,7 @@ _ROLE_LABELS = {
     "positive": "Positive",
     "sample": "Sample",
     "unknown": "Unknown",
-    ROLE_NTC: "NTC",
+    ROLE_NTC: NTC_LABEL,
 }
 
 
