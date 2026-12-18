@@ -144,3 +144,39 @@ def test_probit_separation_and_non_positive_slope_guards(monkeypatch):
     res_sep = compute_lob_lod_loq(a_df, c_df, lod_method="probit").iloc[0]
     assert res_sep["Probit_Status"] == "SEPARATION_DETECTED"
     assert np.isnan(res_sep["LoD_Probit"])
+
+
+def test_probit_returns_separation_detected_for_empty_class_and_complete_sep(monkeypatch):
+    import sys
+    import types
+
+    def _fail_if_called(*_a, **_kw):
+        raise AssertionError("sm.Probit should not be called on separated/single-class inputs")
+
+    root_mod = types.ModuleType("statsmodels")
+    sm_mod = types.ModuleType("statsmodels.api")
+    tools_mod = types.ModuleType("statsmodels.tools")
+    sm_mod.add_constant = lambda x, has_constant="add": x
+    sm_mod.Probit = _fail_if_called
+    root_mod.api = sm_mod
+    exc_mod = types.ModuleType("statsmodels.tools.sm_exceptions")
+    exc_mod.PerfectSeparationError = type("PerfectSeparationError", (Exception,), {})
+    monkeypatch.setitem(sys.modules, "statsmodels", root_mod)
+    monkeypatch.setitem(sys.modules, "statsmodels.api", sm_mod)
+    monkeypatch.setitem(sys.modules, "statsmodels.tools", tools_mod)
+    monkeypatch.setitem(sys.modules, "statsmodels.tools.sm_exceptions", exc_mod)
+
+    from qpcr_pipeline.lod_loq import _compute_probit_lod
+    from qpcr_pipeline.thresholds import DEFAULT_THRESHOLDS
+
+    for levels in (
+        [(1e4, [True, True]), (1e3, [True, True]), (1e2, [True, True])],  # all detected
+        [(1e4, [False, False]), (1e3, [False, False]), (1e2, [False, False])],  # all non-detected
+        [(1e4, [True, True]), (1e3, [True, True]), (1e2, [False, False])],  # complete sep: max(nondet) < min(det)
+    ):
+        df = _make_plate_df(blank_concs=[None, None], std_levels=levels)
+        warns = []
+        val, status = _compute_probit_lod(df[df["Control_Role"] == "standard"], DEFAULT_THRESHOLDS, "g", warns)
+        assert status == "SEPARATION_DETECTED"
+        assert np.isnan(val)
+        assert any("separation" in w.lower() for w in warns)

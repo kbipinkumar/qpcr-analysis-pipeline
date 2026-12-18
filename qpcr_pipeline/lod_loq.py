@@ -114,13 +114,12 @@ def _compute_probit_lod(
 
     det_x = x[y == 1.0]
     nondet_x = x[y == 0.0]
-    if len(det_x) == 0 or len(nondet_x) == 0 or float(np.max(nondet_x)) <= float(np.min(det_x)):
-        if len(det_x) > 0 and len(nondet_x) > 0 and float(np.max(nondet_x)) < float(np.min(det_x)):
-            msg = f"Complete separation detected for Probit LoD in {group_label}; reporting LoD_Probit=NaN."
-            logger.warning(msg)
-            if warnings_out is not None:
-                warnings_out.append(msg)
-            return np.nan, "SEPARATION_DETECTED"
+    if len(det_x) == 0 or len(nondet_x) == 0 or float(np.max(nondet_x)) < float(np.min(det_x)):
+        msg = f"Complete separation or single-class data detected for Probit LoD in {group_label}; reporting LoD_Probit=NaN."
+        logger.warning(msg)
+        if warnings_out is not None:
+            warnings_out.append(msg)
+        return np.nan, "SEPARATION_DETECTED"
 
     exog = sm.add_constant(x, has_constant="add")
     try:
