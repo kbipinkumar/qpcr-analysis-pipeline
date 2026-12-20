@@ -593,3 +593,23 @@ def test_quant_sections_tex_sensitivity_includes_temp_column():
     assert "\\textbf{Oligo} & \\textbf{Temp} & \\textbf{Curve\\_ID}" in tex
     assert f"T1 & {tex_escape('60 °C')} & Water" in tex
     assert "T1 & n/a & Buffer" in tex
+
+
+def test_build_quant_slides_paginates_over_12_rows():
+    from qpcr_pipeline.quant_sections import build_quant_slides
+
+    curve_df = pd.DataFrame([
+        {"Oligo_Combination": f"T{i}", "Annealing_Temp_C": 60.0, "Curve_ID": "Water", "Conc_Unit": "copies", "Status": "OK", "Slope": -3.3, "Intercept": 35.0, "R_Squared": 0.999, "Efficiency_Pct": 100.9}
+        for i in range(14)
+    ])
+    lod_df = pd.DataFrame([
+        {"Oligo_Combination": f"T{i}", "Annealing_Temp_C": 60.0, "Curve_ID": "Water", "Conc_Unit": "copies", "LoB": 0.0, "LoD_EP17": 100.0, "LoD_EP17_Method": "parametric", "LoD_Probit": np.nan, "Probit_Status": "SKIPPED", "LoQ": 100.0}
+        for i in range(14)
+    ])
+    prs = Presentation()
+    prs.slide_width, prs.slide_height = 12192000, 6858000
+    next_num = build_quant_slides(prs, prs.slide_layouts[6], 5, "18-12-2026", {}, "Tester", curve_df, lod_df, [])
+    assert next_num == 7
+    assert len(prs.slides) == 2
+    assert len([sh.table for sh in prs.slides[0].shapes if sh.has_table][0].rows) == 13
+    assert len([sh.table for sh in prs.slides[1].shapes if sh.has_table][0].rows) == 3

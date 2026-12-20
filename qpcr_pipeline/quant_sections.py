@@ -142,9 +142,6 @@ def build_quant_slides(
     if (curve_df is None or curve_df.empty) and (lod_df is None or lod_df.empty):
         return slide_num
 
-    s = prs.slides.add_slide(layout)
-    add_title(s, "Quantitative Standard Curve & LoB / LoD / LoQ", "CLSI EP17-A2 & Linear-Range OLS Summary")
-
     def _tkey(val):
         return None if pd.isna(val) else float(val)
 
@@ -170,25 +167,34 @@ def build_quant_slides(
             _fmt_num(lr["LoQ"]) if lr is not None else "N/A",
         ])
 
-    if rows_data:
-        headers = ["Oligo", "Temp", "Curve_ID", "Unit", "Slope", "Eff %", "R²", "LoB", "LoD (EP17)", "LoQ"]
-        widths = [Inches(1.65), Inches(0.75), Inches(1.25), Inches(0.95), Inches(0.85), Inches(0.85), Inches(0.85), Inches(1.15), Inches(1.35), Inches(1.35)]
-        display_rows = rows_data[:12]
-        tbl = s.shapes.add_table(len(display_rows) + 1, len(headers), Inches(0.55), Inches(1.25), sum(widths), Inches(0.42 * (len(display_rows) + 1))).table
-        for j, w in enumerate(widths):
-            tbl.columns[j].width = w
-        for j, h in enumerate(headers):
-            c = tbl.cell(0, j); c.fill.solid(); c.fill.fore_color.rgb = RGB_HDR; c.vertical_anchor = MSO_ANCHOR.MIDDLE
-            p = c.text_frame.paragraphs[0]; p.text = h; p.font.bold = True; p.font.size = Pt(10); p.font.color.rgb = RGB_WHITE
-            p.alignment = PP_ALIGN.CENTER
-        for i, rvals in enumerate(display_rows, start=1):
-            for j, val in enumerate(rvals):
-                c = tbl.cell(i, j); c.fill.solid(); c.fill.fore_color.rgb = RGB_ALT_ROW if i % 2 == 0 else RGB_WHITE
-                c.vertical_anchor = MSO_ANCHOR.MIDDLE
-                p = c.text_frame.paragraphs[0]; p.text = val; p.font.size = Pt(9.5); p.font.color.rgb = RGB_DARK
+    chunk_size = 12
+    chunks = [rows_data[i:i + chunk_size] for i in range(0, len(rows_data), chunk_size)] if rows_data else [[]]
+    headers = ["Oligo", "Temp", "Curve_ID", "Unit", "Slope", "Eff %", "R²", "LoB", "LoD (EP17)", "LoQ"]
+    widths = [Inches(1.65), Inches(0.75), Inches(1.25), Inches(0.95), Inches(0.85), Inches(0.85), Inches(0.85), Inches(1.15), Inches(1.35), Inches(1.35)]
+    for c_idx, display_rows in enumerate(chunks):
+        s = prs.slides.add_slide(layout)
+        t_lbl = (
+            f"Quantitative Standard Curve & LoB / LoD / LoQ ({c_idx + 1}/{len(chunks)})"
+            if len(chunks) > 1
+            else "Quantitative Standard Curve & LoB / LoD / LoQ"
+        )
+        add_title(s, t_lbl, "CLSI EP17-A2 & Linear-Range OLS Summary")
+        if display_rows:
+            tbl = s.shapes.add_table(len(display_rows) + 1, len(headers), Inches(0.55), Inches(1.25), sum(widths), Inches(0.42 * (len(display_rows) + 1))).table
+            for j, w in enumerate(widths):
+                tbl.columns[j].width = w
+            for j, h in enumerate(headers):
+                c = tbl.cell(0, j); c.fill.solid(); c.fill.fore_color.rgb = RGB_HDR; c.vertical_anchor = MSO_ANCHOR.MIDDLE
+                p = c.text_frame.paragraphs[0]; p.text = h; p.font.bold = True; p.font.size = Pt(10); p.font.color.rgb = RGB_WHITE
                 p.alignment = PP_ALIGN.CENTER
-    add_footer(s, slide_num, run_date, meta, operator)
-    slide_num += 1
+            for i, rvals in enumerate(display_rows, start=1):
+                for j, val in enumerate(rvals):
+                    c = tbl.cell(i, j); c.fill.solid(); c.fill.fore_color.rgb = RGB_ALT_ROW if i % 2 == 0 else RGB_WHITE
+                    c.vertical_anchor = MSO_ANCHOR.MIDDLE
+                    p = c.text_frame.paragraphs[0]; p.text = val; p.font.size = Pt(9.5); p.font.color.rgb = RGB_DARK
+                    p.alignment = PP_ALIGN.CENTER
+        add_footer(s, slide_num, run_date, meta, operator)
+        slide_num += 1
 
     if quant_pngs:
         slide_num = build_figure_slides(
