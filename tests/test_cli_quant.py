@@ -568,3 +568,14 @@ def test_quant_plotting_disambiguates_colliding_curve_ids(tmp_path):
     sc_suffixes = {p.stem.split("Standard_Curve_", 1)[1] for p in sc}
     ld_suffixes = {p.stem.split("LoD_Probit_", 1)[1] for p in ld}
     assert sc_suffixes == ld_suffixes
+
+
+def test_quant_sections_md_image_links_encode_spaces():
+    from pathlib import Path
+    from qpcr_pipeline.quant_sections import format_quant_md
+
+    curve_df = pd.DataFrame([
+        {"Oligo_Combination": "T1", "Annealing_Temp_C": 60.0, "Curve_ID": "Water", "Conc_Unit": "copies", "Status": "OK", "Slope": -3.3, "Intercept": 35.0, "R_Squared": 0.999, "Efficiency_Pct": 100.9, "N_Levels": 3, "N_Wells_Fit": 3}
+    ])
+    lines = format_quant_md(curve_df, pd.DataFrame(), [Path("14-12-2026 - Run Name - Standard_Curve_Water.png")])
+    assert "![14-12-2026 - Run Name - Standard_Curve_Water](../png/14-12-2026%20-%20Run%20Name%20-%20Standard_Curve_Water.png)" in lines

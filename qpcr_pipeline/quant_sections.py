@@ -69,7 +69,8 @@ def format_quant_md(
         lines.append("")
 
     for p in quant_pngs:
-        lines.append(f"![{p.stem}](../png/{p.name})")
+        enc_name = p.name.replace(" ", "%20")
+        lines.append(f"![{p.stem}](../png/{enc_name})")
         lines.append("")
     return lines
 
