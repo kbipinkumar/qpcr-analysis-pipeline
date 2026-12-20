@@ -312,6 +312,11 @@ def _parse_eds_v2(
                 q_raw = ta.get("quantity")
                 if isinstance(q_raw, (int, float)) and not isinstance(q_raw, bool) and np.isfinite(q_raw) and q_raw > 0:
                     setup_qty_by_key[(w_idx, t_name_key)] = float(q_raw)
+                elif q_raw is not None and str(q_raw).strip() != "":
+                    s_name = str(w.get("sampleName") or "").strip() or f"well_index={w_idx}"
+                    msg = f"Invalid or non-positive quantity {q_raw!r} in plate_setup.json for sample '{s_name}' (target '{t_name_key}'); treating as missing."
+                    logger.warning(msg)
+                    warnings.append(msg)
     sample_type_by_name: Dict[str, Optional[str]] = {}
     dup_sample_names: Set[str] = set()
     for s in plate.get("samples", []):

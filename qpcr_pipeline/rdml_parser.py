@@ -233,17 +233,24 @@ def parse_rdml(
             q_val_str = txt(q_el, "value")
             if not q_val_str:
                 continue
-            try:
-                q_val = float(q_val_str)
-            except ValueError:
-                continue
-            if not (np.isfinite(q_val) and q_val > 0):
-                continue
             tid_el = q_el.find(f"{ns}targetId")
             if tid_el is not None:
                 q_tid = (tid_el.attrib.get("id") or tid_el.text or "").strip() or None
             else:
                 q_tid = (q_el.attrib.get("targetId") or "").strip() or None
+            t_lbl = f"target '{q_tid}'" if q_tid else "all targets"
+            try:
+                q_val = float(q_val_str)
+            except ValueError:
+                msg = f"Invalid RDML quantity {q_val_str!r} for sample '{sid}' ({t_lbl}); treating as missing."
+                logger.warning(msg)
+                rdml_warnings.append(msg)
+                continue
+            if not (np.isfinite(q_val) and q_val > 0):
+                msg = f"Non-finite or non-positive RDML quantity {q_val_str!r} for sample '{sid}' ({t_lbl}); treating as missing."
+                logger.warning(msg)
+                rdml_warnings.append(msg)
+                continue
             sample_quantities[(sid, q_tid)] = (q_val, txt(q_el, "unit") or None)
     unmapped_sample_types: Set[str] = set()
 

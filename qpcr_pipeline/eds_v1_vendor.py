@@ -75,14 +75,22 @@ def _parse_v1_analysis_txt(text: str, warnings: Optional[List[str]] = None) -> L
             cq = _parse_float(parts[ct_col] if (ct_col is not None and len(parts) > ct_col) else "")
             if not np.isnan(cq) and cq <= 0:
                 cq = np.nan
-            qty = _parse_float(parts[qty_col] if (qty_col is not None and len(parts) > qty_col) else "")
+            raw_qty_str = parts[qty_col].strip() if (qty_col is not None and len(parts) > qty_col) else ""
+            qty = _parse_float(raw_qty_str)
             if not np.isnan(qty) and qty <= 0:
                 qty = np.nan
+            sample_name = (parts[1].strip() if len(parts) > 1 else "") or "Unknown"
+            target_name = (parts[2].strip() if len(parts) > 2 else "") or "Target"
+            if raw_qty_str and raw_qty_str.lower() not in ("n/a", "na", "-", "undetermined", "none") and np.isnan(qty):
+                msg = f"Invalid or non-positive Qty {raw_qty_str!r} in analysis_result.txt for sample '{sample_name}' (target '{target_name}'); treating as missing."
+                logger.warning(msg)
+                if warnings is not None:
+                    warnings.append(msg)
             raw_task = parts[task_col].strip() if (task_col is not None and len(parts) > task_col) else ""
             cur = {
                 "well_idx": int(head),
-                "sample": (parts[1].strip() if len(parts) > 1 else "") or "Unknown",
-                "target": (parts[2].strip() if len(parts) > 2 else "") or "Target",
+                "sample": sample_name,
+                "target": target_name,
                 "task": raw_task or None,
                 "qty": qty,
                 "has_ct": ct_col is not None,
