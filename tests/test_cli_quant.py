@@ -456,6 +456,7 @@ def test_pptx_quant_30well_split_layout_concise_overview_and_per_sample_slides(t
         ("Blank2", "ntc", 6, None, None),
     ]
     wells_df, wells_raw, summary_df = _make_synthetic_pptx_inputs(spec)
+    wells_df.loc[(wells_df["Template"] == "Cal2") & (wells_df["Column"] == 4), "Conc_Unit"] = "ng"
     cmap = get_sample_color_map([t[0] for t in spec], ntc_samples=["Blank1", "Blank2"])
     png_dir, svg_dir, pptx_dir = tmp_path / "png", tmp_path / "svg", tmp_path / "pptx"
     png_dir.mkdir(); svg_dir.mkdir(); pptx_dir.mkdir()
@@ -474,6 +475,7 @@ def test_pptx_quant_30well_split_layout_concise_overview_and_per_sample_slides(t
         "Oligo", "Temp", "Template", "Concentration", "Amp %", "Cq (Mean ± SD)", "Melt Curve Analysis"
     ]
     assert sum_tbl.cell(1, 3).text == "1e+07 copies"
+    assert sum_tbl.cell(2, 3).text == "Mixed"
     assert sum_tbl.cell(6, 3).text == "—"
     overview = [
         s for s in prs.slides
@@ -492,6 +494,8 @@ def test_pptx_quant_30well_split_layout_concise_overview_and_per_sample_slides(t
 
     detail_slides = [s for s in prs.slides if any(sh.has_text_frame and "TargetX - 60.0 °C — " in sh.text for sh in s.shapes)]
     assert len(detail_slides) == 8
+    detail_text = next(sh.text for sh in detail_slides[1].shapes if sh.has_text_frame and "— Cal2" in sh.text)
+    assert detail_text.splitlines()[-1] == "Standard | 3 replicates"
     # First 5 are standards (3 reps each -> 4 rows), last 2 are NTCs (6 reps each -> 7 rows)
     assert len([sh.table for sh in detail_slides[0].shapes if sh.has_table][0].rows) == 4
     assert len([sh.table for sh in detail_slides[-1].shapes if sh.has_table][0].rows) == 7
@@ -657,7 +661,7 @@ def test_build_conc_lookup_flags_mixed_values_and_units():
         {"Oligo_Combination": "T1", "Annealing_Temp_C": 60.0, "Template": "Same", "Concentration": 999.0, "Conc_Unit": "copies", "Vendor_Omitted": True},
         {"Oligo_Combination": "T1", "Annealing_Temp_C": 60.0, "Template": "OmittedOnly", "Concentration": 50.0, "Conc_Unit": "copies", "Vendor_Omitted": True},
         {"Oligo_Combination": "T1", "Annealing_Temp_C": 60.0, "Template": "DiffVal", "Concentration": 100.0, "Conc_Unit": "copies", "Vendor_Omitted": False},
-        {"Oligo_Combination": "T1", "Annealing_Temp_C": 60.0, "Template": "DiffVal", "Concentration": 10.0, "Conc_Unit": "copies", "Vendor_Omitted": False},
+        {"Oligo_Combination": "T1", "Annealing_Temp_C": 60.0, "Template": "DiffVal", "Concentration": 100.1, "Conc_Unit": "copies", "Vendor_Omitted": False},
         {"Oligo_Combination": "T1", "Annealing_Temp_C": 60.0, "Template": "DiffUnit", "Concentration": 100.0, "Conc_Unit": "copies", "Vendor_Omitted": False},
         {"Oligo_Combination": "T1", "Annealing_Temp_C": 60.0, "Template": "DiffUnit", "Concentration": 100.0, "Conc_Unit": "ng", "Vendor_Omitted": False},
     ])

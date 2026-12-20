@@ -222,10 +222,17 @@ def _build_conc_lookup(wells_df: Optional[pd.DataFrame]) -> Dict:
         t_key = None if pd.isna(t_val) else float(t_val)
         key = (r["Oligo_Combination"], t_key, r["Template"])
         unit = r.get("Conc_Unit")
-        u_str = str(unit).strip() if unit is not None and not pd.isna(unit) and str(unit).strip() else ""
-        disp = f"{float(conc):.3g} {u_str}" if u_str else f"{float(conc):.3g}"
-        seen.setdefault(key, set()).add(disp)
-    return {k: (next(iter(vals)) if len(vals) == 1 else "Mixed") for k, vals in seen.items()}
+        seen.setdefault(key, set()).add((conc, None if pd.isna(unit) else unit))
+
+    lookup = {}
+    for key, pairs in seen.items():
+        if len(pairs) == 1:
+            conc, unit = next(iter(pairs))
+            u_str = str(unit).strip() if unit is not None else ""
+            lookup[key] = f"{float(conc):.3g} {u_str}" if u_str else f"{float(conc):.3g}"
+        else:
+            lookup[key] = "Mixed"
+    return lookup
 
 
 def build_summary_slides(

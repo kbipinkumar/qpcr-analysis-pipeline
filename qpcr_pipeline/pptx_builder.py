@@ -227,7 +227,7 @@ def build_pptx(
                 conc_vals = sub_tmpl["Concentration"].dropna().unique() if "Concentration" in sub_tmpl.columns else []
                 unit_vals = sub_tmpl["Conc_Unit"].dropna().unique() if "Conc_Unit" in sub_tmpl.columns else []
                 role_txt = (role_map.get(tmpl) or "sample").capitalize()
-                if len(conc_vals) == 1:
+                if len(conc_vals) == 1 and len(unit_vals) <= 1:
                     u_str = f" {unit_vals[0]}" if len(unit_vals) and str(unit_vals[0]).strip() else ""
                     sub_txt = f"{role_txt} | Concentration: {float(conc_vals[0]):g}{u_str}"
                 else:
