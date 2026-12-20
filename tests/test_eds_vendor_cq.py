@@ -218,3 +218,17 @@ def test_eds_v2_and_v1_extract_standard_concentrations(tmp_path):
     assert w1[0]["Concentration"] == pytest.approx(1000.0)
     assert w1[0]["Conc_Source"] == "file:eds_v1_analysis_txt"
     assert w1[0]["Control_Role"] == "standard"
+    with pytest.raises(InputError, match="no usable Ct table"):
+        parse_eds(eds_v1, cq_source="vendor")
+
+    # Present Ct column containing Undetermined stays valid for vendor mode
+    eds_v1_undet = tmp_path / "14-12-2026 - V1Undet.eds"
+    ana_undet = "Well\tSample Name\tDetector Name\tTask\tCt\tQty\n0\tSTD1\tT1\tSTANDARD\tUndetermined\t1000.0\n"
+    with zipfile.ZipFile(eds_v1_undet, "w") as zf:
+        zf.writestr("apldbio/sds/experiment.xml", exp_xml)
+        zf.writestr("apldbio/sds/plate_setup.xml", plate_xml)
+        zf.writestr("apldbio/sds/analysis_result.txt", ana_undet)
+    _, wu = parse_eds(eds_v1_undet, cq_source="vendor")
+    assert wu[0]["Cq_Source"] == "vendor"
+    assert np.isnan(wu[0]["Cq"])
+    assert wu[0]["Concentration"] == pytest.approx(1000.0)

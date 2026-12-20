@@ -85,6 +85,7 @@ def _parse_v1_analysis_txt(text: str, warnings: Optional[List[str]] = None) -> L
                 "target": (parts[2].strip() if len(parts) > 2 else "") or "Target",
                 "task": raw_task or None,
                 "qty": qty,
+                "has_ct": ct_col is not None,
                 "cq": cq, "rn": [], "drn": [],
             }
             records.append(cur)
@@ -174,7 +175,8 @@ def _parse_v1_txt_wells(
         zf.read("apldbio/sds/analysis_result.txt").decode("utf-8", errors="replace"),
         warnings=warnings,
     )
-    if not records and cq_source == "vendor":
+    has_ct_table = any(rec.get("has_ct", True) for rec in records)
+    if (not records or not has_ct_table) and cq_source == "vendor":
         raise InputError(f"cq_source='vendor' requested for {eds_path.name} but analysis_result.txt has no usable Ct table")
     melt_map: Dict[Tuple[int, str], Dict] = {}
     if "apldbio/sds/meltcuve_result.txt" in names:

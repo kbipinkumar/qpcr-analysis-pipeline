@@ -124,7 +124,8 @@ def _parse_eds_v1_mc(
     if has_vendor_file:
         txt = zf.read("apldbio/sds/analysis_result.txt").decode("utf-8", errors="replace")
         for rec in _parse_v1_analysis_txt(txt, warnings=warnings):
-            vendor_by_key[(rec["well_idx"], rec["target"])] = rec["cq"]
+            if rec.get("has_ct", True):
+                vendor_by_key[(rec["well_idx"], rec["target"])] = rec["cq"]
             vendor_task_by_key[(rec["well_idx"], rec["target"])] = rec.get("task")
             raw_qty = rec.get("qty")
             if raw_qty is not None and not np.isnan(raw_qty):
