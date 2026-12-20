@@ -227,3 +227,33 @@ def test_failed_blank_conversion_reports_nan_lob_and_keeps_amp_count():
     assert res["Blank_Amp_Count"] == 2
     assert np.isnan(res["LoB"])
     assert any("LoB unavailable" in w for w in warns)
+
+
+def test_shared_blank_does_not_reuse_other_curve_back_calc_conc():
+    slope = -1.0 / np.log10(2.0)
+    # Two curves: 'default' (intercept 40) and 'Water' (intercept 43.3219 -> 10x higher conc at same Cq)
+    df_def = _make_plate_df(
+        blank_concs=[None, None],
+        std_levels=[(1e4, [True, True]), (1e3, [True, True]), (1e2, [True, True])],
+    )
+    df_def["Curve_ID"] = "default"
+    df_def.loc[df_def["Control_Role"] == "ntc", "Amplified"] = True
+    df_def.loc[df_def["Control_Role"] == "ntc", "Cq"] = [40.0 + slope * np.log10(5.0), 40.0 + slope * np.log10(8.0)]
+
+    df_wat = _make_plate_df(
+        blank_concs=[],
+        std_levels=[(1e4, [True, True]), (1e3, [True, True]), (1e2, [True, True])],
+    )
+    df_wat["Curve_ID"] = "Water"
+    df_wat["Cq"] = df_wat["Cq"] + (1.0 / np.log10(2.0))  # shifted +1 log10 decade -> 10x conc at same Cq
+    df_wat["Well"] = ["W" + w for w in df_wat["Well"]]
+
+    df = pd.concat([df_def, df_wat], ignore_index=True)
+    c_df, a_df = fit_standard_curves(df)
+    assert (a_df.loc[a_df["Control_Role"] == "ntc", "Back_Calc_Curve_ID"] == "default").all()
+
+    res = compute_lob_lod_loq(a_df, c_df, lod_method="ep17")
+    lob_def = float(res.loc[res["Curve_ID"] == "default", "LoB"].iloc[0])
+    lob_wat = float(res.loc[res["Curve_ID"] == "Water", "LoB"].iloc[0])
+    # Water curve must recalculate shared NTCs rather than reusing 'default' Back_Calc_Conc
+    assert lob_wat == pytest.approx(lob_def * 10.0, rel=1e-2)

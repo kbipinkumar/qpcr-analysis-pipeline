@@ -185,6 +185,7 @@ def fit_standard_curves(
         df["Curve_ID"] = df["Curve_ID"].fillna("default")
     df["Back_Calc_Conc"] = np.nan
     df["Back_Calc_Unit"] = None
+    df["Back_Calc_Curve_ID"] = None
 
     omitted = df["Vendor_Omitted"].fillna(False).astype(bool) if "Vendor_Omitted" in df.columns else pd.Series(False, index=df.index)
     std_mask = (
@@ -293,6 +294,7 @@ def fit_standard_curves(
                 if math.isfinite(bc_val):
                     df.at[idx, "Back_Calc_Conc"] = bc_val
                     df.at[idx, "Back_Calc_Unit"] = unit
+                    df.at[idx, "Back_Calc_Curve_ID"] = key[2]
                 else:
                     msg = f"Back-calculation overflow for well {row.get('Well')} in curve {key}; recording NaN."
                     logger.warning(msg)

@@ -231,7 +231,13 @@ def compute_lob_lod_loq(
                 blank_vals.append(0.0)
                 continue
             bc_raw = brow.get("Back_Calc_Conc")
-            if pd.notna(bc_raw) and float(bc_raw) > 0:
+            bc_curve = brow.get("Back_Calc_Curve_ID")
+            bc_matches_curve = (
+                str(bc_curve) == str(cid)
+                if pd.notna(bc_curve)
+                else ("Back_Calc_Curve_ID" not in blanks_df.columns and str(brow.get("Curve_ID")) == str(cid))
+            )
+            if bc_matches_curve and pd.notna(bc_raw) and float(bc_raw) > 0:
                 blank_vals.append(float(bc_raw))
                 k_amp += 1
                 continue
