@@ -124,7 +124,7 @@ def _parse_eds_v1_mc(
     if has_vendor_file:
         txt = zf.read("apldbio/sds/analysis_result.txt").decode("utf-8", errors="replace")
         for rec in _parse_v1_analysis_txt(txt, warnings=warnings):
-            if rec.get("has_ct", True):
+            if rec["has_ct"]:
                 vendor_by_key[(rec["well_idx"], rec["target"])] = rec["cq"]
             vendor_task_by_key[(rec["well_idx"], rec["target"])] = rec.get("task")
             raw_qty = rec.get("qty")

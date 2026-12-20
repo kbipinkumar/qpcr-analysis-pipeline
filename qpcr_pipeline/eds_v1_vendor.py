@@ -183,7 +183,7 @@ def _parse_v1_txt_wells(
         zf.read("apldbio/sds/analysis_result.txt").decode("utf-8", errors="replace"),
         warnings=warnings,
     )
-    has_ct_table = any(rec.get("has_ct", True) for rec in records)
+    has_ct_table = any(rec["has_ct"] for rec in records)
     if (not records or not has_ct_table) and cq_source == "vendor":
         raise InputError(f"cq_source='vendor' requested for {eds_path.name} but analysis_result.txt has no usable Ct table")
     melt_map: Dict[Tuple[int, str], Dict] = {}
