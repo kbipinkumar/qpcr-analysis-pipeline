@@ -205,10 +205,16 @@ def _build_conc_lookup(wells_df: Optional[pd.DataFrame]) -> Dict:
     """Map (Oligo_Combination, temp_key, Template) -> formatted concentration string or 'Mixed'."""
     if wells_df is None or wells_df.empty or "Concentration" not in wells_df.columns:
         return {}
-    if not wells_df["Concentration"].notna().any():
+    omitted = (
+        wells_df["Vendor_Omitted"].fillna(False).astype(bool)
+        if "Vendor_Omitted" in wells_df.columns
+        else pd.Series(False, index=wells_df.index)
+    )
+    active = wells_df.loc[~omitted]
+    if active.empty or not active["Concentration"].notna().any():
         return {}
     seen: Dict = {}
-    for _, r in wells_df.iterrows():
+    for _, r in active.iterrows():
         conc = r.get("Concentration")
         if pd.isna(conc):
             continue

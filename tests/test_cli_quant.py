@@ -652,15 +652,18 @@ def test_build_conc_lookup_flags_mixed_values_and_units():
     from qpcr_pipeline.pptx_helpers import _build_conc_lookup
 
     df = pd.DataFrame([
-        {"Oligo_Combination": "T1", "Annealing_Temp_C": 60.0, "Template": "Same", "Concentration": 100.0, "Conc_Unit": "copies"},
-        {"Oligo_Combination": "T1", "Annealing_Temp_C": 60.0, "Template": "Same", "Concentration": 100.0, "Conc_Unit": "copies"},
-        {"Oligo_Combination": "T1", "Annealing_Temp_C": 60.0, "Template": "DiffVal", "Concentration": 100.0, "Conc_Unit": "copies"},
-        {"Oligo_Combination": "T1", "Annealing_Temp_C": 60.0, "Template": "DiffVal", "Concentration": 10.0, "Conc_Unit": "copies"},
-        {"Oligo_Combination": "T1", "Annealing_Temp_C": 60.0, "Template": "DiffUnit", "Concentration": 100.0, "Conc_Unit": "copies"},
-        {"Oligo_Combination": "T1", "Annealing_Temp_C": 60.0, "Template": "DiffUnit", "Concentration": 100.0, "Conc_Unit": "ng"},
+        {"Oligo_Combination": "T1", "Annealing_Temp_C": 60.0, "Template": "Same", "Concentration": 100.0, "Conc_Unit": "copies", "Vendor_Omitted": False},
+        {"Oligo_Combination": "T1", "Annealing_Temp_C": 60.0, "Template": "Same", "Concentration": 100.0, "Conc_Unit": "copies", "Vendor_Omitted": None},
+        {"Oligo_Combination": "T1", "Annealing_Temp_C": 60.0, "Template": "Same", "Concentration": 999.0, "Conc_Unit": "copies", "Vendor_Omitted": True},
+        {"Oligo_Combination": "T1", "Annealing_Temp_C": 60.0, "Template": "OmittedOnly", "Concentration": 50.0, "Conc_Unit": "copies", "Vendor_Omitted": True},
+        {"Oligo_Combination": "T1", "Annealing_Temp_C": 60.0, "Template": "DiffVal", "Concentration": 100.0, "Conc_Unit": "copies", "Vendor_Omitted": False},
+        {"Oligo_Combination": "T1", "Annealing_Temp_C": 60.0, "Template": "DiffVal", "Concentration": 10.0, "Conc_Unit": "copies", "Vendor_Omitted": False},
+        {"Oligo_Combination": "T1", "Annealing_Temp_C": 60.0, "Template": "DiffUnit", "Concentration": 100.0, "Conc_Unit": "copies", "Vendor_Omitted": False},
+        {"Oligo_Combination": "T1", "Annealing_Temp_C": 60.0, "Template": "DiffUnit", "Concentration": 100.0, "Conc_Unit": "ng", "Vendor_Omitted": False},
     ])
     lk = _build_conc_lookup(df)
     assert lk[("T1", 60.0, "Same")] == "100 copies"
+    assert ("T1", 60.0, "OmittedOnly") not in lk
     assert lk[("T1", 60.0, "DiffVal")] == "Mixed"
     assert lk[("T1", 60.0, "DiffUnit")] == "Mixed"
 
