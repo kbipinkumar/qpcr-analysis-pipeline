@@ -500,10 +500,10 @@ def test_pptx_quant_30well_split_layout_concise_overview_and_per_sample_slides(t
 def test_ntc_color_generation_handles_many_distinct_names_without_hanging():
     from qpcr_pipeline.plotting import get_sample_color_map
 
-    ntcs = [f"NTC_{i}" for i in range(96)]
+    ntcs = [f"NTC_{i}" for i in range(384)]
     cmap = get_sample_color_map(ntcs, ntc_samples=ntcs)
-    assert len(cmap) == 96
-    assert len(set(cmap.values())) == 96
+    assert len(cmap) == 384
+    assert len(set(cmap.values())) == 384
 
 
 def test_plot_single_panel_distinguishes_colliding_sample_tags(tmp_path):

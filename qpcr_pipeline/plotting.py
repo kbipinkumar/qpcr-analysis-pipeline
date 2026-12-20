@@ -43,9 +43,10 @@ def _next_distinct_color(palette: List[str], used: Set[str], seed_idx: int, *, r
     for step in range(max_attempts):
         idx = seed_idx + step
         if red_only:
-            hue = (338.0 + ((idx * 13.7508) % 40.0)) % 360.0
-            sat = 0.60 + 0.12 * (idx % 4)
-            val = 0.52 + 0.12 * ((idx // 4) % 4)
+            # 24 x 5 x 5 non-colliding red/crimson HSV grid (600 distinct hexes >= 384-well plate)
+            hue = (338.0 + ((idx % 24) * (40.0 / 24.0))) % 360.0
+            sat = 0.56 + 0.11 * ((idx // 24) % 5)
+            val = 0.44 + 0.14 * ((idx // 120) % 5)
         else:
             # Golden-angle step mapped strictly outside red band [338..360, 0..22]
             hue = 25.0 + ((idx * 137.508) % 310.0)
