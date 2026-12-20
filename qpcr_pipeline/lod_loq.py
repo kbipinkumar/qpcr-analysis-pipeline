@@ -38,8 +38,17 @@ def _compute_lob(
     if n_b == 0:
         return np.nan
     if k_amp < thresholds.min_amplified_blanks or k_amp < thresholds.min_amplified_blank_frac * n_b:
-        if k_amp >= 1 and n_b < 20:
-            msg = f"Small blank sample size (N_B={n_b} < 20) with {k_amp} amplified blank(s) in {group_label}; reporting non-parametric LoB=0.0."
+        if k_amp >= 1:
+            if n_b < 20:
+                msg = (
+                    f"Small blank sample size (N_B={n_b} < 20) with {k_amp} amplified blank(s) "
+                    f"in {group_label}; replacing observed blank concentrations with LoB=0.0."
+                )
+            else:
+                msg = (
+                    f"Only {k_amp}/{n_b} blank(s) amplified (below threshold) in {group_label}; "
+                    f"replacing observed blank concentrations with LoB=0.0."
+                )
             logger.warning(msg)
             if warnings_out is not None:
                 warnings_out.append(msg)

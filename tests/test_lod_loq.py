@@ -180,3 +180,15 @@ def test_probit_returns_separation_detected_for_empty_class_and_complete_sep(mon
         assert status == "SEPARATION_DETECTED"
         assert np.isnan(val)
         assert any("separation" in w.lower() for w in warns)
+
+
+def test_lob_warns_whenever_amplified_blanks_replaced_with_zero():
+    from qpcr_pipeline.lod_loq import _compute_lob
+    from qpcr_pipeline.thresholds import DEFAULT_THRESHOLDS
+
+    vals = np.array([1.0, 2.0] + [0.0] * 58, dtype=float)  # n_b=60, k_amp=2 < 5% (3)
+    warns = []
+    lob = _compute_lob(vals, 2, DEFAULT_THRESHOLDS, "(T1, 60.0, default)", warns)
+    assert lob == 0.0
+    assert any("LoB=0.0" in w for w in warns)
+    assert not any("Small blank sample size" in w for w in warns)
