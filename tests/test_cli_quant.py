@@ -505,3 +505,18 @@ def test_ntc_color_generation_handles_many_distinct_names_without_hanging():
     cmap = get_sample_color_map(ntcs, ntc_samples=ntcs)
     assert len(cmap) == 96
     assert len(set(cmap.values())) == 96
+
+
+def test_plot_single_panel_distinguishes_colliding_sample_tags(tmp_path):
+    from qpcr_pipeline.plotting import get_sample_color_map, plot_single_panel
+
+    sub_df = pd.DataFrame([{"Well": "A1", "Template": "S/A", "Min_RFU": 0.0, "Max_RFU": 1.0}])
+    wells_lookup = {
+        "A1": {"cycs": np.array([1, 2, 3]), "fls": np.array([0.0, 0.5, 1.0]), "tmps": np.array([70.0, 83.0]), "dflt": np.array([10.0, 100.0])}
+    }
+    cmap = get_sample_color_map(["S/A", "S:A"])
+    amp1, melt1 = plot_single_panel("T1", 60.0, "A", sub_df, wells_lookup, tmp_path, tmp_path, "run", cmap, sample_tag="S/A")
+    sub_df2 = sub_df.assign(Template="S:A")
+    amp2, melt2 = plot_single_panel("T1", 60.0, "A", sub_df2, wells_lookup, tmp_path, tmp_path, "run", cmap, sample_tag="S:A")
+    assert amp1 != amp2 and melt1 != melt2
+    assert amp1.exists() and amp2.exists() and melt1.exists() and melt2.exists()

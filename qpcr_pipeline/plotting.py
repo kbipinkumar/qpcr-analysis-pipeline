@@ -1,6 +1,7 @@
 """Dual PNG (240 DPI) and Inkscape-editable SVG (svg.fonttype = 'none') plotting."""
 
 import colorsys
+import hashlib
 import logging
 import math
 from pathlib import Path
@@ -275,6 +276,12 @@ def plot_cq_comparison(
     return save_dual(fig, png_dir, svg_dir, base_name, "Cq_Comparison")
 
 
+def _unique_tag(label: str) -> str:
+    """Return filesystem-safe label plus short SHA-256 suffix to prevent sanitizer collisions."""
+    digest = hashlib.sha256(str(label).encode("utf-8")).hexdigest()[:8]
+    return f"{safe_filename_part(label)}_{digest}"
+
+
 def plot_single_panel(
     oligo: str,
     temp,
@@ -317,7 +324,7 @@ def plot_single_panel(
     fig_a.tight_layout()
     t_str = "na" if pd.isna(temp) else (f"{int(temp)}" if float(temp).is_integer() else f"{temp}")
     safe_oligo = safe_filename_part(oligo)
-    tag_part = f"_{safe_filename_part(sample_tag)}" if sample_tag else ""
+    tag_part = f"_{_unique_tag(sample_tag)}" if sample_tag else ""
     amp_png = save_dual(fig_a, png_dir, svg_dir, base_name, f"{safe_oligo}_{t_str}C_Row{row_ch}{tag_part}_amp")
 
     fig_m, ax_m = plt.subplots(figsize=(5.1, 3.35))
