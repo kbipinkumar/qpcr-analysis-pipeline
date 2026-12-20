@@ -224,6 +224,34 @@ def parse_rdml(
         for s in root.findall(f"{ns}sample")
         if s.attrib.get("id", "").strip()
     }
+    sample_quantities: Dict[Tuple[str, Optional[str]], Tuple[float, Optional[str]]] = {}
+    for s in root.findall(f"{ns}sample"):
+        sid = s.attrib.get("id", "").strip()
+        if not sid:
+            continue
+        for q_el in s.findall(f"{ns}quantity"):
+            q_val_str = txt(q_el, "value")
+            if not q_val_str:
+                continue
+            tid_el = q_el.find(f"{ns}targetId")
+            if tid_el is not None:
+                q_tid = (tid_el.attrib.get("id") or tid_el.text or "").strip() or None
+            else:
+                q_tid = (q_el.attrib.get("targetId") or "").strip() or None
+            t_lbl = f"target '{q_tid}'" if q_tid else "all targets"
+            try:
+                q_val = float(q_val_str)
+            except ValueError:
+                msg = f"Invalid RDML quantity {q_val_str!r} for sample '{sid}' ({t_lbl}); treating as missing."
+                logger.warning(msg)
+                rdml_warnings.append(msg)
+                continue
+            if not (np.isfinite(q_val) and q_val > 0):
+                msg = f"Non-finite or non-positive RDML quantity {q_val_str!r} for sample '{sid}' ({t_lbl}); treating as missing."
+                logger.warning(msg)
+                rdml_warnings.append(msg)
+                continue
+            sample_quantities[(sid, q_tid)] = (q_val, txt(q_el, "unit") or None)
     unmapped_sample_types: Set[str] = set()
 
     wells: List[Dict] = []
@@ -297,6 +325,18 @@ def parse_rdml(
             else:
                 tm_peak, melt_peak_h = np.nan, np.nan
 
+            s_key = sample.strip()
+            q_pair = sample_quantities.get((s_key, target)) or sample_quantities.get((s_key, None))
+            if q_pair is not None:
+                raw_q, conc_unit = q_pair
+                if conc_unit is not None and conc_unit.strip().lower() == "dil":
+                    conc = 1.0 / raw_q
+                    conc_src = "derived:rdml_dil_reciprocal"
+                else:
+                    conc = raw_q
+                    conc_src = "file:rdml_sample_quantity"
+            else:
+                raw_q, conc, conc_unit, conc_src = np.nan, np.nan, None, "not_recorded"
             wells.append({
                 "Reaction_ID": rid,
                 "Well": well,
@@ -311,6 +351,11 @@ def parse_rdml(
                 "Control_Role": ctrl_role,
                 "Control_Role_Source": ctrl_src,
                 "Control_Role_Basis": ctrl_basis,
+                "Concentration": conc,
+                "Raw_Quantity": raw_q,
+                "Conc_Unit": conc_unit,
+                "Conc_Source": conc_src,
+                "Curve_ID": None,
                 "Vendor_Task": deprecated_vendor_task(None, raw_sample_type),
                 "Cq": cq,
                 "Cq_Adj": thresholds.undetermined_cq if np.isnan(cq) else cq,

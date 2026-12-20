@@ -133,3 +133,8 @@ def test_example_companion_markdown_files_parse_cleanly():
     assert len(o_info["complement_oligos"]) == 2
     assert len(o_info["plate_samples"]) == 3
     assert o_info["read_temperatures"] == [25, 50, 25]
+
+    sc_md = Path("docs/examples/qpcr_standard_curve_notes.example.md")
+    assert sc_md.is_file()
+    sc_info = parse_md_design(sc_md)
+    assert len(sc_info["sample_concentrations"]) == 11

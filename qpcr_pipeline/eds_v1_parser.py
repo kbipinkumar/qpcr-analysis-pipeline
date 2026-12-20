@@ -119,12 +119,17 @@ def _parse_eds_v1_mc(
     is_final = True if final_raw == "true" else (False if final_raw == "false" else None)
     vendor_by_key: Dict[Tuple[int, str], float] = {}
     vendor_task_by_key: Dict[Tuple[int, str], Optional[str]] = {}
+    vendor_qty_by_key: Dict[Tuple[int, str], float] = {}
     has_vendor_file = "apldbio/sds/analysis_result.txt" in names
     if has_vendor_file:
         txt = zf.read("apldbio/sds/analysis_result.txt").decode("utf-8", errors="replace")
         for rec in _parse_v1_analysis_txt(txt, warnings=warnings):
-            vendor_by_key[(rec["well_idx"], rec["target"])] = rec["cq"]
+            if rec["has_ct"]:
+                vendor_by_key[(rec["well_idx"], rec["target"])] = rec["cq"]
             vendor_task_by_key[(rec["well_idx"], rec["target"])] = rec.get("task")
+            raw_qty = rec.get("qty")
+            if raw_qty is not None and not np.isnan(raw_qty):
+                vendor_qty_by_key[(rec["well_idx"], rec["target"])] = float(raw_qty)
     use_vendor = (cq_source == "vendor") or (cq_source == "auto" and has_vendor_file and is_final is True)
     effective_cq_method = (
         "Ct reported by instrument software (analysis_result.txt)"
@@ -223,12 +228,18 @@ def _parse_eds_v1_mc(
         ctrl_role, ctrl_src, ctrl_basis = map_control_role(
             raw_task, raw_sample_type, unmapped_task_out=unmapped_task, well_id=well,
         )
+        raw_qty = vendor_qty_by_key.get((idx, target_name)) if has_vendor_file else None
+        conc = float(raw_qty) if raw_qty is not None else np.nan
         well_rec = {
             "Reaction_ID": idx + 1, "Well": well, "Row": row_ch, "Column": col_idx,
             "Fluor": rep_name, "Oligo_Combination": target_name,
             "Annealing_Temp_C": anneal_temp, "Template": samples[idx],
             "Task": raw_task, "Sample_Type": raw_sample_type,
             "Control_Role": ctrl_role, "Control_Role_Source": ctrl_src, "Control_Role_Basis": ctrl_basis,
+            "Concentration": conc,
+            "Conc_Unit": None,
+            "Conc_Source": "file:eds_v1_analysis_txt" if not np.isnan(conc) else "not_recorded",
+            "Curve_ID": None,
             "Vendor_Task": deprecated_vendor_task(raw_task, raw_sample_type),
             "Cq": cq, "Cq_Adj": thresholds.undetermined_cq if np.isnan(cq) else cq,
             "Cq_Source": well_cq_src,

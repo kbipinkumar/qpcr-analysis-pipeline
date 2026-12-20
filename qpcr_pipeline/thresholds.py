@@ -18,6 +18,17 @@ class QCThresholds:
     tm_sd_flag_c: float = 1.5
     dcq_differential: float = 10.0
     melt_window_c: Tuple[float, float] = (70.0, 92.0)
+    # Quantitative standard-curve & CLSI EP17-A2 LoB/LoD/LoQ defaults
+    ep17_alpha: float = 0.05
+    ep17_beta: float = 0.05
+    loq_max_cv_pct: float = 25.0
+    loq_max_te_log10: float = 0.5
+    probit_hit_rate: float = 0.95
+    min_standard_levels: int = 3
+    min_amplified_blanks: int = 2
+    min_amplified_blank_frac: float = 0.05
+    ep17_regulatory_min_n: int = 60
+    probit_maxiter: int = 200
 
 
 DEFAULT_THRESHOLDS = QCThresholds()

@@ -3,6 +3,7 @@
 import argparse
 from datetime import datetime, timezone
 from dataclasses import asdict
+import importlib.util
 import json
 import logging
 import os
@@ -15,7 +16,7 @@ import pandas as pd
 from qpcr_pipeline.classification import ClassificationParams, classify_summary
 from qpcr_pipeline.cli_args import _DedupeFilter, _WarningCollector, build_arg_parser
 from qpcr_pipeline.control_chart import plot_control_summary
-from qpcr_pipeline.control_roles import apply_cli_control_overrides
+from qpcr_pipeline.control_roles import ROLE_NTC, ROLE_STANDARD, apply_cli_control_overrides
 from qpcr_pipeline.crossvalidation import crossvalidate_eds_with_rdml
 from qpcr_pipeline.cycle_diagram import plot_cycle_diagram
 from qpcr_pipeline.design_parser import parse_md_design, parse_run_name, parse_xlsx_recipe, resolve_target_name
@@ -24,10 +25,12 @@ from qpcr_pipeline.eds_parser import parse_eds
 from qpcr_pipeline.errors import InputError
 from qpcr_pipeline.io_utils import atomic_write_text, preflight_output_dirs
 from qpcr_pipeline.layout_params import DEFAULT_LAYOUT_PARAMS
+from qpcr_pipeline.lod_loq import compute_lob_lod_loq
 from qpcr_pipeline.oligo_fluor_parser import is_oligo_fluorescence_eds
 from qpcr_pipeline.oligo_fluor_pipeline import run_oligo_fluorescence
 from qpcr_pipeline.protocol_model import extract_protocol_model
 from qpcr_pipeline.plotting import get_sample_color_map, plot_cq_comparison, plot_oligo_combined
+from qpcr_pipeline.quant_plotting import plot_lod_probit, plot_quant_cq_comparison, plot_standard_curves
 from qpcr_pipeline.pptx_builder import build_pptx
 from qpcr_pipeline.provenance import (
     build_provenance,
@@ -40,6 +43,7 @@ from qpcr_pipeline.provenance import (
 from qpcr_pipeline.qc_metrics import build_summary_and_qc
 from qpcr_pipeline.rdml_parser import parse_rdml
 from qpcr_pipeline.report_writer import build_latex_and_pdf, build_markdown
+from qpcr_pipeline.standard_curve import fit_standard_curves, has_standard_curve_groups, merge_concentrations
 from qpcr_pipeline.telemetry import extract_telemetry
 from qpcr_pipeline.thresholds import DEFAULT_THRESHOLDS
 
@@ -172,6 +176,8 @@ def _run(args: argparse.Namespace) -> None:
             "telemetry": getattr(args, "telemetry", "off"),
             "mode": getattr(args, "mode", "auto"),
             "effective_mode": None,
+            "lod_method": getattr(args, "lod_method", "ep17"),
+            "no_standard_curve": bool(getattr(args, "no_standard_curve", False)),
         }
 
         run_meta: Optional[dict] = None
@@ -183,6 +189,7 @@ def _run(args: argparse.Namespace) -> None:
         telemetry_out: Optional[Dict[str, Any]] = None
         task_values_out: Optional[Dict[str, int]] = None
         sample_type_values_out: Optional[Dict[str, int]] = None
+        curve_id_sources_out: Optional[Dict[str, str]] = None
 
         def _make_prov(status: str, files: List[Path], stale: List[str], err: Optional[dict] = None) -> dict:
             resolved_args["specificity"] = include_spec
@@ -214,6 +221,7 @@ def _run(args: argparse.Namespace) -> None:
                 telemetry=telemetry_out,
                 task_values=task_values_out,
                 sample_type_values=sample_type_values_out,
+                curve_id_sources=curve_id_sources_out,
             )
 
         written_files: List[Path] = []
@@ -239,6 +247,10 @@ def _run(args: argparse.Namespace) -> None:
                     unsupported = []
                     if req_cq_source == "vendor":
                         unsupported.append("--cq-source vendor")
+                    if getattr(args, "lod_method", "ep17") != "ep17":
+                        unsupported.append("--lod-method")
+                    if getattr(args, "no_standard_curve", False):
+                        unsupported.append("--no-standard-curve")
                     if getattr(args, "pptx", None):
                         unsupported.append("--pptx")
                     if getattr(args, "crossvalidate", None):
@@ -297,7 +309,14 @@ def _run(args: argparse.Namespace) -> None:
                     n_cycles = meta.get("n_cycles")
 
                     preflight_output_dirs(dirs, args.stage)
+                    req_lod_method = getattr(args, "lod_method", "ep17")
+                    no_sc = bool(getattr(args, "no_standard_curve", False))
+                    if not no_sc and req_lod_method in ("probit", "both") and importlib.util.find_spec("statsmodels") is None:
+                        raise InputError("Probit LoD requested (--lod-method probit|both) requires statsmodels; install with: pip install -e \".[probit]\"")
 
+                    wells_raw = merge_concentrations(
+                        wells_raw, design_info, warnings_out=meta.get("warnings"), validate_curves=not no_sc,
+                    )
                     df_wells = pd.DataFrame([{k: v for k, v in w.items() if k not in ("cycs", "fls", "tmps", "dflt")} for w in wells_raw])
                     if wells_raw:
                         task_values_out = {}
@@ -317,7 +336,27 @@ def _run(args: argparse.Namespace) -> None:
                     if "Vendor_Omitted" in df_wells.columns:
                         omitted_wells_excluded = int(df_wells["Vendor_Omitted"].fillna(False).astype(bool).sum())
                     df_wells["Cq_Rounded"] = df_wells["Cq"].round(2)
-                    summary_df, qc_flags = build_summary_and_qc(df_wells, thresholds=DEFAULT_THRESHOLDS, n_cycles=n_cycles)
+
+                    quant_active = (not no_sc) and has_standard_curve_groups(df_wells, DEFAULT_THRESHOLDS)
+                    if not quant_active and not no_sc and not df_wells.empty and (df_wells["Control_Role"] == ROLE_STANDARD).any():
+                        msg_std = "STANDARD wells present without >= 3 valid concentration levels; staying in qualitative mode."
+                        logger.warning(msg_std)
+                        if isinstance(meta.get("warnings"), list):
+                            meta["warnings"].append(msg_std)
+
+                    curve_df: Optional[pd.DataFrame] = None
+                    lod_df: Optional[pd.DataFrame] = None
+                    if quant_active:
+                        curve_df, df_wells = fit_standard_curves(df_wells, thresholds=DEFAULT_THRESHOLDS, warnings_out=meta.get("warnings"))
+                        lod_df = compute_lob_lod_loq(df_wells, curve_df, lod_method=req_lod_method, thresholds=DEFAULT_THRESHOLDS, warnings_out=meta.get("warnings"))
+                        curve_id_sources_out = {
+                            str(cid): ", ".join(sorted({str(s) for s in sub["Conc_Source"].dropna()}))
+                            for cid, sub in df_wells.groupby(df_wells["Curve_ID"].fillna("default"))
+                        }
+
+                    summary_df, qc_flags = build_summary_and_qc(
+                        df_wells, thresholds=DEFAULT_THRESHOLDS, n_cycles=n_cycles, exclude_standard_roles=not quant_active,
+                    )
                     if getattr(args, "classify", False):
                         cls_params = ClassificationParams(low_rox_fraction=getattr(args, "low_rox_fraction", None))
                         cls_params_out = asdict(cls_params)
@@ -333,6 +372,14 @@ def _run(args: argparse.Namespace) -> None:
                     atomic_write_text(meta_json, json.dumps(meta, indent=2))
                     atomic_write_text(qc_json, json.dumps(qc_flags, indent=2))
                     written_files.extend([wells_csv, summary_csv, meta_json, qc_json])
+                    if quant_active and curve_df is not None:
+                        sc_csv = dirs["csv"] / f"{base_name}_standard_curve.csv"
+                        atomic_write_text(sc_csv, curve_df.to_csv(index=False))
+                        written_files.append(sc_csv)
+                        if lod_df is not None and req_lod_method != "none":
+                            lod_csv = dirs["csv"] / f"{base_name}_lod_loq.csv"
+                            atomic_write_text(lod_csv, lod_df.to_csv(index=False))
+                            written_files.append(lod_csv)
 
                     crossval_rdml_arg = getattr(args, "crossvalidate", None)
                     if crossval_rdml_arg:
@@ -353,13 +400,34 @@ def _run(args: argparse.Namespace) -> None:
                         written_files.append(tel_json)
 
                     samples = list(dict.fromkeys(df_wells["Template"]))
-                    color_map = get_sample_color_map(samples)
+                    ntc_sample_names = (
+                        list(dict.fromkeys(df_wells.loc[df_wells["Control_Role"] == ROLE_NTC, "Template"]))
+                        if "Control_Role" in df_wells.columns
+                        else []
+                    )
+                    color_map = get_sample_color_map(
+                        samples,
+                        ntc_samples=ntc_sample_names,
+                        custom_colors=design_info.get("sample_colors"),
+                    )
 
                     control_chart_pngs: List[Path] = []
                     cycle_diagram_png: Optional[Path] = None
+                    quant_pngs: List[Path] = []
+                    role_map: Dict[str, str] = {}
+                    if "Control_Role" in df_wells.columns:
+                        for tmpl_key, grp in df_wells.groupby("Template", sort=False):
+                            roles = sorted({str(r).strip().lower() for r in grp["Control_Role"].dropna() if str(r).strip()})
+                            if len(roles) == 1:
+                                role_map[str(tmpl_key)] = roles[0]
+                            elif len(roles) > 1:
+                                role_map[str(tmpl_key)] = "mixed"
                     if args.stage in ("all", "plots", "reports", "pptx"):
                         current_target = dirs["png"] / f"{base_name} - Cq_Comparison.png"
-                        cq_png = plot_cq_comparison(summary_df, dirs["png"], dirs["svg"], base_name, color_map, thresholds=DEFAULT_THRESHOLDS)
+                        cq_png = plot_cq_comparison(
+                            summary_df, dirs["png"], dirs["svg"], base_name, color_map,
+                            thresholds=DEFAULT_THRESHOLDS, role_map=role_map,
+                        )
                         written_files.extend([cq_png, dirs["svg"] / f"{cq_png.stem}.svg"])
                         if getattr(args, "control_chart", False):
                             layout_params_out = asdict(DEFAULT_LAYOUT_PARAMS)
@@ -383,6 +451,13 @@ def _run(args: argparse.Namespace) -> None:
                             current_target = dirs["png"] / f"{base_name} - {oligo}.png"
                             ol_png = plot_oligo_combined(oligo, wells_raw, dirs["png"], dirs["svg"], base_name, color_map)
                             written_files.extend([ol_png, dirs["svg"] / f"{ol_png.stem}.svg"])
+                        if quant_active and curve_df is not None:
+                            qcq_png = plot_quant_cq_comparison(df_wells, dirs["png"], dirs["svg"], base_name, thresholds=DEFAULT_THRESHOLDS, written_files=written_files)
+                            if qcq_png is not None:
+                                quant_pngs.append(qcq_png)
+                            quant_pngs.extend(plot_standard_curves(df_wells, curve_df, dirs["png"], dirs["svg"], base_name, thresholds=DEFAULT_THRESHOLDS, written_files=written_files, color_map=color_map))
+                            if lod_df is not None and not lod_df.empty:
+                                quant_pngs.extend(plot_lod_probit(df_wells, lod_df, dirs["png"], dirs["svg"], base_name, written_files=written_files))
 
                     if args.stage in ("all", "pptx", "reports"):
                         current_target = dirs["pptx"] / f"{base_name}.pptx"
@@ -395,6 +470,10 @@ def _run(args: argparse.Namespace) -> None:
                             control_chart_pngs=control_chart_pngs,
                             cycle_diagram_png=cycle_diagram_png,
                             crossval_summary=crossval_out,
+                            curve_df=curve_df,
+                            lod_df=lod_df,
+                            quant_pngs=quant_pngs,
+                            quant_active=quant_active,
                         )
                         written_files.append(out_pptx)
                         print("PPTX:", out_pptx)
@@ -409,6 +488,9 @@ def _run(args: argparse.Namespace) -> None:
                             cycle_diagram_png=cycle_diagram_png,
                             crossval_summary=crossval_out,
                             telemetry_summary=telemetry_out,
+                            curve_df=curve_df,
+                            lod_df=lod_df,
+                            quant_pngs=quant_pngs,
                         )
                         md_out = dirs["markdown"] / f"{base_name}.md"
                         current_target = md_out
@@ -425,6 +507,9 @@ def _run(args: argparse.Namespace) -> None:
                             cycle_diagram_png=cycle_diagram_png,
                             crossval_summary=crossval_out,
                             telemetry_summary=telemetry_out,
+                            curve_df=curve_df,
+                            lod_df=lod_df,
+                            quant_pngs=quant_pngs,
                         )
                         print("Markdown:", md_out)
                         if pdf_out is not None:

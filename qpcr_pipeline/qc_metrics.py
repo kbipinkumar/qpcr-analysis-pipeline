@@ -6,7 +6,7 @@ from typing import Dict, List, Optional, Tuple
 import numpy as np
 import pandas as pd
 
-from qpcr_pipeline.control_roles import NTC_LABEL, ROLE_NTC, is_ntc_raw_series
+from qpcr_pipeline.control_roles import NTC_LABEL, ROLE_NTC, ROLE_STANDARD, is_ntc_raw_series
 from qpcr_pipeline.io_utils import unique_temps_sorted
 from qpcr_pipeline.thresholds import DEFAULT_THRESHOLDS, QCThresholds
 
@@ -75,10 +75,84 @@ def _compute_delta_cq(
     return dcq_val, "exact", counterpart, spec
 
 
+_SUMMARY_COLUMNS = [
+    "Oligo_Combination", "Annealing_Temp_C", "Template", "Replicates_Amplified",
+    "Amp_Pct", "Mean_Cq", "SD_Cq", "Mean_Cq_Adj", "Mean_Max_RFU",
+    "Mean_Tm_C", "SD_Tm_C", "Mean_Melt_dFdT", "Melt_Curve_Analysis",
+    "Delta_Cq", "Delta_Cq_Bound", "Delta_Cq_Reference", "Specificity_Assessment",
+]
+
+
+def _check_replicate_qc(
+    sub: pd.DataFrame,
+    oligo: str,
+    temp,
+    tmpl: str,
+    thresholds: QCThresholds,
+    qc_flags: List[Dict],
+) -> Tuple[float, float, float, float, float, float, float, str]:
+    """Compute replicate summary stats and append QC flags if variation exceeds thresholds."""
+    n_rep = len(sub)
+    n_amp = int(sub["Amplified"].sum())
+    valid_cqs = sub.loc[sub["Amplified"], "Cq"].dropna()
+    cq_mean = float(valid_cqs.mean()) if n_amp > 0 and len(valid_cqs) > 0 else np.nan
+    cq_sd = float(valid_cqs.std(ddof=1)) if len(valid_cqs) > 1 else np.nan
+    cq_cv = (100.0 * cq_sd / cq_mean) if (not np.isnan(cq_sd) and cq_mean > 0) else np.nan
+
+    amp_sub = sub[sub["Amplified"]]
+    amp_tms = amp_sub["Tm_C"].dropna()
+    amp_melt_h = amp_sub["Melt_Peak_dFdT"].dropna()
+    if n_amp == 0:
+        tm_mean, tm_sd, melt_h_mean = np.nan, np.nan, np.nan
+        all_tms = sub["Tm_C"].dropna()
+        all_melt_h = sub["Melt_Peak_dFdT"].dropna()
+        if len(all_tms) > 0:
+            noise_tm = float(all_tms.mean())
+            noise_h = float(all_melt_h.mean()) if len(all_melt_h) > 0 else np.nan
+            melt_desc = f"No amplicon peak (flat baseline; noise max slope at {noise_tm:.1f} °C, -dF/dT={noise_h:.1f})"
+        else:
+            melt_desc = "No amplicon peak (flat baseline; noise max slope n/a)"
+    else:
+        tm_mean = float(amp_tms.mean()) if len(amp_tms) > 0 else np.nan
+        tm_sd = float(amp_tms.std(ddof=1)) if len(amp_tms) > 1 else np.nan
+        melt_h_mean = float(amp_melt_h.mean()) if len(amp_melt_h) > 0 else np.nan
+        if len(amp_tms) == 0 and len(amp_melt_h) == 0:
+            melt_desc = "Melt curve data unavailable"
+        else:
+            tm_sd_str = "n/a" if np.isnan(tm_sd) else f"{tm_sd:.1f}"
+            tm_mean_str = "n/a" if np.isnan(tm_mean) else f"{tm_mean:.1f}"
+            melt_h_str = "n/a" if np.isnan(melt_h_mean) else f"{melt_h_mean:.1f}"
+            melt_desc = f"Distinct melt peak at Tm = {tm_mean_str} ± {tm_sd_str} °C (-dF/dT={melt_h_str})"
+
+    issues = []
+    if not np.isnan(cq_sd) and (cq_sd >= thresholds.cq_sd_flag or (not np.isnan(cq_cv) and cq_cv >= thresholds.cq_cv_flag_pct)):
+        well_vals = ", ".join(f"{r['Well']}={r['Cq']:.2f}" for _, r in sub.iterrows() if not pd.isna(r["Cq"]))
+        issues.append(f"Wide Cq spread (SD={cq_sd:.2f}, CV={cq_cv:.1f}%: {well_vals})")
+    if n_amp >= 2 and not np.isnan(tm_sd) and tm_sd > thresholds.tm_sd_flag_c:
+        tm_vals = ", ".join(
+            f"{r['Well']}={r['Tm_C']:.1f}°C"
+            for _, r in amp_sub.iterrows()
+            if not pd.isna(r["Tm_C"])
+        )
+        issues.append(f"Tm shift (SD={tm_sd:.2f}°C: {tm_vals})")
+    if 0 < n_amp < n_rep:
+        issues.append(f"Partial replicate dropout ({n_amp}/{n_rep} amplified)")
+    if issues:
+        qc_flags.append({
+            "Oligo": oligo,
+            "Temp": None if pd.isna(temp) else (int(temp) if float(temp).is_integer() else temp),
+            "Template": tmpl,
+            "Flag": "; ".join(issues),
+        })
+    return cq_mean, cq_sd, tm_mean, tm_sd, melt_h_mean, n_amp, n_rep, melt_desc
+
+
 def build_summary_and_qc(
     df: pd.DataFrame,
     thresholds: QCThresholds = DEFAULT_THRESHOLDS,
     n_cycles: Optional[int] = None,
+    *,
+    exclude_standard_roles: bool = False,
 ) -> Tuple[pd.DataFrame, List[Dict]]:
     """Aggregate well results by (Oligo, Temp, Template) and flag replicate variation."""
     if n_cycles is None:
@@ -91,7 +165,15 @@ def build_summary_and_qc(
 
     omitted_mask = df["Vendor_Omitted"].fillna(False).astype(bool) if "Vendor_Omitted" in df.columns else pd.Series(False, index=df.index)
     omitted_wells = df.loc[omitted_mask, "Well"].tolist()
-    stats_df = df.loc[~omitted_mask]
+    full_non_omitted = df.loc[~omitted_mask]
+    stats_df = full_non_omitted
+    if exclude_standard_roles and "Control_Role" in stats_df.columns:
+        std_only = full_non_omitted[full_non_omitted["Control_Role"] == ROLE_STANDARD]
+        for (oligo_s, temp_s, tmpl_s), s_sub in std_only.groupby(
+            ["Oligo_Combination", "Annealing_Temp_C", "Template"], dropna=False, sort=False
+        ):
+            _check_replicate_qc(s_sub, oligo_s, temp_s, tmpl_s, thresholds, qc_flags)
+        stats_df = stats_df[stats_df["Control_Role"] != ROLE_STANDARD]
 
     oligos = list(dict.fromkeys(stats_df["Oligo_Combination"]))
     samples = list(dict.fromkeys(stats_df["Template"]))
@@ -123,67 +205,16 @@ def build_summary_and_qc(
             for tmpl in present_samples:
                 sub = sub_t[sub_t["Template"] == tmpl]
                 n_rep = group_stats[tmpl]["n_rep"]
-                n_amp = group_stats[tmpl]["n_amp"]
+                cq_mean, cq_sd, tm_mean, tm_sd, melt_h_mean, n_amp, n_rep, melt_desc = _check_replicate_qc(
+                    sub, oligo, temp, tmpl, thresholds, qc_flags,
+                )
                 amp_pct = round(100.0 * n_amp / n_rep, 1)
-                valid_cqs = sub.loc[sub["Amplified"], "Cq"].dropna()
-                cq_mean = group_stats[tmpl]["mean_cq"]
-                cq_sd = float(valid_cqs.std(ddof=1)) if len(valid_cqs) > 1 else np.nan
-                cq_cv = (100.0 * cq_sd / cq_mean) if (not np.isnan(cq_sd) and cq_mean > 0) else np.nan
                 cq_adj_mean = float(sub["Cq_Adj"].mean())
                 max_rfu_mean = float(sub["Max_RFU"].mean())
-
-                amp_sub = sub[sub["Amplified"]]
-                amp_tms = amp_sub["Tm_C"].dropna()
-                amp_melt_h = amp_sub["Melt_Peak_dFdT"].dropna()
-                if n_amp == 0:
-                    tm_mean = np.nan
-                    tm_sd = np.nan
-                    melt_h_mean = np.nan
-                    all_tms = sub["Tm_C"].dropna()
-                    all_melt_h = sub["Melt_Peak_dFdT"].dropna()
-                    if len(all_tms) > 0:
-                        noise_tm = float(all_tms.mean())
-                        noise_h = float(all_melt_h.mean()) if len(all_melt_h) > 0 else np.nan
-                        melt_desc = f"No amplicon peak (flat baseline; noise max slope at {noise_tm:.1f} °C, -dF/dT={noise_h:.1f})"
-                    else:
-                        melt_desc = "No amplicon peak (flat baseline; noise max slope n/a)"
-                else:
-                    tm_mean = float(amp_tms.mean()) if len(amp_tms) > 0 else np.nan
-                    tm_sd = float(amp_tms.std(ddof=1)) if len(amp_tms) > 1 else np.nan
-                    melt_h_mean = float(amp_melt_h.mean()) if len(amp_melt_h) > 0 else np.nan
-                    if len(amp_tms) == 0 and len(amp_melt_h) == 0:
-                        melt_desc = "Melt curve data unavailable"
-                    else:
-                        tm_sd_str = "n/a" if np.isnan(tm_sd) else f"{tm_sd:.1f}"
-                        tm_mean_str = "n/a" if np.isnan(tm_mean) else f"{tm_mean:.1f}"
-                        melt_h_str = "n/a" if np.isnan(melt_h_mean) else f"{melt_h_mean:.1f}"
-                        melt_desc = f"Distinct melt peak at Tm = {tm_mean_str} ± {tm_sd_str} °C (-dF/dT={melt_h_str})"
 
                 dcq_val, dcq_bound, dcq_ref, spec = _compute_delta_cq(
                     tmpl, group_stats, present_samples, amp_templates, thresholds, n_cycles=n_cycles,
                 )
-
-                # Replicate variation QC flagging
-                issues = []
-                if not np.isnan(cq_sd) and (cq_sd >= thresholds.cq_sd_flag or (not np.isnan(cq_cv) and cq_cv >= thresholds.cq_cv_flag_pct)):
-                    well_vals = ", ".join(f"{r['Well']}={r['Cq']:.2f}" for _, r in sub.iterrows() if not pd.isna(r["Cq"]))
-                    issues.append(f"Wide Cq spread (SD={cq_sd:.2f}, CV={cq_cv:.1f}%: {well_vals})")
-                if n_amp >= 2 and not np.isnan(tm_sd) and tm_sd > thresholds.tm_sd_flag_c:
-                    tm_vals = ", ".join(
-                        f"{r['Well']}={r['Tm_C']:.1f}°C"
-                        for _, r in amp_sub.iterrows()
-                        if not pd.isna(r["Tm_C"])
-                    )
-                    issues.append(f"Tm shift (SD={tm_sd:.2f}°C: {tm_vals})")
-                if 0 < n_amp < n_rep:
-                    issues.append(f"Partial replicate dropout ({n_amp}/{n_rep} amplified)")
-                if issues:
-                    qc_flags.append({
-                        "Oligo": oligo,
-                        "Temp": None if pd.isna(temp) else (int(temp) if float(temp).is_integer() else temp),
-                        "Template": tmpl,
-                        "Flag": "; ".join(issues),
-                    })
 
                 rows.append({
                     "Oligo_Combination": oligo,
@@ -259,4 +290,4 @@ def build_summary_and_qc(
                 "Flag": f"NTC well with Cq (contamination candidate): {', '.join(ntc_cq)}",
             })
 
-    return pd.DataFrame(rows), qc_flags
+    return pd.DataFrame(rows, columns=_SUMMARY_COLUMNS), qc_flags

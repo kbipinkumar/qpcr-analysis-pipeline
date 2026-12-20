@@ -183,3 +183,52 @@ def test_v1_vendor_ct_located_by_header_and_missing_header_handled(tmp_path, cap
     cli.main()
     prov = json.loads((tmp_path / "10-01-2026 - HeaderCt_eds" / "provenance.json").read_text(encoding="utf-8"))
     assert prov["derived"]["cq_source_counts"] == {"heuristic": 3}
+
+
+def test_eds_v2_and_v1_extract_standard_concentrations(tmp_path):
+    from qpcr_pipeline.eds_parser import parse_eds
+
+    # EDS v2 quantity
+    eds_v2 = tmp_path / "14-12-2026 - V2Qty.eds"
+    with zipfile.ZipFile(eds_v2, "w") as zf:
+        zf.writestr("summary.json", json.dumps({"name": "V2Qty", "blockType": "BLOCK_96W"}))
+        zf.writestr("setup/plate_setup.json", json.dumps({
+            "blockType": "BLOCK_96W",
+            "wells": [{"index": 0, "sampleName": "STD1", "targetAssignments": [{"targetName": "T1", "task": "STANDARD", "quantity": 1e5}]}],
+        }))
+        zf.writestr("primary/analysis_result.json", json.dumps({
+            "wellResults": [{"wellIndex": 0, "reactionResults": [{"targetName": "T1", "task": "STANDARD", "amplificationResult": {"cq": 20.0, "deltaRn": [0.1] * 10}, "meltResult": {}}]}],
+        }))
+    _, w2 = parse_eds(eds_v2)
+    assert w2[0]["Concentration"] == pytest.approx(1e5)
+    assert w2[0]["Conc_Unit"] is None
+    assert w2[0]["Conc_Source"] == "file:eds_v2_plate_setup"
+    assert w2[0]["Control_Role"] == "standard"
+
+    # EDS v1 Qty from analysis_result.txt (even when Ct absent)
+    eds_v1 = tmp_path / "14-12-2026 - V1Qty.eds"
+    exp_xml = '<?xml version="1.0" encoding="UTF-8"?><Experiment><Name>V1Qty</Name></Experiment>'
+    plate_xml = '<?xml version="1.0" encoding="UTF-8"?><Plate><Rows>8</Rows><Columns>12</Columns></Plate>'
+    ana_txt = "Well\tSample Name\tDetector Name\tTask\tQty\n0\tSTD1\tT1\tSTANDARD\t1000.0\nRn values\t1.0\t2.0\nDelta Rn values\t0.1\t0.2\n"
+    with zipfile.ZipFile(eds_v1, "w") as zf:
+        zf.writestr("apldbio/sds/experiment.xml", exp_xml)
+        zf.writestr("apldbio/sds/plate_setup.xml", plate_xml)
+        zf.writestr("apldbio/sds/analysis_result.txt", ana_txt)
+    _, w1 = parse_eds(eds_v1, cq_source="auto")
+    assert w1[0]["Concentration"] == pytest.approx(1000.0)
+    assert w1[0]["Conc_Source"] == "file:eds_v1_analysis_txt"
+    assert w1[0]["Control_Role"] == "standard"
+    with pytest.raises(InputError, match="no usable Ct table"):
+        parse_eds(eds_v1, cq_source="vendor")
+
+    # Present Ct column containing Undetermined stays valid for vendor mode
+    eds_v1_undet = tmp_path / "14-12-2026 - V1Undet.eds"
+    ana_undet = "Well\tSample Name\tDetector Name\tTask\tCt\tQty\n0\tSTD1\tT1\tSTANDARD\tUndetermined\t1000.0\n"
+    with zipfile.ZipFile(eds_v1_undet, "w") as zf:
+        zf.writestr("apldbio/sds/experiment.xml", exp_xml)
+        zf.writestr("apldbio/sds/plate_setup.xml", plate_xml)
+        zf.writestr("apldbio/sds/analysis_result.txt", ana_undet)
+    _, wu = parse_eds(eds_v1_undet, cq_source="vendor")
+    assert wu[0]["Cq_Source"] == "vendor"
+    assert np.isnan(wu[0]["Cq"])
+    assert wu[0]["Concentration"] == pytest.approx(1000.0)

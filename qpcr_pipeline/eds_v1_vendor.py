@@ -37,22 +37,31 @@ def _parse_num_series(cells: List[str]) -> List[float]:
 
 
 def _parse_v1_analysis_txt(text: str, warnings: Optional[List[str]] = None) -> List[Dict]:
-    """Parse apldbio/sds/analysis_result.txt into per-well records, locating Ct by header."""
+    """Parse apldbio/sds/analysis_result.txt into per-well records, locating Ct/Task/Qty by header."""
     records: List[Dict] = []
     cur: Optional[Dict] = None
     ct_col: Optional[int] = None
     task_col: Optional[int] = None
+    qty_col: Optional[int] = None
+    header_seen = False
 
     for line in text.splitlines():
         if not line.strip():
             continue
         parts = line.split("\t")
         head = parts[0].strip()
-        if ct_col is None:
+        if not header_seen:
             stripped = [p.strip() for p in parts]
-            if "Ct" in stripped:
-                ct_col = stripped.index("Ct")
+            if "Ct" in stripped or "Qty" in stripped:
+                header_seen = True
+                ct_col = stripped.index("Ct") if "Ct" in stripped else None
                 task_col = stripped.index("Task") if "Task" in stripped else None
+                qty_col = stripped.index("Qty") if "Qty" in stripped else None
+                if ct_col is None:
+                    msg = "Header row with 'Ct' column missing in analysis_result.txt; vendor Cq table unusable."
+                    logger.warning(msg)
+                    if warnings is not None:
+                        warnings.append(msg)
                 continue
             if head.isdigit():
                 msg = "Header row with 'Ct' column missing in analysis_result.txt; vendor Cq table unusable."
@@ -63,15 +72,28 @@ def _parse_v1_analysis_txt(text: str, warnings: Optional[List[str]] = None) -> L
             continue
 
         if head.isdigit():
-            cq = _parse_float(parts[ct_col] if len(parts) > ct_col else "")
+            cq = _parse_float(parts[ct_col] if (ct_col is not None and len(parts) > ct_col) else "")
             if not np.isnan(cq) and cq <= 0:
                 cq = np.nan
+            raw_qty_str = parts[qty_col].strip() if (qty_col is not None and len(parts) > qty_col) else ""
+            qty = _parse_float(raw_qty_str)
+            if not np.isnan(qty) and qty <= 0:
+                qty = np.nan
+            sample_name = (parts[1].strip() if len(parts) > 1 else "") or "Unknown"
+            target_name = (parts[2].strip() if len(parts) > 2 else "") or "Target"
+            if raw_qty_str and raw_qty_str.lower() not in ("n/a", "na", "-", "undetermined", "none") and np.isnan(qty):
+                msg = f"Invalid or non-positive Qty {raw_qty_str!r} in analysis_result.txt for sample '{sample_name}' (target '{target_name}'); treating as missing."
+                logger.warning(msg)
+                if warnings is not None:
+                    warnings.append(msg)
             raw_task = parts[task_col].strip() if (task_col is not None and len(parts) > task_col) else ""
             cur = {
                 "well_idx": int(head),
-                "sample": (parts[1].strip() if len(parts) > 1 else "") or "Unknown",
-                "target": (parts[2].strip() if len(parts) > 2 else "") or "Target",
+                "sample": sample_name,
+                "target": target_name,
                 "task": raw_task or None,
+                "qty": qty,
+                "has_ct": ct_col is not None,
                 "cq": cq, "rn": [], "drn": [],
             }
             records.append(cur)
@@ -80,7 +102,7 @@ def _parse_v1_analysis_txt(text: str, warnings: Optional[List[str]] = None) -> L
         elif cur is not None and head == "Delta Rn values":
             cur["drn"] = _parse_num_series(parts[1:])
 
-    if ct_col is None:
+    if not header_seen:
         msg = "Header row with 'Ct' column missing in analysis_result.txt; vendor Cq table unusable."
         logger.warning(msg)
         if warnings is not None:
@@ -161,7 +183,8 @@ def _parse_v1_txt_wells(
         zf.read("apldbio/sds/analysis_result.txt").decode("utf-8", errors="replace"),
         warnings=warnings,
     )
-    if not records and cq_source == "vendor":
+    has_ct_table = any(rec["has_ct"] for rec in records)
+    if (not records or not has_ct_table) and cq_source == "vendor":
         raise InputError(f"cq_source='vendor' requested for {eds_path.name} but analysis_result.txt has no usable Ct table")
     melt_map: Dict[Tuple[int, str], Dict] = {}
     if "apldbio/sds/meltcuve_result.txt" in names:
@@ -193,11 +216,17 @@ def _parse_v1_txt_wells(
         ctrl_role, ctrl_src, ctrl_basis = map_control_role(
             raw_task, raw_sample_type, unmapped_task_out=unmapped_task, well_id=well,
         )
+        raw_qty = rec.get("qty")
+        conc = float(raw_qty) if (raw_qty is not None and not np.isnan(raw_qty)) else np.nan
         wells.append({
             "Reaction_ID": idx + 1, "Well": well, "Row": row_ch, "Column": col_idx,
             "Oligo_Combination": rec["target"], "Annealing_Temp_C": anneal_temp, "Template": rec["sample"],
             "Task": raw_task, "Sample_Type": raw_sample_type,
             "Control_Role": ctrl_role, "Control_Role_Source": ctrl_src, "Control_Role_Basis": ctrl_basis,
+            "Concentration": conc,
+            "Conc_Unit": None,
+            "Conc_Source": "file:eds_v1_analysis_txt" if not np.isnan(conc) else "not_recorded",
+            "Curve_ID": None,
             "Vendor_Task": deprecated_vendor_task(raw_task, raw_sample_type),
             "Cq": cq, "Cq_Adj": thresholds.undetermined_cq if np.isnan(cq) else cq,
             "Cq_Source": "vendor",

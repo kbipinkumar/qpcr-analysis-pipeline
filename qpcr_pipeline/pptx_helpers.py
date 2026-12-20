@@ -201,11 +201,50 @@ def build_recipe_slide(
     return slide_num + 1
 
 
+def _build_conc_lookup(wells_df: Optional[pd.DataFrame]) -> Dict:
+    """Map (Oligo_Combination, temp_key, Template) -> formatted concentration string or 'Mixed'."""
+    if wells_df is None or wells_df.empty or "Concentration" not in wells_df.columns:
+        return {}
+    omitted = (
+        wells_df["Vendor_Omitted"].fillna(False).astype(bool)
+        if "Vendor_Omitted" in wells_df.columns
+        else pd.Series(False, index=wells_df.index)
+    )
+    active = wells_df.loc[~omitted]
+    if active.empty or not active["Concentration"].notna().any():
+        return {}
+    seen: Dict = {}
+    for _, r in active.iterrows():
+        conc = r.get("Concentration")
+        if pd.isna(conc):
+            continue
+        t_val = r.get("Annealing_Temp_C")
+        t_key = None if pd.isna(t_val) else float(t_val)
+        key = (r["Oligo_Combination"], t_key, r["Template"])
+        unit = r.get("Conc_Unit")
+        seen.setdefault(key, set()).add((conc, None if pd.isna(unit) else unit))
+
+    lookup = {}
+    for key, pairs in seen.items():
+        if len(pairs) == 1:
+            conc, unit = next(iter(pairs))
+            u_str = str(unit).strip() if unit is not None else ""
+            lookup[key] = f"{float(conc):.3g} {u_str}" if u_str else f"{float(conc):.3g}"
+        else:
+            lookup[key] = "Mixed"
+    return lookup
+
+
 def build_summary_slides(
     prs, layout, slide_num: int, run_date: str, meta: Dict, operator: str,
     summary_df: pd.DataFrame, include_specificity: bool,
+    wells_df: Optional[pd.DataFrame] = None,
+    *,
+    quant_active: bool = False,
 ) -> int:
     has_cls = "Target_Classification" in summary_df.columns
+    conc_lookup = _build_conc_lookup(wells_df) if quant_active else {}
+    has_conc = bool(quant_active and conc_lookup)
     scols = ["Oligo", "Temp", "Template", "Amp %", "Cq (Mean ± SD)", "Melt Curve Analysis"]
     sw = [Inches(1.65), Inches(0.75), Inches(1.25), Inches(0.80), Inches(2.05), Inches(5.90)]
     if include_specificity and has_cls:
@@ -217,6 +256,11 @@ def build_summary_slides(
     elif has_cls:
         scols.append("Classification")
         sw = [Inches(1.45), Inches(0.70), Inches(1.10), Inches(0.75), Inches(1.85), Inches(4.55), Inches(2.00)]
+
+    if has_conc:
+        scols.insert(3, "Concentration")
+        sw[5] = Inches(sw[5].inches - 1.10)
+        sw.insert(3, Inches(1.10))
 
     chunk_size = 10
     chunks = [summary_df.iloc[i:i + chunk_size] for i in range(0, len(summary_df), chunk_size)]
@@ -235,6 +279,9 @@ def build_summary_slides(
             sd_str = "n/a" if pd.isna(r["SD_Cq"]) else f"{r['SD_Cq']:.2f}"
             cq_str = "Undetermined" if pd.isna(r["Mean_Cq"]) else f"{r['Mean_Cq']:.2f} ± {sd_str}"
             vals = [r["Oligo_Combination"], format_temp_label(r["Annealing_Temp_C"]), r["Template"], f"{r['Amp_Pct']:.0f}%", cq_str, r["Melt_Curve_Analysis"]]
+            if has_conc:
+                t_k = None if pd.isna(r["Annealing_Temp_C"]) else float(r["Annealing_Temp_C"])
+                vals.insert(3, conc_lookup.get((r["Oligo_Combination"], t_k, r["Template"]), "—"))
             if include_specificity:
                 vals.append(r["Specificity_Assessment"])
             if has_cls:

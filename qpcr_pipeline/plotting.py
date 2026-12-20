@@ -1,8 +1,11 @@
 """Dual PNG (240 DPI) and Inkscape-editable SVG (svg.fonttype = 'none') plotting."""
 
+import colorsys
+import hashlib
+import logging
 import math
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, Iterable, List, Optional, Set, Tuple
 
 import matplotlib
 matplotlib.use("Agg")
@@ -10,18 +13,95 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
+from qpcr_pipeline.control_roles import ROLE_NTC, ROLE_STANDARD
 from qpcr_pipeline.io_utils import format_temp_label, safe_filename_part, unique_temps_sorted
 from qpcr_pipeline.thresholds import DEFAULT_THRESHOLDS, QCThresholds
+
+logger = logging.getLogger("qpcr_pipeline")
 
 plt.rcParams["svg.fonttype"] = "none"
 plt.rcParams["font.family"] = "DejaVu Sans"
 
-SAMPLE_PALETTE = ["#00897B", "#1565C0", "#D81B60", "#F4511E", "#6A1B9A", "#2E7D32"]
+# 12 perceptually distinct non-red colors (reserving red/crimson hues for NTCs)
+SAMPLE_PALETTE = [
+    "#00897B", "#1565C0", "#7B1FA2", "#EF6C00", "#2E7D32", "#0097A7",
+    "#D97706", "#3949AB", "#558B2F", "#6D4C41", "#0288D1", "#455A64",
+]
+NTC_PALETTE = ["#C62828", "#E53935", "#AD1457", "#B71C1C"]
 
 
-def get_sample_color_map(samples: List[str]) -> Dict[str, str]:
-    """Assign a consistent distinct color to each sample."""
-    return {s: SAMPLE_PALETTE[i % len(SAMPLE_PALETTE)] for i, s in enumerate(samples)}
+def _hsv_to_hex(h_deg: float, s: float, v: float) -> str:
+    r, g, b = colorsys.hsv_to_rgb((h_deg % 360.0) / 360.0, s, v)
+    return f"#{int(round(r * 255)):02X}{int(round(g * 255)):02X}{int(round(b * 255)):02X}"
+
+
+def _next_distinct_color(palette: List[str], used: Set[str], seed_idx: int, *, red_only: bool = False) -> str:
+    for col in palette:
+        if col.upper() not in used:
+            return col
+    max_attempts = 1024
+    for step in range(max_attempts):
+        idx = seed_idx + step
+        if red_only:
+            # 24 x 5 x 5 non-colliding red/crimson HSV grid (600 distinct hexes >= 384-well plate)
+            hue = (338.0 + ((idx % 24) * (40.0 / 24.0))) % 360.0
+            sat = 0.56 + 0.11 * ((idx // 24) % 5)
+            val = 0.44 + 0.14 * ((idx // 120) % 5)
+        else:
+            # Golden-angle step mapped strictly outside red band [338..360, 0..22]
+            hue = 25.0 + ((idx * 137.508) % 310.0)
+            sat = 0.62 + 0.09 * (idx % 4)
+            val = 0.54 + 0.11 * ((idx // 4) % 4)
+        cand = _hsv_to_hex(hue, sat, val)
+        if cand.upper() not in used:
+            return cand
+    logger.warning("Distinct color pool exhausted after %d attempts; reusing palette entry.", max_attempts)
+    return palette[seed_idx % len(palette)]
+
+
+def get_sample_color_map(
+    samples: List[str],
+    *,
+    ntc_samples: Optional[Iterable[str]] = None,
+    custom_colors: Optional[Dict[str, str]] = None,
+) -> Dict[str, str]:
+    """Assign a distinct color to each sample, reserving red hues for NTCs and honoring custom hex overrides."""
+    custom_exact = {str(k).strip(): str(v).upper() for k, v in (custom_colors or {}).items()}
+    custom_ci = {k.lower(): v for k, v in custom_exact.items()}
+    ntc_set = {str(s).strip() for s in (ntc_samples or []) if s and str(s).strip()}
+    ntc_ci = {s.lower() for s in ntc_set}
+
+    result: Dict[str, str] = {}
+    used: Set[str] = set()
+
+    for s in samples:
+        key = str(s).strip()
+        col = custom_exact.get(key) or custom_ci.get(key.lower())
+        if col:
+            result[s] = col
+            used.add(col.upper())
+
+    ntc_idx = 0
+    for s in samples:
+        if s in result:
+            continue
+        key = str(s).strip()
+        if key in ntc_set or key.lower() in ntc_ci:
+            col = _next_distinct_color(NTC_PALETTE, used, ntc_idx, red_only=True)
+            result[s] = col
+            used.add(col.upper())
+            ntc_idx += 1
+
+    std_idx = 0
+    for s in samples:
+        if s in result:
+            continue
+        col = _next_distinct_color(SAMPLE_PALETTE, used, std_idx, red_only=False)
+        result[s] = col
+        used.add(col.upper())
+        std_idx += 1
+
+    return result
 
 
 def save_dual(
@@ -71,6 +151,16 @@ def _cq_comparison_grid(n_oligos: int, max_temps: int) -> Tuple[int, int, float,
     return best[2], best[3], best[4], best[5]
 
 
+def _role_group_rank(role: Optional[str]) -> int:
+    if role == ROLE_STANDARD:
+        return 0
+    if role == "positive":
+        return 1
+    if role == ROLE_NTC:
+        return 3
+    return 2
+
+
 def plot_cq_comparison(
     summary_df: pd.DataFrame,
     png_dir: Path,
@@ -78,10 +168,15 @@ def plot_cq_comparison(
     base_name: str,
     color_map: Dict[str, str],
     thresholds: QCThresholds = DEFAULT_THRESHOLDS,
+    role_map: Optional[Dict[str, str]] = None,
 ) -> Path:
     """Bar chart comparing Mean Cq across oligo combinations, temperatures, and samples."""
     oligos = list(dict.fromkeys(summary_df["Oligo_Combination"]))
-    samples = list(dict.fromkeys(summary_df["Template"]))
+    raw_samples = list(dict.fromkeys(summary_df["Template"]))
+    if role_map:
+        samples = sorted(raw_samples, key=lambda s: _role_group_rank(role_map.get(s)))
+    else:
+        samples = raw_samples
     n_oligos = max(1, len(oligos))
     max_temps = max(
         (summary_df[summary_df["Oligo_Combination"] == o]["Annealing_Temp_C"].nunique(dropna=False) for o in oligos),
@@ -99,7 +194,24 @@ def plot_cq_comparison(
     )
 
     n_s = max(1, len(samples))
-    width = min(0.36, 0.72 / n_s)
+    if role_map:
+        ranks = [_role_group_rank(role_map.get(s)) for s in samples]
+        n_gaps = sum(1 for i in range(1, len(ranks)) if ranks[i] != ranks[i - 1])
+    else:
+        ranks = [0] * len(samples)
+        n_gaps = 0
+    gap_units = 0.35
+    total_units = n_s + n_gaps * gap_units
+    width = min(0.36, 0.78 / max(1.0, total_units))
+    rel_centers: List[float] = []
+    cur = 0.0
+    for i in range(len(samples)):
+        if i > 0 and role_map and ranks[i] != ranks[i - 1]:
+            cur += gap_units
+        rel_centers.append(cur + 0.5)
+        cur += 1.0
+    mid = cur / 2.0
+    offsets = [(c - mid) * width for c in rel_centers]
 
     for ax, oligo in zip(axes_flat, oligos):
         sub = summary_df[summary_df["Oligo_Combination"] == oligo].sort_values("Annealing_Temp_C")
@@ -107,7 +219,7 @@ def plot_cq_comparison(
         x = np.arange(len(temps))
 
         for s_idx, tmpl in enumerate(samples):
-            offset = (s_idx - (n_s - 1) / 2.0) * width
+            offset = offsets[s_idx]
             vals, errs, raws = [], [], []
             for t in temps:
                 if pd.isna(t):
@@ -147,15 +259,28 @@ def plot_cq_comparison(
     for r_idx in range(nrows):
         axes[r_idx, 0].set_ylabel("Mean Cq (cycles)", fontsize=10, fontweight="bold")
     handles, labels = axes_flat[0].get_legend_handles_labels()
-    leg_y = 0.89 if nrows == 1 else max(0.86, 1.0 - 0.60 / fig_h)
-    top_rect = 0.83 if nrows == 1 else max(0.80, 1.0 - 1.10 / fig_h)
+    if not oligos:
+        axes_flat[0].set_axis_off()
+        axes_flat[0].text(0.5, 0.5, "No summary rows available", ha="center", va="center", fontsize=11, transform=axes_flat[0].transAxes)
+        fig.tight_layout(rect=[0, 0.02, 1, 0.89])
+        return save_dual(fig, png_dir, svg_dir, base_name, "Cq_Comparison")
+    ncol_leg = min(4, max(1, len(samples)))
+    leg_rows = math.ceil(len(samples) / ncol_leg)
+    bot_rect = min(0.28, 0.08 + 0.055 * leg_rows)
+    top_rect = 0.89 if nrows == 1 else max(0.84, 1.0 - 0.65 / fig_h)
     fig.legend(
         handles, labels,
-        loc="upper center", bbox_to_anchor=(0.5, leg_y),
-        ncol=min(4, max(1, len(samples))), frameon=True, fontsize=9.5,
+        loc="lower center", bbox_to_anchor=(0.5, 0.01),
+        ncol=ncol_leg, frameon=True, fontsize=9.5,
     )
-    fig.tight_layout(rect=[0, 0, 1, top_rect])
+    fig.tight_layout(rect=[0, bot_rect, 1, top_rect])
     return save_dual(fig, png_dir, svg_dir, base_name, "Cq_Comparison")
+
+
+def _unique_tag(label: str) -> str:
+    """Return filesystem-safe label plus short SHA-256 suffix to prevent sanitizer collisions."""
+    digest = hashlib.sha256(str(label).encode("utf-8")).hexdigest()[:8]
+    return f"{safe_filename_part(label)}_{digest}"
 
 
 def plot_single_panel(
@@ -168,6 +293,7 @@ def plot_single_panel(
     svg_dir: Path,
     base_name: str,
     color_map: Dict[str, str],
+    sample_tag: Optional[str] = None,
 ) -> Tuple[Path, Path]:
     """Generate individual Amplification & Melt Peak plots for one (Oligo, Temp) condition."""
     fig_a, ax_a = plt.subplots(figsize=(5.1, 3.35))
@@ -192,11 +318,15 @@ def plot_single_panel(
     ax_a.grid(True, which="major", linestyle=":", alpha=0.55, color="#B0B0B0")
     ax_a.tick_params(labelsize=8, direction="in", top=True, right=True)
     if seen_a:
-        ax_a.legend(fontsize=8, loc="upper left", frameon=True, framealpha=0.88)
+        ax_a.legend(
+            fontsize=7.5, loc="upper center", bbox_to_anchor=(0.5, -0.18),
+            ncol=min(3, len(seen_a)), frameon=True, framealpha=0.88,
+        )
     fig_a.tight_layout()
     t_str = "na" if pd.isna(temp) else (f"{int(temp)}" if float(temp).is_integer() else f"{temp}")
     safe_oligo = safe_filename_part(oligo)
-    amp_png = save_dual(fig_a, png_dir, svg_dir, base_name, f"{safe_oligo}_{t_str}C_Row{row_ch}_amp")
+    tag_part = f"_{_unique_tag(sample_tag)}" if sample_tag else ""
+    amp_png = save_dual(fig_a, png_dir, svg_dir, base_name, f"{safe_oligo}_{t_str}C_Row{row_ch}{tag_part}_amp")
 
     fig_m, ax_m = plt.subplots(figsize=(5.1, 3.35))
     seen_m = set()
@@ -216,9 +346,12 @@ def plot_single_panel(
     ax_m.grid(True, which="major", linestyle=":", alpha=0.55, color="#B0B0B0")
     ax_m.tick_params(labelsize=8, direction="in", top=True, right=True)
     if seen_m:
-        ax_m.legend(fontsize=8, loc="lower right", frameon=True, framealpha=0.88)
+        ax_m.legend(
+            fontsize=7.5, loc="upper center", bbox_to_anchor=(0.5, -0.18),
+            ncol=min(3, len(seen_m)), frameon=True, framealpha=0.88,
+        )
     fig_m.tight_layout()
-    melt_png = save_dual(fig_m, png_dir, svg_dir, base_name, f"{safe_oligo}_{t_str}C_Row{row_ch}_melt")
+    melt_png = save_dual(fig_m, png_dir, svg_dir, base_name, f"{safe_oligo}_{t_str}C_Row{row_ch}{tag_part}_melt")
 
     return amp_png, melt_png
 
@@ -237,7 +370,8 @@ def plot_oligo_combined(
     samples = list(dict.fromkeys(w["Template"] for w in sub_wells))
     linestyles = ["-", "--", "-.", ":"]
 
-    fig, axes = plt.subplots(len(temps), 2, figsize=(12.5, 3.2 * len(temps)), squeeze=False)
+    fig_h = 3.2 * len(temps) + 0.65
+    fig, axes = plt.subplots(len(temps), 2, figsize=(12.5, fig_h), squeeze=False)
     fig.suptitle(f"{oligo} — Amplification & Melt Curves", fontsize=13, fontweight="bold", y=0.98)
 
     for r_idx, temp in enumerate(temps):
@@ -251,7 +385,7 @@ def plot_oligo_combined(
             col = color_map[tmpl]
             ls = linestyles[s_idx % len(linestyles)]
             for i, w in enumerate(tw):
-                lbl = f"{tmpl} (n={len(tw)})" if i == 0 else None
+                lbl = (f"{tmpl} (n={len(tw)})" if len(temps) == 1 else tmpl) if i == 0 else None
                 if len(w["cycs"]):
                     ax_amp.plot(w["cycs"], w["fls"], color=col, linestyle=ls, linewidth=1.6, alpha=0.88, label=lbl)
                 if len(w["tmps"]):
@@ -262,7 +396,6 @@ def plot_oligo_combined(
         ax_amp.set_xlabel("Cycle", fontsize=9)
         ax_amp.set_ylabel("RFU", fontsize=9)
         ax_amp.grid(True, linestyle=":", alpha=0.5)
-        ax_amp.legend(fontsize=8, loc="upper left")
 
         ax_melt.set_title(f"{t_lbl} — Melt Curve (-dF/dT)", fontsize=10, fontweight="bold")
         ax_melt.set_xlabel("Temperature (°C)", fontsize=9)
@@ -272,7 +405,25 @@ def plot_oligo_combined(
         melt_max = max(melt_vals) if melt_vals else 50.0
         ax_melt.set_ylim(-10, max(50.0, melt_max * 1.18))
         ax_melt.grid(True, linestyle=":", alpha=0.5)
-        ax_melt.legend(fontsize=8, loc="upper left")
 
-    fig.tight_layout(rect=[0, 0, 1, 0.95])
+    handles, labels = [], []
+    seen_labels: Set[str] = set()
+    for ax in axes.ravel():
+        h_list, l_list = ax.get_legend_handles_labels()
+        for h, lbl in zip(h_list, l_list):
+            if lbl not in seen_labels:
+                seen_labels.add(lbl)
+                handles.append(h)
+                labels.append(lbl)
+    bot_rect = 0.0
+    if handles:
+        ncol_leg = min(4, len(handles))
+        leg_rows = math.ceil(len(handles) / ncol_leg)
+        bot_rect = min(0.30, 0.07 + 0.055 * leg_rows)
+        fig.legend(
+            handles, labels,
+            loc="lower center", bbox_to_anchor=(0.5, 0.01),
+            ncol=ncol_leg, frameon=True, fontsize=8.5,
+        )
+    fig.tight_layout(rect=[0, bot_rect, 1, 0.95])
     return save_dual(fig, png_dir, svg_dir, base_name, safe_filename_part(oligo))

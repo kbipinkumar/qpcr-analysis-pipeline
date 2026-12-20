@@ -408,3 +408,70 @@ def test_parse_xlsx_recipe_accepts_bracketed_unit_total_label(tmp_path):
     assert headers == ["Component", "1: Mix A (µL)", "2: Mix B (µL)"]
     assert total_vol == "10"
     assert [r[0] for r in recipe_rows] == ["Buffer", "Primer F", "Primer R", "Total RNA input", "Water", "Total Volume [µL]"]
+
+
+def test_parse_md_sample_concentrations_and_rdml_quantity(tmp_path):
+    import pytest
+    import zipfile
+    from qpcr_pipeline.design_parser import parse_md_design
+    from qpcr_pipeline.errors import InputError
+    from qpcr_pipeline.rdml_parser import parse_rdml
+
+    md = tmp_path / "notes.md"
+    md.write_text(
+        "Operator: Jane Doe\n\n## Sample Concentrations\n"
+        "| Sample | Concentration (copies/uL) | Curve_ID | Colour |\n"
+        "| --- | --- | --- | --- |\n"
+        "| STD-W-1 | 1e7 | Water | #1a2b3c |\n"
+        "| UNK-1 | | Buffer_X | <Hex code 1> |\n\n"
+        "- [NTC_1] - [Color: #f00]\n",
+        encoding="utf-8",
+    )
+    info = parse_md_design(md)
+    assert info["sample_concentrations"] == [
+        {"sample": "STD-W-1", "target": None, "concentration": 1e7, "unit": "copies/uL", "curve_id": "Water", "color": "#1A2B3C"},
+        {"sample": "UNK-1", "target": None, "concentration": None, "unit": None, "curve_id": "Buffer_X", "color": None},
+    ]
+    assert info["sample_colors"] == {"STD-W-1": "#1A2B3C", "NTC_1": "#FF0000"}
+
+    bad_hex_md = tmp_path / "bad_hex.md"
+    bad_hex_md.write_text("- [STD1] - [Color: not-a-hex]\n", encoding="utf-8")
+    with pytest.raises(InputError, match="Invalid hex color"):
+        parse_md_design(bad_hex_md)
+
+    bad_md = tmp_path / "bad.md"
+    bad_md.write_text("## Sample Concentrations\n| Sample | Curve_ID |\n| --- | --- |\n| S1 | |\n", encoding="utf-8")
+    with pytest.raises(InputError, match="must specify Concentration or Curve_ID"):
+        parse_md_design(bad_md)
+
+    for bad_conc in ("nan", "inf", "-inf", "0", "-5"):
+        nf_md = tmp_path / f"bad_conc_{bad_conc}.md"
+        nf_md.write_text(
+            f"## Sample Concentrations\n| Sample | Concentration (copies/uL) |\n| --- | --- |\n| S1 | {bad_conc} |\n",
+            encoding="utf-8",
+        )
+        with pytest.raises(InputError, match="finite and > 0"):
+            parse_md_design(nf_md)
+
+    rdml = tmp_path / "14-12-2026 - RdmlQty.rdml"
+    rdml_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<rdml xmlns="http://www.rdml.org">'
+        '<dye id="SYBR"/>'
+        '<sample id="STD1"><type>std</type><quantity><value>1e4</value><unit>copies/uL</unit></quantity></sample>'
+        '<target id="T1"><dyeId>SYBR</dyeId></target>'
+        '<thermalCyclingConditions id="TC1"><lidTemperature>105</lidTemperature>'
+        '<step><nr>1</nr><temperature><temperature>60</temperature><measure>real time</measure></temperature></step>'
+        '</thermalCyclingConditions>'
+        '<experiment id="E1"><run id="R1"><pcrFormat><rows>8</rows><columns>12</columns></pcrFormat>'
+        '<thermalCyclingConditions>TC1</thermalCyclingConditions>'
+        '<react id="1"><sample id="STD1"/><data><tar id="T1"/><cq>21.5</cq><adp><cyc>1</cyc><fluor>100</fluor></adp></data></react>'
+        '</run></experiment></rdml>'
+    )
+    with zipfile.ZipFile(rdml, "w") as zf:
+        zf.writestr("rdml_data.xml", rdml_xml)
+    _, wells = parse_rdml(rdml)
+    assert wells[0]["Concentration"] == pytest.approx(1e4)
+    assert wells[0]["Conc_Unit"] == "copies/uL"
+    assert wells[0]["Conc_Source"] == "file:rdml_sample_quantity"
+    assert wells[0]["Control_Role"] == "standard"

@@ -26,8 +26,12 @@ qpcr_pipeline/
 ├── oligo_fluor_pptx.py      # Oligo fluorescence 16:9 PowerPoint deck builder
 ├── oligo_fluor_reports.py   # Oligo fluorescence Markdown, LaTeX, and PDF report builder
 ├── oligo_fluor_pipeline.py  # End-to-end orchestration for oligo fluorescence mode
-├── control_roles.py  # Control role mapping (`ntc`, `positive`, `sample`, `unknown`) & CLI overrides
+├── control_roles.py  # Control role mapping (`ntc`, `positive`, `standard`, `sample`, `unknown`) & CLI overrides
 ├── qc_metrics.py     # Cq_Adj, Amp %, ΔCq, summary aggregation, replicate variation QC flags
+├── standard_curve.py # Standard-curve concentration merging, Curve_ID resolution, OLS & back-calculation
+├── lod_loq.py        # CLSI EP17-A2 LoB/LoD/LoQ and optional Probit LoD
+├── quant_plotting.py # Standard-curve and LoD/hit-rate dual PNG/SVG plots
+├── quant_sections.py # Quantitative Markdown, LaTeX, and PPTX table/figure sections
 ├── classification.py # Opt-in operational target classification (`--classify`, `--low-rox-fraction`)
 ├── plotting.py       # Dual 240-DPI PNG and Inkscape-editable SVG (`svg.fonttype = "none"`) plots
 ├── control_chart.py  # Opt-in positive-vs-negative-control summary chart (`--control-chart`)
@@ -59,7 +63,7 @@ qpcr_pipeline/
 4. **Slide & Report Structure**:
    - **Title Slide**: Parse `<Date> - <Experiment Title>` from the filename stem; `<Experiment Title>` is the main title and `<Date>` is the sub-header (no footer on Slide 1).
    - **Slide 2**: Structured 2-column cards (`Run & Assay Metadata`, `Oligo Combinations & Gradient Mapping`, `Thermal & Detection Settings`) + bottom summary banner.
-   - **Individual Target + Temp Slides**: `<Oligo> - <Temp>.0 °C (Row <Row>)` with side-by-side Amplification & Melt Peak (`60–95 °C`), right-side rounded-pill legend badges (one per sample), and well-wise table.
+   - **Individual Target + Temp Slides**: `<Oligo> - <Temp>.0 °C (Row <Row>)` for gradient non-quantitative runs (`is_gradient and not quant_active`), or `<Oligo> - <Temp>.0 °C` for non-gradient and quantitative runs, with side-by-side Amplification & Melt Peak (`60–95 °C`) and right-side rounded-pill legend badges (compacted to 2 columns above `y = 4.15"` when `> 4` templates). Non-quantitative runs (`≤ 15` replicates) show the well-wise replicate table; quantitative runs (or `> 15` replicates) show a concise 6-column overview table (`Sample`, `Role`, `Amp (n/N)`, `Mean Cq ± SD`, `%CV`, `Melt Peak (Tm °C)`) followed by dedicated per-sample detail slides with individual amp/melt curves and replicate tables.
    - **Final Slide & Final Report Section (`QC & Diagnostics`)**: Summarize call rate and explicitly call out wide replicate variation (`SD_Cq >= 1.0`, `CV >= 5%`, `Tm SD > 1.5 °C`, or partial dropouts) with well IDs.
    - **Footers (Slides 2+)**: Left = `<Date>`, Center = `Operator: <Name>`, Right = Slide Number.
 5. **Inkscape SVG & LaTeX Margins**:

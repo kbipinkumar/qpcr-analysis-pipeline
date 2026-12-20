@@ -8,10 +8,11 @@ Unified qPCR and oligo-fluorescence analysis and multi-format reporting pipeline
 ## Dependencies
 
 ### Python (`>= 3.10`)
-- **Core runtime** (installed automatically via `pip`): `numpy>=1.24`, `pandas>=2.0`, `openpyxl>=3.1`, `matplotlib>=3.7`, `python-pptx>=0.6.21`, `pypdfium2>=4.0`, `pillow>=10.0`
+- **Core runtime** (installed automatically via `pip`): `numpy>=1.24`, `pandas>=2.0`, `openpyxl>=3.1`, `matplotlib>=3.7`, `python-pptx>=0.6.21`, `pypdfium2>=4.0`, `pillow>=10.0`, `scipy>=1.10`
 - **Optional extras**:
   - `.[test]`: `pytest>=7.0`
   - `.[telemetry]`: `qslib>=0.15,<0.16` (for `--telemetry on`)
+  - `.[probit]`: `statsmodels>=0.14` (for `--lod-method probit|both`)
 
 ### External Tools (Windows & Linux)
 - **`pdflatex` (optional, for PDF reports)**:
@@ -79,6 +80,8 @@ Optional overrides:
 - `--crossval-tol <X>`: Max `|ΔCq|` tolerance for `PASS`/`FAIL` cross-validation verdict
 - `--telemetry off|on`: Extract optional `qslib` instrument telemetry from `.eds` (requires `pip install -e ".[telemetry]"`, default `off`)
 - `--mode auto|qpcr|oligo-fluorescence`: Analysis mode (`auto` detects non-qPCR oligo fluorescence `.eds` acquisitions)
+- `--lod-method ep17|probit|both|none`: LoB/LoD/LoQ method when standard curves are present (default `ep17`; `probit`/`both` require `pip install -e ".[probit]"`)
+- `--no-standard-curve`: Disable automatic standard-curve and LoB/LoD/LoQ analysis
 - `--version`: Print resolved package version and `git describe` tag
 
 ## EDS Support & Anti-Fabrication
@@ -133,3 +136,20 @@ Two companion agent skills are shipped under `.agents/skills/`:
 ## LLM Disclosure
 
 LLM-based coding assistants were used to help author, refactor, and document parts of this repository (including tests and the companion agent skills under `.agents/skills/`). The analysis pipeline itself (`qpcr_pipeline`) is entirely deterministic, offline Python and makes no LLM calls at runtime; all code, analytical behavior, and deliverables remain subject to human review, the automated guard/unit test suite, and `provenance.json` tracking.
+
+## Subdirectories & System Boundaries
+- `qpcr_pipeline`: [./AGENTS.md#package-layout](./AGENTS.md#package-layout) - Core offline qPCR (`.rdml`, `.eds`) and oligo-fluorescence (`.eds`) parsers, QC/classification/cross-validation metrics, PNG/SVG plotting, 16:9 PPTX assembly, Markdown/LaTeX/PDF reporting, and provenance tracking.
+- `scripts`: [./scripts/check_test_delta.py](./scripts/check_test_delta.py) - CI/maintenance utilities (`check_test_delta.py`) enforcing test updates alongside watched parser, parameter, and QC changes.
+
+## Global Invariants
+- **Anti-Fabrication & Metadata Provenance**: Metadata fields missing from run archives remain `None` (`"not_recorded"` / `"not_parsed"` in `_sources`), `Task` and `Sample_Type` are never overwritten by CLI role overrides, and heuristic parameters remain isolated in frozen `EdsAnalysisParams` / `QCThresholds` dataclasses (`[qpcr_pipeline/eds_v1_vendor.py:_finalize_sources]`, `[qpcr_pipeline/control_roles.py:apply_cli_control_overrides]`, `[qpcr_pipeline/thresholds.py:QCThresholds]`).
+- **Mode & Flag Compatibility**: Oligo-fluorescence mode explicitly rejects `--cq-source vendor`, `--pptx`, `--crossvalidate`, and `--telemetry on` with `InputError`, and `--mode auto` will not bypass `--cq-source vendor` (`[qpcr_pipeline/cli.py:_run]`).
+- **Atomic Output & Provenance Lifecycle**: `preflight_output_dirs()` checks for file locks before writing; outputs are written via `atomic_write_text()`, and `provenance.json` (`schema_version=8`) is written provisionally as `"incomplete"` and finalized last as `"complete"`, `"incomplete"` (`PartialOutput`), or `"failed"` (`[qpcr_pipeline/io_utils.py:preflight_output_dirs]`, `[qpcr_pipeline/cli.py:_run]`).
+- **Inkscape-Editable Plots**: All plotting modules use the `Agg` backend and `svg.fonttype = "none"` (`[qpcr_pipeline/plotting.py:save_dual]`, `[qpcr_pipeline/oligo_fluor_plotting.py:plt.rcParams]`).
+
+## Global Side Effects
+- **Output Artifacts**: Creates `<stem>_rdml/` or `<stem>_eds/` subdirectories (`csv/`, `png/`, `svg/`, `markdown/`, `latex/`, `pdf/`, `pptx/`) and `provenance.json` next to the input file (`[qpcr_pipeline/cli.py:output_dir_for]`, `[qpcr_pipeline/cli.py:_run]`).
+- **External Subprocesses**: Invokes `git` for repository version/dirty-state provenance and `pdflatex` (when available) for PDF report compilation (`[qpcr_pipeline/provenance.py:get_pipeline_info]`, `[qpcr_pipeline/report_sections.py:compile_tex_to_pdf]`).
+
+## System Verification
+- Run: `pytest`

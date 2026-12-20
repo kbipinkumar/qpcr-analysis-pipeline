@@ -19,7 +19,7 @@ from qpcr_pipeline.thresholds import DEFAULT_THRESHOLDS, QCThresholds
 logger = logging.getLogger("qpcr_pipeline")
 
 PACKAGE_NAME = "qpcr-analysis-pipeline"
-ENV_PACKAGES = ("numpy", "pandas", "matplotlib", "openpyxl", "python-pptx", "pillow")
+ENV_PACKAGES = ("numpy", "pandas", "matplotlib", "openpyxl", "python-pptx", "pillow", "scipy")
 
 
 def sha256_file(path: Path, chunk_size: int = 65536) -> str:
@@ -225,6 +225,7 @@ def build_provenance(
     telemetry: Optional[Dict[str, Any]] = None,
     task_values: Optional[Dict[str, int]] = None,
     sample_type_values: Optional[Dict[str, int]] = None,
+    curve_id_sources: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Any]:
     """Assemble the schema_version=3 provenance dictionary."""
     out_resolved = out_root.resolve()
@@ -284,6 +285,8 @@ def build_provenance(
         derived_out["task_values"] = dict(task_values)
     if sample_type_values is not None:
         derived_out["sample_type_values"] = dict(sample_type_values)
+    if curve_id_sources is not None:
+        derived_out["curve_id_sources"] = dict(curve_id_sources)
 
     prov = {
         "schema_version": 8,

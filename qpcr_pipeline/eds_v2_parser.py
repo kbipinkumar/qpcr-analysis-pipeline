@@ -298,15 +298,25 @@ def _parse_eds_v2(
     )
     setup_by_idx = {w["index"]: w for w in plate.get("wells", [])}
     setup_task_by_key: Dict[Tuple[int, str], Optional[str]] = {}
+    setup_qty_by_key: Dict[Tuple[int, str], float] = {}
     for w in plate.get("wells", []):
         w_idx = w.get("index")
         if w_idx is None:
             continue
         for ta in w.get("targetAssignments") or []:
             if isinstance(ta, dict) and ta.get("targetName"):
+                t_name_key = str(ta["targetName"])
                 t_val = str(ta.get("task") or "").strip() or None
                 if t_val is not None:
-                    setup_task_by_key[(w_idx, str(ta["targetName"]))] = t_val
+                    setup_task_by_key[(w_idx, t_name_key)] = t_val
+                q_raw = ta.get("quantity")
+                if isinstance(q_raw, (int, float)) and not isinstance(q_raw, bool) and np.isfinite(q_raw) and q_raw > 0:
+                    setup_qty_by_key[(w_idx, t_name_key)] = float(q_raw)
+                elif q_raw is not None and str(q_raw).strip() != "":
+                    s_name = str(w.get("sampleName") or "").strip() or f"well_index={w_idx}"
+                    msg = f"Invalid or non-positive quantity {q_raw!r} in plate_setup.json for sample '{s_name}' (target '{t_name_key}'); treating as missing."
+                    logger.warning(msg)
+                    warnings.append(msg)
     sample_type_by_name: Dict[str, Optional[str]] = {}
     dup_sample_names: Set[str] = set()
     for s in plate.get("samples", []):
@@ -414,6 +424,8 @@ def _parse_eds_v2(
                 well_id=well,
             )
 
+            raw_qty = setup_qty_by_key.get((idx, target))
+            conc = float(raw_qty) if raw_qty is not None else np.nan
             wells.append({
                 "Reaction_ID": idx + 1,
                 "Well": well,
@@ -428,6 +440,10 @@ def _parse_eds_v2(
                 "Control_Role": ctrl_role,
                 "Control_Role_Source": ctrl_src,
                 "Control_Role_Basis": ctrl_basis,
+                "Concentration": conc,
+                "Conc_Unit": None,
+                "Conc_Source": "file:eds_v2_plate_setup" if not np.isnan(conc) else "not_recorded",
+                "Curve_ID": None,
                 "Cq": cq,
                 "Cq_Adj": thresholds.undetermined_cq if np.isnan(cq) else cq,
                 "Cq_Source": "vendor",
