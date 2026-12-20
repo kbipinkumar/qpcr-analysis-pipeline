@@ -211,3 +211,19 @@ def test_shared_amplified_ntc_back_calculated_per_curve():
     res = compute_lob_lod_loq(a_df, c_df, lod_method="ep17").iloc[0]
     assert res["Blank_Amp_Count"] == 2
     assert res["LoB"] > 0.0
+
+
+def test_failed_blank_conversion_reports_nan_lob_and_keeps_amp_count():
+    df = _make_plate_df(
+        blank_concs=[None, None],
+        std_levels=[(1e4, [True, True]), (1e3, [True, True]), (1e2, [True, True])],
+    )
+    c_df, a_df = fit_standard_curves(df)
+    a_df.loc[a_df["Control_Role"] == "ntc", "Amplified"] = True
+    a_df.loc[a_df["Control_Role"] == "ntc", "Cq"] = [30.0, np.nan]  # one convertible, one missing Cq
+    a_df.loc[a_df["Control_Role"] == "ntc", "Back_Calc_Conc"] = np.nan
+    warns = []
+    res = compute_lob_lod_loq(a_df, c_df, lod_method="ep17", warnings_out=warns).iloc[0]
+    assert res["Blank_Amp_Count"] == 2
+    assert np.isnan(res["LoB"])
+    assert any("LoB unavailable" in w for w in warns)

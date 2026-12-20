@@ -225,6 +225,7 @@ def compute_lob_lod_loq(
         c_intercept = crow.get("Intercept")
         blank_vals: List[float] = []
         k_amp = 0
+        lob_incomplete = False
         for _, brow in blanks_df.iterrows():
             if not bool(brow.get("Amplified")):
                 blank_vals.append(0.0)
@@ -248,14 +249,18 @@ def compute_lob_lod_loq(
             if not np.isnan(converted):
                 blank_vals.append(converted)
             else:
+                lob_incomplete = True
                 msg = (
                     f"Amplified blank well {brow.get('Well')} in {g_lbl} could not be converted to concentration; "
-                    f"counted in Blank_Amp_Count without substituting 0.0."
+                    f"counted in Blank_Amp_Count and marking LoB unavailable (NaN)."
                 )
                 logger.warning(msg)
                 if warnings_out is not None:
                     warnings_out.append(msg)
-        lob = _compute_lob(np.array(blank_vals, dtype=float), k_amp, thresholds, g_lbl, warnings_out)
+        if lob_incomplete:
+            lob = np.nan
+        else:
+            lob = _compute_lob(np.array(blank_vals, dtype=float), k_amp, thresholds, g_lbl, warnings_out)
 
         std_df = sub_ot[(sub_ot["Control_Role"] == ROLE_STANDARD) & (sub_ot["Curve_ID"] == cid) & sub_ot["Concentration"].notna() & (sub_ot["Concentration"] > 0)]
 
