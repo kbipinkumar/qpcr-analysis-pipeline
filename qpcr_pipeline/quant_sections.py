@@ -104,14 +104,15 @@ def format_quant_tex(
     if lod_df is not None and not lod_df.empty:
         parts.append(
             "\n\\subsection*{LoB, LoD, \\& LoQ Summary}\n\\footnotesize\n"
-            "\\begin{tabular}{@{}l l l c c l c l c@{}}\n\\toprule\n"
-            "\\textbf{Oligo} & \\textbf{Curve\\_ID} & \\textbf{Unit} & \\textbf{LoB} & "
+            "\\begin{tabular}{@{}l c l l c c l c l c@{}}\n\\toprule\n"
+            "\\textbf{Oligo} & \\textbf{Temp} & \\textbf{Curve\\_ID} & \\textbf{Unit} & \\textbf{LoB} & "
             "\\textbf{LoD (EP17)} & \\textbf{Method} & \\textbf{LoD (Probit)} & \\textbf{Probit} & \\textbf{LoQ} \\\\\n\\midrule\n"
         )
         for _, r in lod_df.iterrows():
+            t_disp = "n/a" if pd.isna(r["Annealing_Temp_C"]) else f"{r['Annealing_Temp_C']:g} °C"
             unit_d = r["Conc_Unit"] or "n/a"
             parts.append(
-                f"{tex_escape(str(r['Oligo_Combination']))} & {tex_escape(str(r['Curve_ID']))} & {tex_escape(str(unit_d))} & "
+                f"{tex_escape(str(r['Oligo_Combination']))} & {tex_escape(t_disp)} & {tex_escape(str(r['Curve_ID']))} & {tex_escape(str(unit_d))} & "
                 f"{_fmt_num(r['LoB'])} & {_fmt_num(r['LoD_EP17'])} & {tex_escape(str(r['LoD_EP17_Method']))} & "
                 f"{_fmt_num(r['LoD_Probit'])} & {tex_escape(str(r['Probit_Status']))} & {_fmt_num(r['LoQ'])} \\\\\n"
             )

@@ -579,3 +579,17 @@ def test_quant_sections_md_image_links_encode_spaces():
     ])
     lines = format_quant_md(curve_df, pd.DataFrame(), [Path("14-12-2026 - Run Name - Standard_Curve_Water.png")])
     assert "![14-12-2026 - Run Name - Standard_Curve_Water](../png/14-12-2026%20-%20Run%20Name%20-%20Standard_Curve_Water.png)" in lines
+
+
+def test_quant_sections_tex_sensitivity_includes_temp_column():
+    from qpcr_pipeline.quant_sections import format_quant_tex
+
+    lod_df = pd.DataFrame([
+        {"Oligo_Combination": "T1", "Annealing_Temp_C": 60.0, "Curve_ID": "Water", "Conc_Unit": "copies", "LoB": 0.0, "LoD_EP17": 100.0, "LoD_EP17_Method": "parametric", "LoD_Probit": np.nan, "Probit_Status": "SKIPPED", "LoQ": 100.0},
+        {"Oligo_Combination": "T1", "Annealing_Temp_C": np.nan, "Curve_ID": "Buffer", "Conc_Unit": "copies", "LoB": 0.0, "LoD_EP17": 200.0, "LoD_EP17_Method": "parametric", "LoD_Probit": np.nan, "Probit_Status": "SKIPPED", "LoQ": 200.0},
+    ])
+    tex = format_quant_tex(pd.DataFrame(), lod_df, [])
+    from qpcr_pipeline.report_sections import tex_escape
+    assert "\\textbf{Oligo} & \\textbf{Temp} & \\textbf{Curve\\_ID}" in tex
+    assert f"T1 & {tex_escape('60 °C')} & Water" in tex
+    assert "T1 & n/a & Buffer" in tex
