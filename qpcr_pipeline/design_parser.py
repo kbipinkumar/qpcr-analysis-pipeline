@@ -1,6 +1,7 @@
 """Parse companion .md design notes and .xlsx setup recipes."""
 
 import logging
+import math
 import re
 import zipfile
 from pathlib import Path
@@ -289,8 +290,10 @@ def _parse_sample_concentrations_table(cols: List[str], rows: List[List[str]]) -
                 conc_val = float(raw_c)
             except ValueError as exc:
                 raise InputError(f"Invalid concentration {raw_c!r} for sample '{sample}' in '## Sample Concentrations'.") from exc
-            if conc_val <= 0:
-                raise InputError(f"Concentration for sample '{sample}' in '## Sample Concentrations' must be > 0 (got {conc_val}).")
+            if not math.isfinite(conc_val) or conc_val <= 0:
+                raise InputError(
+                    f"Concentration for sample '{sample}' in '## Sample Concentrations' must be finite and > 0 (got {conc_val})."
+                )
         if conc_val is None and curve_id is None and color_hex is None and col_idx is None:
             raise InputError(f"Row for sample '{sample}' in '## Sample Concentrations' must specify Concentration or Curve_ID.")
         entries.append({

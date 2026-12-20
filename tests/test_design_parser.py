@@ -444,6 +444,15 @@ def test_parse_md_sample_concentrations_and_rdml_quantity(tmp_path):
     with pytest.raises(InputError, match="must specify Concentration or Curve_ID"):
         parse_md_design(bad_md)
 
+    for bad_conc in ("nan", "inf", "-inf", "0", "-5"):
+        nf_md = tmp_path / f"bad_conc_{bad_conc}.md"
+        nf_md.write_text(
+            f"## Sample Concentrations\n| Sample | Concentration (copies/uL) |\n| --- | --- |\n| S1 | {bad_conc} |\n",
+            encoding="utf-8",
+        )
+        with pytest.raises(InputError, match="finite and > 0"):
+            parse_md_design(nf_md)
+
     rdml = tmp_path / "14-12-2026 - RdmlQty.rdml"
     rdml_xml = (
         '<?xml version="1.0" encoding="UTF-8"?>'
