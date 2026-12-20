@@ -613,3 +613,37 @@ def test_build_quant_slides_paginates_over_12_rows():
     assert len(prs.slides) == 2
     assert len([sh.table for sh in prs.slides[0].shapes if sh.has_table][0].rows) == 13
     assert len([sh.table for sh in prs.slides[1].shapes if sh.has_table][0].rows) == 3
+
+
+def test_pptx_role_map_scoped_per_target_and_detects_conflicts(tmp_path):
+    from qpcr_pipeline.plotting import get_sample_color_map, plot_cq_comparison, plot_oligo_combined
+    from qpcr_pipeline.pptx_builder import build_pptx
+
+    w1, r1, s1 = _make_synthetic_pptx_inputs([("Shared", "standard", 2, 20.0, 1e4)])
+    w2, r2, s2 = _make_synthetic_pptx_inputs([("Shared", "sample", 2, 22.0, None)])
+    w2["Oligo_Combination"] = "TargetY"
+    s2["Oligo_Combination"] = "TargetY"
+    for r in r2:
+        r["Oligo_Combination"] = "TargetY"
+    wells_df = pd.concat([w1, w2], ignore_index=True)
+    summary_df = pd.concat([s1, s2], ignore_index=True)
+    wells_raw = r1 + r2
+    cmap = get_sample_color_map(["Shared"])
+    png_dir, svg_dir, pptx_dir = tmp_path / "png", tmp_path / "svg", tmp_path / "pptx"
+    png_dir.mkdir(); svg_dir.mkdir(); pptx_dir.mkdir()
+    plot_cq_comparison(summary_df, png_dir, svg_dir, "rm", cmap)
+    plot_oligo_combined("TargetX", wells_raw, png_dir, svg_dir, "rm", cmap)
+    plot_oligo_combined("TargetY", wells_raw, png_dir, svg_dir, "rm", cmap)
+
+    out = build_pptx(
+        "rm", "18-12-2026", "RoleScope", "Tester", {"plate_format": "96-well"}, {},
+        [], [], "10 uL", summary_df, wells_df, wells_raw, [], False, cmap,
+        png_dir, svg_dir, pptx_dir, quant_active=True,
+    )
+    prs = Presentation(str(out))
+    tx_detail = [s for s in prs.slides if any(sh.has_text_frame and "TargetX - 60.0 °C — Shared" in sh.text for sh in s.shapes)][0]
+    ty_detail = [s for s in prs.slides if any(sh.has_text_frame and "TargetY - 60.0 °C — Shared" in sh.text for sh in s.shapes)][0]
+    tx_txt = "\n".join(sh.text for sh in tx_detail.shapes if sh.has_text_frame)
+    ty_txt = "\n".join(sh.text for sh in ty_detail.shapes if sh.has_text_frame)
+    assert "Standard |" in tx_txt
+    assert "Sample |" in ty_txt

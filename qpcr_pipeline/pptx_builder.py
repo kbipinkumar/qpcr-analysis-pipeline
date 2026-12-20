@@ -142,16 +142,23 @@ def build_pptx(
         )
 
     # Individual Target + Temperature Slides
-    role_map = (
-        dict(zip(wells_df["Template"], wells_df["Control_Role"]))
-        if "Control_Role" in wells_df.columns
-        else {}
-    )
     for oligo in oligos:
         sub_o = wells_df[wells_df["Oligo_Combination"] == oligo]
         for temp in unique_temps_sorted(sub_o["Annealing_Temp_C"]):
             sub_t = (sub_o[sub_o["Annealing_Temp_C"].isna()] if pd.isna(temp) else sub_o[sub_o["Annealing_Temp_C"] == temp]).copy()
             sub_t = sub_t.sort_values(["Template", "Column"])
+            role_map: Dict[str, str] = {}
+            if "Control_Role" in sub_t.columns:
+                for tmpl_key, grp in sub_t.groupby("Template", sort=False):
+                    roles = sorted({str(r).strip().lower() for r in grp["Control_Role"].dropna() if str(r).strip()})
+                    if len(roles) == 1:
+                        role_map[str(tmpl_key)] = roles[0]
+                    elif len(roles) > 1:
+                        logger.warning(
+                            "Conflicting control roles for Template='%s' in %s (%s): %s; labelling as 'mixed'.",
+                            tmpl_key, oligo, temp, roles,
+                        )
+                        role_map[str(tmpl_key)] = "mixed"
             row_ch = sub_t["Row"].iloc[0]
             tmpls_ordered = ordered_templates(list(dict.fromkeys(sub_t["Template"])), role_map)
             split_mode = quant_active or len(sub_t) > 15

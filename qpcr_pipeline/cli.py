@@ -414,11 +414,14 @@ def _run(args: argparse.Namespace) -> None:
                     control_chart_pngs: List[Path] = []
                     cycle_diagram_png: Optional[Path] = None
                     quant_pngs: List[Path] = []
-                    role_map = (
-                        dict(zip(df_wells["Template"], df_wells["Control_Role"]))
-                        if "Control_Role" in df_wells.columns
-                        else {}
-                    )
+                    role_map: Dict[str, str] = {}
+                    if "Control_Role" in df_wells.columns:
+                        for tmpl_key, grp in df_wells.groupby("Template", sort=False):
+                            roles = sorted({str(r).strip().lower() for r in grp["Control_Role"].dropna() if str(r).strip()})
+                            if len(roles) == 1:
+                                role_map[str(tmpl_key)] = roles[0]
+                            elif len(roles) > 1:
+                                role_map[str(tmpl_key)] = "mixed"
                     if args.stage in ("all", "plots", "reports", "pptx"):
                         current_target = dirs["png"] / f"{base_name} - Cq_Comparison.png"
                         cq_png = plot_cq_comparison(
