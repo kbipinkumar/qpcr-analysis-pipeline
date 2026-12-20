@@ -202,13 +202,12 @@ def build_recipe_slide(
 
 
 def _build_conc_lookup(wells_df: Optional[pd.DataFrame]) -> Dict:
-    """Map (Oligo_Combination, temp_key, Template) -> formatted concentration string."""
+    """Map (Oligo_Combination, temp_key, Template) -> formatted concentration string or 'Mixed'."""
     if wells_df is None or wells_df.empty or "Concentration" not in wells_df.columns:
         return {}
-    has_any = wells_df["Concentration"].notna().any()
-    if not has_any:
+    if not wells_df["Concentration"].notna().any():
         return {}
-    lookup: Dict = {}
+    seen: Dict = {}
     for _, r in wells_df.iterrows():
         conc = r.get("Concentration")
         if pd.isna(conc):
@@ -216,11 +215,11 @@ def _build_conc_lookup(wells_df: Optional[pd.DataFrame]) -> Dict:
         t_val = r.get("Annealing_Temp_C")
         t_key = None if pd.isna(t_val) else float(t_val)
         key = (r["Oligo_Combination"], t_key, r["Template"])
-        if key not in lookup:
-            unit = r.get("Conc_Unit")
-            u_str = f" {str(unit).strip()}" if unit is not None and not pd.isna(unit) and str(unit).strip() else ""
-            lookup[key] = f"{float(conc):.3g}{u_str}"
-    return lookup
+        unit = r.get("Conc_Unit")
+        u_str = str(unit).strip() if unit is not None and not pd.isna(unit) and str(unit).strip() else ""
+        disp = f"{float(conc):.3g} {u_str}" if u_str else f"{float(conc):.3g}"
+        seen.setdefault(key, set()).add(disp)
+    return {k: (next(iter(vals)) if len(vals) == 1 else "Mixed") for k, vals in seen.items()}
 
 
 def build_summary_slides(

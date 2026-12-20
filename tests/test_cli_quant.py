@@ -647,3 +647,20 @@ def test_pptx_role_map_scoped_per_target_and_detects_conflicts(tmp_path):
     ty_txt = "\n".join(sh.text for sh in ty_detail.shapes if sh.has_text_frame)
     assert "Standard |" in tx_txt
     assert "Sample |" in ty_txt
+
+
+def test_build_conc_lookup_flags_mixed_values_and_units():
+    from qpcr_pipeline.pptx_helpers import _build_conc_lookup
+
+    df = pd.DataFrame([
+        {"Oligo_Combination": "T1", "Annealing_Temp_C": 60.0, "Template": "Same", "Concentration": 100.0, "Conc_Unit": "copies"},
+        {"Oligo_Combination": "T1", "Annealing_Temp_C": 60.0, "Template": "Same", "Concentration": 100.0, "Conc_Unit": "copies"},
+        {"Oligo_Combination": "T1", "Annealing_Temp_C": 60.0, "Template": "DiffVal", "Concentration": 100.0, "Conc_Unit": "copies"},
+        {"Oligo_Combination": "T1", "Annealing_Temp_C": 60.0, "Template": "DiffVal", "Concentration": 10.0, "Conc_Unit": "copies"},
+        {"Oligo_Combination": "T1", "Annealing_Temp_C": 60.0, "Template": "DiffUnit", "Concentration": 100.0, "Conc_Unit": "copies"},
+        {"Oligo_Combination": "T1", "Annealing_Temp_C": 60.0, "Template": "DiffUnit", "Concentration": 100.0, "Conc_Unit": "ng"},
+    ])
+    lk = _build_conc_lookup(df)
+    assert lk[("T1", 60.0, "Same")] == "100 copies"
+    assert lk[("T1", 60.0, "DiffVal")] == "Mixed"
+    assert lk[("T1", 60.0, "DiffUnit")] == "Mixed"
