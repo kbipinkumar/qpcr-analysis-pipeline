@@ -197,23 +197,16 @@ def build_pptx(
             sum_sub["_ord"] = sum_sub["Template"].map(lambda t: order_idx.get(t, 999))
             sum_sub = sum_sub.sort_values("_ord").drop(columns=["_ord"])
 
-            wells_map = {
-                tmpl: ", ".join(
-                    f"{rw['Row']}{int(rw['Column']):02d}"
-                    for _, rw in sub_t[sub_t["Template"] == tmpl].iterrows()
-                )
-                for tmpl in tmpls_ordered
-            }
             chunk_size = 9
             sum_chunks = [sum_sub.iloc[i:i + chunk_size] for i in range(0, max(1, len(sum_sub)), chunk_size)]
-            add_concise_sample_table(s, sum_chunks[0], role_map=role_map, wells_map=wells_map)
+            add_concise_sample_table(s, sum_chunks[0], role_map=role_map)
             add_footer(s, slide_num, run_date, meta, operator)
             slide_num += 1
 
             for extra_idx, extra_chunk in enumerate(sum_chunks[1:], start=2):
                 s_ex = prs.slides.add_slide(layout)
                 add_title(s_ex, f"{oligo} - {t_hdr} — Sample Summary ({extra_idx}/{len(sum_chunks)})")
-                add_concise_sample_table(s_ex, extra_chunk, role_map=role_map, wells_map=wells_map, top=1.25, max_height=5.40)
+                add_concise_sample_table(s_ex, extra_chunk, role_map=role_map, top=1.25, max_height=5.40)
                 add_footer(s_ex, slide_num, run_date, meta, operator)
                 slide_num += 1
 

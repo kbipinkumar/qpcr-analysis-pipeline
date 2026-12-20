@@ -98,14 +98,13 @@ def add_concise_sample_table(
     slide,
     summary_rows: pd.DataFrame,
     role_map: Optional[Dict[str, str]] = None,
-    wells_map: Optional[Dict[str, str]] = None,
     left: float = 0.55,
     top: float = 4.30,
     max_height: float = 2.55,
 ) -> None:
     """Render concise per-sample/standard summary table (no replicate clipping)."""
-    headers = ["Sample", "Role", "Wells", "Amp (n/N)", "Mean Cq ± SD", "%CV", "Melt Peak (Tm °C)"]
-    widths = [Inches(2.00), Inches(1.15), Inches(1.65), Inches(1.15), Inches(1.95), Inches(0.95), Inches(3.38)]
+    headers = ["Sample", "Role", "Amp (n/N)", "Mean Cq ± SD", "%CV", "Melt Peak (Tm °C)"]
+    widths = [Inches(2.35), Inches(1.45), Inches(1.30), Inches(2.15), Inches(1.10), Inches(3.88)]
     n_rows = len(summary_rows)
     row_h = min(0.36, max_height / max(1, n_rows + 1))
     tbl = slide.shapes.add_table(
@@ -130,7 +129,6 @@ def add_concise_sample_table(
         tmpl = str(r["Template"])
         raw_role = (role_map or {}).get(tmpl, "")
         role_str = _ROLE_LABELS.get(raw_role, raw_role.title() if raw_role else "Sample")
-        wells_str = (wells_map or {}).get(tmpl, "n/a")
         amp_str = str(r.get("Replicates_Amplified") or "n/a")
         if pd.isna(r["Mean_Cq"]):
             cq_str = "N/A"
@@ -152,7 +150,7 @@ def add_concise_sample_table(
         else:
             melt_str = f"{float(r['Mean_Tm_C']):.2f} ± {float(r['SD_Tm_C']):.2f} °C"
 
-        for j, val in enumerate([tmpl, role_str, wells_str, amp_str, cq_str, cv_str, melt_str]):
+        for j, val in enumerate([tmpl, role_str, amp_str, cq_str, cv_str, melt_str]):
             c = tbl.cell(i, j)
             c.fill.solid()
             c.fill.fore_color.rgb = RGB_ALT_ROW if i % 2 == 0 else RGB_WHITE
@@ -161,7 +159,7 @@ def add_concise_sample_table(
             p.text = val
             p.font.size = Pt(font_pt)
             p.font.color.rgb = RGB_DARK
-            p.alignment = PP_ALIGN.CENTER if j in (1, 2, 3, 5) else PP_ALIGN.LEFT if j in (0, 6) else PP_ALIGN.RIGHT
+            p.alignment = PP_ALIGN.CENTER if j in (1, 2, 4) else PP_ALIGN.LEFT if j in (0, 5) else PP_ALIGN.RIGHT
 
 
 def add_replicate_table(
