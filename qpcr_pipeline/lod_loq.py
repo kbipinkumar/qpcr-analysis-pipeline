@@ -221,14 +221,40 @@ def compute_lob_lod_loq(
         sub_ot = active_df[(active_df["Oligo_Combination"] == oligo) & t_mask]
 
         blanks_df = sub_ot[(sub_ot["Control_Role"] == ROLE_NTC) & ((sub_ot["Curve_ID"] == cid) | (sub_ot["Curve_ID"] == "default"))]
+        c_slope = crow.get("Slope")
+        c_intercept = crow.get("Intercept")
         blank_vals: List[float] = []
         k_amp = 0
         for _, brow in blanks_df.iterrows():
-            if bool(brow.get("Amplified")) and pd.notna(brow.get("Back_Calc_Conc")) and float(brow["Back_Calc_Conc"]) > 0:
-                blank_vals.append(float(brow["Back_Calc_Conc"]))
-                k_amp += 1
-            else:
+            if not bool(brow.get("Amplified")):
                 blank_vals.append(0.0)
+                continue
+            bc_raw = brow.get("Back_Calc_Conc")
+            if pd.notna(bc_raw) and float(bc_raw) > 0:
+                blank_vals.append(float(bc_raw))
+                k_amp += 1
+                continue
+            # Shared NTC without curve-specific Back_Calc_Conc: back-calculate using current curve
+            k_amp += 1
+            b_cq = brow.get("Cq")
+            converted = np.nan
+            if pd.notna(b_cq) and pd.notna(c_slope) and pd.notna(c_intercept) and float(c_slope) != 0:
+                try:
+                    cand = float(10.0 ** ((float(b_cq) - float(c_intercept)) / float(c_slope)))
+                    if math.isfinite(cand) and cand > 0:
+                        converted = cand
+                except OverflowError:
+                    converted = np.nan
+            if not np.isnan(converted):
+                blank_vals.append(converted)
+            else:
+                msg = (
+                    f"Amplified blank well {brow.get('Well')} in {g_lbl} could not be converted to concentration; "
+                    f"counted in Blank_Amp_Count without substituting 0.0."
+                )
+                logger.warning(msg)
+                if warnings_out is not None:
+                    warnings_out.append(msg)
         lob = _compute_lob(np.array(blank_vals, dtype=float), k_amp, thresholds, g_lbl, warnings_out)
 
         std_df = sub_ot[(sub_ot["Control_Role"] == ROLE_STANDARD) & (sub_ot["Curve_ID"] == cid) & sub_ot["Concentration"].notna() & (sub_ot["Concentration"] > 0)]

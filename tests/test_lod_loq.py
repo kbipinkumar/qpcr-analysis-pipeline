@@ -192,3 +192,22 @@ def test_lob_warns_whenever_amplified_blanks_replaced_with_zero():
     assert lob == 0.0
     assert any("LoB=0.0" in w for w in warns)
     assert not any("Small blank sample size" in w for w in warns)
+
+
+def test_shared_amplified_ntc_back_calculated_per_curve():
+    slope = -1.0 / np.log10(2.0)
+    intercept = 40.0
+    df = _make_plate_df(
+        blank_concs=[None, None],
+        std_levels=[(1e4, [True, True]), (1e3, [True, True]), (1e2, [True, True])],
+    )
+    df["Curve_ID"] = "Water"
+    df.loc[df["Control_Role"] == "ntc", "Curve_ID"] = "default"
+    df.loc[df["Control_Role"] == "ntc", "Amplified"] = True
+    df.loc[df["Control_Role"] == "ntc", "Cq"] = [intercept + slope * np.log10(5.0), intercept + slope * np.log10(8.0)]
+    c_df, a_df = fit_standard_curves(df)
+    # Confirm shared NTC wells have NaN Back_Calc_Conc after fit_standard_curves
+    assert a_df.loc[a_df["Control_Role"] == "ntc", "Back_Calc_Conc"].isna().all()
+    res = compute_lob_lod_loq(a_df, c_df, lod_method="ep17").iloc[0]
+    assert res["Blank_Amp_Count"] == 2
+    assert res["LoB"] > 0.0
