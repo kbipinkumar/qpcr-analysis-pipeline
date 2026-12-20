@@ -11,11 +11,41 @@ import pandas as pd
 
 from qpcr_pipeline.control_roles import ROLE_NTC, ROLE_STANDARD
 from qpcr_pipeline.io_utils import safe_filename_part
-from qpcr_pipeline.plotting import NTC_PALETTE, SAMPLE_PALETTE, save_dual
+from qpcr_pipeline.plotting import NTC_PALETTE, SAMPLE_PALETTE, _unique_tag, save_dual
 from qpcr_pipeline.thresholds import DEFAULT_THRESHOLDS, QCThresholds
 
 plt.rcParams["svg.fonttype"] = "none"
 plt.rcParams["font.family"] = "DejaVu Sans"
+
+
+def _colliding_labels(values) -> set:
+    """Return labels whose sanitized forms collide with another distinct label."""
+    by_safe: Dict[str, set] = {}
+    for raw in values:
+        s = str(raw)
+        by_safe.setdefault(safe_filename_part(s), set()).add(s)
+    out = set()
+    for raws in by_safe.values():
+        if len(raws) > 1:
+            out.update(raws)
+    return out
+
+
+def _safe_unique_part(raw: str, colliding: set) -> str:
+    s = str(raw)
+    cleaned = safe_filename_part(s)
+    if cleaned != s or s in colliding:
+        return _unique_tag(s)
+    return cleaned
+
+
+def _quant_curve_stem(prefix: str, oligo: str, temp, cid: str, multi_oligo: bool, col_oligos: set, col_cids: set) -> str:
+    cid_part = _safe_unique_part(cid, col_cids)
+    if not multi_oligo:
+        return f"{prefix}_{cid_part}"
+    oligo_part = _safe_unique_part(oligo, col_oligos)
+    t_part = "na" if pd.isna(temp) else safe_filename_part(f"{float(temp):g}C")
+    return f"{prefix}_{oligo_part}_{t_part}_{cid_part}"
 
 
 def plot_standard_curves(
@@ -37,6 +67,8 @@ def plot_standard_curves(
     omitted = wells_df["Vendor_Omitted"].fillna(False).astype(bool) if "Vendor_Omitted" in wells_df.columns else pd.Series(False, index=wells_df.index)
     active = wells_df[~omitted].copy()
     multi_oligo = ok_curves["Oligo_Combination"].nunique() > 1 or ok_curves["Annealing_Temp_C"].nunique(dropna=False) > 1
+    col_oligos = _colliding_labels(ok_curves["Oligo_Combination"].tolist())
+    col_cids = _colliding_labels(ok_curves["Curve_ID"].tolist())
 
     for idx_row, (_, crow) in enumerate(ok_curves.iterrows()):
         oligo = crow["Oligo_Combination"]
@@ -112,12 +144,7 @@ def plot_standard_curves(
         )
         fig.tight_layout()
 
-        t_part = "na" if pd.isna(temp) else safe_filename_part(f"{float(temp):g}C")
-        stem = (
-            f"Standard_Curve_{safe_filename_part(oligo)}_{t_part}_{safe_filename_part(cid)}"
-            if multi_oligo
-            else f"Standard_Curve_{safe_filename_part(cid)}"
-        )
+        stem = _quant_curve_stem("Standard_Curve", str(oligo), temp, cid, multi_oligo, col_oligos, col_cids)
         out_paths.append(save_dual(fig, png_dir, svg_dir, base_name, stem, written_files=written_files))
     return out_paths
 
@@ -226,6 +253,8 @@ def plot_lod_probit(
     omitted = wells_df["Vendor_Omitted"].fillna(False).astype(bool) if "Vendor_Omitted" in wells_df.columns else pd.Series(False, index=wells_df.index)
     active = wells_df[~omitted].copy()
     multi_oligo = lod_df["Oligo_Combination"].nunique() > 1 or lod_df["Annealing_Temp_C"].nunique(dropna=False) > 1
+    col_oligos = _colliding_labels(lod_df["Oligo_Combination"].tolist())
+    col_cids = _colliding_labels(lod_df["Curve_ID"].tolist())
 
     for idx_row, (_, lrow) in enumerate(lod_df.iterrows()):
         oligo = lrow["Oligo_Combination"]
@@ -284,12 +313,7 @@ def plot_lod_probit(
         )
         fig.tight_layout()
 
-        t_part = "na" if pd.isna(temp) else safe_filename_part(f"{float(temp):g}C")
-        stem = (
-            f"LoD_Probit_{safe_filename_part(oligo)}_{t_part}_{safe_filename_part(cid)}"
-            if multi_oligo
-            else f"LoD_Probit_{safe_filename_part(cid)}"
-        )
+        stem = _quant_curve_stem("LoD_Probit", str(oligo), temp, cid, multi_oligo, col_oligos, col_cids)
         out_paths.append(save_dual(fig, png_dir, svg_dir, base_name, stem, written_files=written_files))
     return out_paths
 

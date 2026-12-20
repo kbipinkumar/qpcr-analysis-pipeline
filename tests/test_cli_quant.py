@@ -539,3 +539,32 @@ def test_plot_oligo_combined_legend_collects_all_panels(tmp_path, monkeypatch):
     monkeypatch.setattr(plotting, "save_dual", _capture)
     plotting.plot_oligo_combined("T1", wells, tmp_path, tmp_path, "run", cmap)
     assert captured["labels"] == ["S1", "S2_ONLY_65"]
+
+
+def test_quant_plotting_disambiguates_colliding_curve_ids(tmp_path):
+    from qpcr_pipeline.quant_plotting import plot_lod_probit, plot_standard_curves
+
+    cids = ["A/B", "A:B", "A_B"]
+    wells_df = pd.DataFrame([
+        {"Oligo_Combination": "T1", "Annealing_Temp_C": 60.0, "Curve_ID": cid, "Control_Role": "standard", "Template": f"S{i}", "Concentration": c, "Amplified": True, "Cq": 15.0 + i * 3.3}
+        for cid in cids
+        for i, c in enumerate((1e5, 1e4, 1e3))
+    ])
+    curve_df = pd.DataFrame([
+        {"Oligo_Combination": "T1", "Annealing_Temp_C": 60.0, "Curve_ID": cid, "Conc_Unit": "copies", "Status": "OK", "Slope": -3.3, "Intercept": 35.0, "R_Squared": 0.999, "Efficiency_Pct": 100.9}
+        for cid in cids
+    ])
+    lod_df = pd.DataFrame([
+        {"Oligo_Combination": "T1", "Annealing_Temp_C": 60.0, "Curve_ID": cid, "Conc_Unit": "copies", "LoB": 0.0, "LoD_EP17": 100.0, "LoD_EP17_Method": "parametric", "LoD_Probit": np.nan, "Probit_Status": "SKIPPED", "LoQ": 100.0}
+        for cid in cids
+    ])
+    png_dir, svg_dir = tmp_path / "png", tmp_path / "svg"
+    png_dir.mkdir(); svg_dir.mkdir()
+    sc = plot_standard_curves(wells_df, curve_df, png_dir, svg_dir, "col")
+    ld = plot_lod_probit(wells_df, lod_df, png_dir, svg_dir, "col")
+    assert len({p.name for p in sc}) == 3
+    assert len({p.name for p in ld}) == 3
+    # Same Curve_ID suffix across both plot types
+    sc_suffixes = {p.stem.split("Standard_Curve_", 1)[1] for p in sc}
+    ld_suffixes = {p.stem.split("LoD_Probit_", 1)[1] for p in ld}
+    assert sc_suffixes == ld_suffixes
