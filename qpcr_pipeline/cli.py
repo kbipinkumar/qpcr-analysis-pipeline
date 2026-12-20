@@ -314,7 +314,9 @@ def _run(args: argparse.Namespace) -> None:
                     if not no_sc and req_lod_method in ("probit", "both") and importlib.util.find_spec("statsmodels") is None:
                         raise InputError("Probit LoD requested (--lod-method probit|both) requires statsmodels; install with: pip install -e \".[probit]\"")
 
-                    wells_raw = merge_concentrations(wells_raw, design_info, warnings_out=meta.get("warnings"))
+                    wells_raw = merge_concentrations(
+                        wells_raw, design_info, warnings_out=meta.get("warnings"), validate_curves=not no_sc,
+                    )
                     df_wells = pd.DataFrame([{k: v for k, v in w.items() if k not in ("cycs", "fls", "tmps", "dflt")} for w in wells_raw])
                     if wells_raw:
                         task_values_out = {}

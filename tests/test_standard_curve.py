@@ -167,3 +167,24 @@ def test_cop_unit_equivalence_unknown_promotion_and_overflow_guards():
     assert np.isnan(curve_df.iloc[0]["Efficiency_Pct"])
     assert np.isnan(ann_df.loc[ann_df["Template"] == "UNK_EXTREME", "Back_Calc_Conc"].iloc[0])
     assert any("overflow" in w.lower() for w in warns)
+
+
+def test_merge_concentrations_skips_curve_validation_when_disabled():
+    wells = [
+        _std_well("A1", "SW1", conc=100.0, unit="copies", cq=20.0),
+        _std_well("A2", "SB1", conc=100.0, unit="copies", cq=21.0),
+        _std_well("A3", "UNK", conc=np.nan, unit=None, cq=22.0, role="sample"),
+    ]
+    design_info = {
+        "sample_concentrations": [
+            {"sample": "SW1", "target": None, "concentration": 100.0, "unit": "copies", "curve_id": "Water"},
+            {"sample": "SB1", "target": None, "concentration": 100.0, "unit": "copies", "curve_id": "Buffer"},
+        ]
+    }
+    with pytest.raises(InputError, match="Missing Curve_ID"):
+        merge_concentrations([dict(w) for w in wells], design_info, [], validate_curves=True)
+
+    merged = merge_concentrations([dict(w) for w in wells], design_info, [], validate_curves=False)
+    assert merged[0]["Curve_ID"] == "Water"
+    assert merged[1]["Curve_ID"] == "Buffer"
+    assert merged[2]["Curve_ID"] is None

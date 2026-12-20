@@ -43,6 +43,8 @@ def merge_concentrations(
     wells: List[Dict[str, Any]],
     design_info: Optional[Dict[str, Any]],
     warnings_out: Optional[List[str]] = None,
+    *,
+    validate_curves: bool = True,
 ) -> List[Dict[str, Any]]:
     """Merge .md sample concentrations/Curve_IDs with authoritative run-file quantities."""
     entries = (design_info or {}).get("sample_concentrations") or []
@@ -94,6 +96,9 @@ def merge_concentrations(
                     w["Control_Role"] = ROLE_STANDARD
                     w["Control_Role_Source"] = "design_doc"
                     w["Control_Role_Basis"] = "md_sample_concentrations"
+
+    if not validate_curves:
+        return wells
 
     # Resolve Curve_IDs per (Oligo_Combination, Annealing_Temp_C) and enforce unit consistency
     groups: Dict[Tuple[str, Any], List[Dict[str, Any]]] = {}
