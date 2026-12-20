@@ -496,3 +496,12 @@ def test_pptx_quant_30well_split_layout_concise_overview_and_per_sample_slides(t
     # First 5 are standards (3 reps each -> 4 rows), last 2 are NTCs (6 reps each -> 7 rows)
     assert len([sh.table for sh in detail_slides[0].shapes if sh.has_table][0].rows) == 4
     assert len([sh.table for sh in detail_slides[-1].shapes if sh.has_table][0].rows) == 7
+
+
+def test_ntc_color_generation_handles_many_distinct_names_without_hanging():
+    from qpcr_pipeline.plotting import get_sample_color_map
+
+    ntcs = [f"NTC_{i}" for i in range(96)]
+    cmap = get_sample_color_map(ntcs, ntc_samples=ntcs)
+    assert len(cmap) == 96
+    assert len(set(cmap.values())) == 96

@@ -1,6 +1,7 @@
 """Dual PNG (240 DPI) and Inkscape-editable SVG (svg.fonttype = 'none') plotting."""
 
 import colorsys
+import logging
 import math
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Set, Tuple
@@ -14,6 +15,8 @@ import pandas as pd
 from qpcr_pipeline.control_roles import ROLE_NTC, ROLE_STANDARD
 from qpcr_pipeline.io_utils import format_temp_label, safe_filename_part, unique_temps_sorted
 from qpcr_pipeline.thresholds import DEFAULT_THRESHOLDS, QCThresholds
+
+logger = logging.getLogger("qpcr_pipeline")
 
 plt.rcParams["svg.fonttype"] = "none"
 plt.rcParams["font.family"] = "DejaVu Sans"
@@ -35,21 +38,23 @@ def _next_distinct_color(palette: List[str], used: Set[str], seed_idx: int, *, r
     for col in palette:
         if col.upper() not in used:
             return col
-    idx = seed_idx
-    while True:
+    max_attempts = 1024
+    for step in range(max_attempts):
+        idx = seed_idx + step
         if red_only:
-            hue = (340.0 + (idx * 11.0) % 36.0) % 360.0
-            sat = 0.72 + 0.18 * ((idx % 3) / 2.0)
-            val = 0.68 + 0.20 * (((idx // 3) % 2))
+            hue = (338.0 + ((idx * 13.7508) % 40.0)) % 360.0
+            sat = 0.60 + 0.12 * (idx % 4)
+            val = 0.52 + 0.12 * ((idx // 4) % 4)
         else:
             # Golden-angle step mapped strictly outside red band [338..360, 0..22]
             hue = 25.0 + ((idx * 137.508) % 310.0)
-            sat = 0.70 if (idx % 2 == 0) else 0.85
-            val = 0.78 if (idx % 3 != 0) else 0.62
+            sat = 0.62 + 0.09 * (idx % 4)
+            val = 0.54 + 0.11 * ((idx // 4) % 4)
         cand = _hsv_to_hex(hue, sat, val)
         if cand.upper() not in used:
             return cand
-        idx += 1
+    logger.warning("Distinct color pool exhausted after %d attempts; reusing palette entry.", max_attempts)
+    return palette[seed_idx % len(palette)]
 
 
 def get_sample_color_map(
