@@ -138,8 +138,8 @@ Two companion agent skills are shipped under `.agents/skills/`:
 LLM-based coding assistants were used to help author, refactor, and document parts of this repository (including tests and the companion agent skills under `.agents/skills/`). The analysis pipeline itself (`qpcr_pipeline`) is entirely deterministic, offline Python and makes no LLM calls at runtime; all code, analytical behavior, and deliverables remain subject to human review, the automated guard/unit test suite, and `provenance.json` tracking.
 
 ## Subdirectories & System Boundaries
-- `qpcr_pipeline`: [./qpcr_pipeline/README.md](./qpcr_pipeline/README.md) - Core offline qPCR (`.rdml`, `.eds`) and oligo-fluorescence (`.eds`) parsers, QC/classification/cross-validation metrics, PNG/SVG plotting, 16:9 PPTX assembly, Markdown/LaTeX/PDF reporting, and provenance tracking.
-- `scripts`: [./scripts/README.md](./scripts/README.md) - CI/maintenance utilities (`check_test_delta.py`) enforcing test updates alongside watched parser, parameter, and QC changes.
+- `qpcr_pipeline`: [./AGENTS.md#package-layout](./AGENTS.md#package-layout) - Core offline qPCR (`.rdml`, `.eds`) and oligo-fluorescence (`.eds`) parsers, QC/classification/cross-validation metrics, PNG/SVG plotting, 16:9 PPTX assembly, Markdown/LaTeX/PDF reporting, and provenance tracking.
+- `scripts`: [./scripts/check_test_delta.py](./scripts/check_test_delta.py) - CI/maintenance utilities (`check_test_delta.py`) enforcing test updates alongside watched parser, parameter, and QC changes.
 
 ## Global Invariants
 - **Anti-Fabrication & Metadata Provenance**: Metadata fields missing from run archives remain `None` (`"not_recorded"` / `"not_parsed"` in `_sources`), `Task` and `Sample_Type` are never overwritten by CLI role overrides, and heuristic parameters remain isolated in frozen `EdsAnalysisParams` / `QCThresholds` dataclasses (`[qpcr_pipeline/eds_v1_vendor.py:_finalize_sources]`, `[qpcr_pipeline/control_roles.py:apply_cli_control_overrides]`, `[qpcr_pipeline/thresholds.py:QCThresholds]`).
