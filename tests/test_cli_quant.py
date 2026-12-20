@@ -664,3 +664,22 @@ def test_build_conc_lookup_flags_mixed_values_and_units():
     assert lk[("T1", 60.0, "Same")] == "100 copies"
     assert lk[("T1", 60.0, "DiffVal")] == "Mixed"
     assert lk[("T1", 60.0, "DiffUnit")] == "Mixed"
+
+
+def test_build_summary_slides_hides_concentration_when_quant_inactive():
+    from qpcr_pipeline.pptx_helpers import build_summary_slides
+
+    summary_df = pd.DataFrame([{
+        "Oligo_Combination": "T1", "Annealing_Temp_C": 60.0, "Template": "S1",
+        "Amp_Pct": 100.0, "Mean_Cq": 20.0, "SD_Cq": 0.1, "Melt_Curve_Analysis": "Peak",
+    }])
+    wells_df = pd.DataFrame([{
+        "Oligo_Combination": "T1", "Annealing_Temp_C": 60.0, "Template": "S1",
+        "Concentration": 100.0, "Conc_Unit": "copies",
+    }])
+    prs = Presentation()
+    prs.slide_width, prs.slide_height = 12192000, 6858000
+    build_summary_slides(prs, prs.slide_layouts[6], 3, "18-12-2026", {}, "Tester", summary_df, False, wells_df=wells_df, quant_active=False)
+    tbl = [sh.table for sh in prs.slides[0].shapes if sh.has_table][0]
+    assert len(tbl.columns) == 6
+    assert "Concentration" not in [tbl.cell(0, j).text for j in range(6)]

@@ -123,7 +123,8 @@ def build_pptx(
     if recipe_cols and recipe_rows:
         slide_num = build_recipe_slide(prs, layout, slide_num, run_date, meta, operator, recipe_cols, recipe_rows, total_vol)
     slide_num = build_summary_slides(
-        prs, layout, slide_num, run_date, meta, operator, summary_df, include_specificity, wells_df=wells_df,
+        prs, layout, slide_num, run_date, meta, operator, summary_df, include_specificity,
+        wells_df=wells_df, quant_active=quant_active,
     )
 
     # Overview Chart Slide

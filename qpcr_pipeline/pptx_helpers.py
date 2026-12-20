@@ -226,10 +226,12 @@ def build_summary_slides(
     prs, layout, slide_num: int, run_date: str, meta: Dict, operator: str,
     summary_df: pd.DataFrame, include_specificity: bool,
     wells_df: Optional[pd.DataFrame] = None,
+    *,
+    quant_active: bool = False,
 ) -> int:
     has_cls = "Target_Classification" in summary_df.columns
-    conc_lookup = _build_conc_lookup(wells_df)
-    has_conc = bool(conc_lookup)
+    conc_lookup = _build_conc_lookup(wells_df) if quant_active else {}
+    has_conc = bool(quant_active and conc_lookup)
     scols = ["Oligo", "Temp", "Template", "Amp %", "Cq (Mean ± SD)", "Melt Curve Analysis"]
     sw = [Inches(1.65), Inches(0.75), Inches(1.25), Inches(0.80), Inches(2.05), Inches(5.90)]
     if include_specificity and has_cls:
