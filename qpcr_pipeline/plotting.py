@@ -384,7 +384,7 @@ def plot_oligo_combined(
             col = color_map[tmpl]
             ls = linestyles[s_idx % len(linestyles)]
             for i, w in enumerate(tw):
-                lbl = f"{tmpl} (n={len(tw)})" if i == 0 else None
+                lbl = (f"{tmpl} (n={len(tw)})" if len(temps) == 1 else tmpl) if i == 0 else None
                 if len(w["cycs"]):
                     ax_amp.plot(w["cycs"], w["fls"], color=col, linestyle=ls, linewidth=1.6, alpha=0.88, label=lbl)
                 if len(w["tmps"]):
@@ -405,9 +405,15 @@ def plot_oligo_combined(
         ax_melt.set_ylim(-10, max(50.0, melt_max * 1.18))
         ax_melt.grid(True, linestyle=":", alpha=0.5)
 
-    handles, labels = axes[0, 0].get_legend_handles_labels()
-    if not handles:
-        handles, labels = axes[0, 1].get_legend_handles_labels()
+    handles, labels = [], []
+    seen_labels: Set[str] = set()
+    for ax in axes.ravel():
+        h_list, l_list = ax.get_legend_handles_labels()
+        for h, lbl in zip(h_list, l_list):
+            if lbl not in seen_labels:
+                seen_labels.add(lbl)
+                handles.append(h)
+                labels.append(lbl)
     bot_rect = 0.0
     if handles:
         ncol_leg = min(4, len(handles))

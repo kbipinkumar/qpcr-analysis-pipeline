@@ -520,3 +520,22 @@ def test_plot_single_panel_distinguishes_colliding_sample_tags(tmp_path):
     amp2, melt2 = plot_single_panel("T1", 60.0, "A", sub_df2, wells_lookup, tmp_path, tmp_path, "run", cmap, sample_tag="S:A")
     assert amp1 != amp2 and melt1 != melt2
     assert amp1.exists() and amp2.exists() and melt1.exists() and melt2.exists()
+
+
+def test_plot_oligo_combined_legend_collects_all_panels(tmp_path, monkeypatch):
+    import qpcr_pipeline.plotting as plotting
+
+    wells = [
+        {"Well": "A1", "Oligo_Combination": "T1", "Annealing_Temp_C": 60.0, "Template": "S1", "cycs": np.array([1, 2]), "fls": np.array([0.1, 0.5]), "tmps": np.array([70.0, 80.0]), "dflt": np.array([1.0, 2.0])},
+        {"Well": "B1", "Oligo_Combination": "T1", "Annealing_Temp_C": 65.0, "Template": "S2_ONLY_65", "cycs": np.array([1, 2]), "fls": np.array([0.2, 0.6]), "tmps": np.array([70.0, 80.0]), "dflt": np.array([1.0, 3.0])},
+    ]
+    cmap = plotting.get_sample_color_map(["S1", "S2_ONLY_65"])
+    captured = {}
+
+    def _capture(fig, png_dir, svg_dir, base_name, suffix, **kwargs):
+        captured["labels"] = [t.get_text() for t in fig.legends[0].get_texts()]
+        return png_dir / f"{base_name} - {suffix}.png"
+
+    monkeypatch.setattr(plotting, "save_dual", _capture)
+    plotting.plot_oligo_combined("T1", wells, tmp_path, tmp_path, "run", cmap)
+    assert captured["labels"] == ["S1", "S2_ONLY_65"]
