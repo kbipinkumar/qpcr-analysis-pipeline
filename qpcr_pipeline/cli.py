@@ -324,7 +324,7 @@ def _run(args: argparse.Namespace) -> None:
                     include_spec = args.specificity or design_info.get("request_specificity", False)
                     n_cycles = meta.get("n_cycles")
 
-                    preflight_output_dirs(dirs, args.stage)
+                    preflight_output_dirs(dirs, args.stage, pdf_engine=effective_pdf_engine)
                     req_lod_method = getattr(args, "lod_method", "ep17")
                     no_sc = bool(getattr(args, "no_standard_curve", False))
                     if not no_sc and req_lod_method in ("probit", "both") and importlib.util.find_spec("statsmodels") is None:

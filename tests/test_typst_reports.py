@@ -40,10 +40,12 @@ def _make_dummy_png(path: Path, title: str = "Plot") -> Path:
 
 def test_typst_str_and_escape():
     assert typst_str('a"b\\c\r\nd') == '"a\\"b\\\\c\nd"'
-    raw = r"#$@*_<>[]\` ° ± µ Δ → — R²"
+    raw = r"#$@*_<>[]\` / // /* ° ± µ Δ → — R²"
     esc = typst_escape(raw)
-    for tok in (r"\#", r"\$", r"\@", r"\*", r"\_", r"\<", r"\>", r"\[", r"\]", r"\\", r"\`"):
+    for tok in (r"\#", r"\$", r"\@", r"\*", r"\_", r"\<", r"\>", r"\[", r"\]", r"\\", r"\`", r"\/"):
         assert tok in esc
+    assert r"\/\/" in esc
+    assert r"\/\*" in esc
     for sym in ("°", "±", "µ", "Δ", "→", "—", "R²"):
         assert sym in esc
 
@@ -262,6 +264,39 @@ def test_qpcr_typst_row_selection_matches_pptx_sort(tmp_path):
     typ_src = (typst_dir / f"{base_name}.typ").read_text(encoding="utf-8")
     assert f"RowP_amp.png" in typ_src
     assert f"RowA_amp.png" not in typ_src
+
+
+def test_preflight_output_dirs_skips_inactive_pdf_engine(tmp_path, monkeypatch):
+    from qpcr_pipeline.errors import InputError
+    from qpcr_pipeline.io_utils import preflight_output_dirs
+
+    latex_dir = tmp_path / "latex"
+    typst_dir = tmp_path / "typst"
+    latex_dir.mkdir()
+    typst_dir.mkdir()
+    locked_latex = latex_dir / "old.pdf"
+    locked_typst = typst_dir / "old.typ"
+    locked_latex.write_bytes(b"pdf")
+    locked_typst.write_text("typ", encoding="utf-8")
+
+    import builtins
+    orig_open = builtins.open
+
+    def fake_open(file, mode="r", *args, **kwargs):
+        if mode == "ab" and Path(file) in (locked_latex, locked_typst):
+            raise PermissionError("locked")
+        return orig_open(file, mode, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "open", fake_open)
+    dirs = {"latex": latex_dir, "typst": typst_dir}
+
+    with pytest.raises(InputError, match="old.typ"):
+        preflight_output_dirs(dirs, "reports", pdf_engine="typst")
+    with pytest.raises(InputError, match="old.pdf"):
+        preflight_output_dirs(dirs, "reports", pdf_engine="pdflatex")
+    with pytest.raises(InputError, match="old.pdf") as exc:
+        preflight_output_dirs(dirs, "reports")
+    assert "old.typ" in str(exc.value)
 
 
 @pytest.mark.skipif(not HAS_TYPST, reason="typst CLI not installed")

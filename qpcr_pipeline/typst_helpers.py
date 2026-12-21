@@ -13,7 +13,7 @@ from qpcr_pipeline.io_utils import atomic_write_text
 
 logger = logging.getLogger("qpcr_pipeline")
 
-_TYPST_MARKUP_CHARS = ("\\", "#", "$", "@", "*", "_", "<", ">", "[", "]", "`")
+_TYPST_MARKUP_CHARS = ("\\", "/", "#", "$", "@", "*", "_", "<", ">", "[", "]", "`")
 
 
 def typst_str(s: Any) -> str:

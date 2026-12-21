@@ -53,10 +53,10 @@ def build_tex_recipe_section(recipe_cols: List[str], recipe_rows: List[List[str]
         n_data = len(recipe_cols) - 1
         col_cm = max(1.0, (17.5 - 2.4 - 0.18 * n_data) / n_data)
         col_spec = "@{}l" + (f">{{\\centering\\arraybackslash}}p{{{col_cm:.2f}cm}}" * n_data) + "@{}"
-        hdr_cells = [
-            f"\\textbf{{{tex_escape(c).replace('-', '-\\hspace{0pt}').replace('(', '\\hspace{0pt}(')}}}"
-            for c in recipe_cols
-        ]
+        hdr_cells = []
+        for c in recipe_cols:
+            wrapped = tex_escape(c).replace("-", "-\\hspace{0pt}").replace("(", "\\hspace{0pt}(")
+            hdr_cells.append(f"\\textbf{{{wrapped}}}")
         hdr_tex = " & ".join(hdr_cells) + " \\\\"
         font_open = "\\begingroup\\setlength{\\tabcolsep}{2.5pt}\\fontsize{6}{7.5}\\selectfont\n"
         font_close = "\n\\endgroup\n"

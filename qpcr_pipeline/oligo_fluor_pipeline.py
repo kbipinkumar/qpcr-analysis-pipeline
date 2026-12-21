@@ -56,7 +56,7 @@ def run_oligo_fluorescence(
         resolved_op = (operator or "").strip() or str(meta.get("experimenter_id") or "Unknown")
         operator_source = "cli" if (operator or "").strip() else "file"
 
-    preflight_output_dirs(dirs, stage)
+    preflight_output_dirs(dirs, stage, pdf_engine=pdf_engine)
 
     wells_csv = dirs["csv"] / f"{base_name}.csv"
     meta_json = dirs["csv"] / f"{base_name}_metadata.json"
