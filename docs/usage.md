@@ -26,8 +26,9 @@ Outputs are written next to the input file under `<stem>_rdml/` or `<stem>_eds/`
 ├── png/          # 240-DPI PNG plots
 ├── svg/          # Inkscape-editable SVG plots (svg.fonttype = "none")
 ├── markdown/     # Markdown report
-├── latex/        # LaTeX source
-├── pdf/          # Compiled PDF report (when pdflatex is installed)
+├── latex/        # LaTeX source (when --pdf-engine pdflatex is used)
+├── typst/        # Typst source (when --pdf-engine typst or auto resolves to typst)
+├── pdf/          # Compiled PDF report (when pdflatex or typst is installed)
 ├── pptx/         # 16:9 PowerPoint presentation
 └── provenance.json
 ```
@@ -50,7 +51,7 @@ python -m qpcr_pipeline.cli "14-12-2026 - QuantStudio Assay.eds" --operator "Jan
 
 ### Running Specific Stages (`--stage`)
 
-Valid stages are `all` (default), `analyze`, `plots`, `reports`, and `pptx`:
+Valid stages are `all` (default), `analyze`, `plots`, `reports`, and `pptx`. Use `--pdf-engine typst` (or `--pdf-engine auto` to prefer `typst` on `PATH` with fallback to `pdflatex`) to compile PDF reports with the upstream Typst CLI instead of `pdflatex` (default during migration):
 
 ```powershell
 # Windows (PowerShell)

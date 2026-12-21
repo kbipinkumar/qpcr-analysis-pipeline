@@ -43,6 +43,8 @@ from qpcr_pipeline.provenance import (
 from qpcr_pipeline.qc_metrics import build_summary_and_qc
 from qpcr_pipeline.rdml_parser import parse_rdml
 from qpcr_pipeline.report_writer import build_latex_and_pdf, build_markdown
+from qpcr_pipeline.typst_helpers import resolve_pdf_engine
+from qpcr_pipeline.typst_reports import build_qpcr_typst_and_pdf
 from qpcr_pipeline.standard_curve import fit_standard_curves, has_standard_curve_groups, merge_concentrations
 from qpcr_pipeline.telemetry import extract_telemetry
 from qpcr_pipeline.thresholds import DEFAULT_THRESHOLDS
@@ -143,9 +145,16 @@ def _run(args: argparse.Namespace) -> None:
             if out_root_abs.exists()
             else set()
         )
-        dirs = {k: out_root / k for k in ("csv", "markdown", "latex", "pdf", "png", "svg", "pptx")}
+        req_pdf_engine = getattr(args, "pdf_engine", "pdflatex")
+        run_reports = args.stage in ("all", "reports")
+        effective_pdf_engine: Optional[str] = resolve_pdf_engine(req_pdf_engine) if run_reports else None
+        dirs = {k: out_root / k for k in ("csv", "markdown", "latex", "typst", "pdf", "png", "svg", "pptx")}
         try:
-            for d in dirs.values():
+            for key, d in dirs.items():
+                if key == "typst" and effective_pdf_engine != "typst":
+                    continue
+                if key == "latex" and effective_pdf_engine == "typst":
+                    continue
                 d.mkdir(parents=True, exist_ok=True)
         except PermissionError as exc:
             raise InputError(f"Cannot create output directory under '{out_root}': {exc}") from exc
@@ -154,7 +163,10 @@ def _run(args: argparse.Namespace) -> None:
         operator = args.operator or "—"
         operator_source = "cli" if args.operator else "default"
         include_spec = bool(args.specificity)
-        env_info = get_environment_info(include_pdflatex=args.stage in ("all", "reports"))
+        env_info = get_environment_info(
+            include_pdflatex=run_reports and effective_pdf_engine == "pdflatex",
+            include_typst=run_reports and effective_pdf_engine == "typst",
+        )
         start_ts = datetime.now(timezone.utc).isoformat()
         resolved_args = {
             "input_file": str(in_path),
@@ -178,6 +190,8 @@ def _run(args: argparse.Namespace) -> None:
             "effective_mode": None,
             "lod_method": getattr(args, "lod_method", "ep17"),
             "no_standard_curve": bool(getattr(args, "no_standard_curve", False)),
+            "pdf_engine": req_pdf_engine,
+            "effective_pdf_engine": effective_pdf_engine,
         }
 
         run_meta: Optional[dict] = None
@@ -264,6 +278,8 @@ def _run(args: argparse.Namespace) -> None:
                         recipe_cols, recipe_rows, total_vol, dirs, args.stage,
                         provenance_footer, written_files,
                         resolve_operator_fn=_resolve_operator,
+                        pdf_engine=effective_pdf_engine or "pdflatex",
+                        out_root=out_root,
                     )
                     qc_flags = [{}] * qc_cnt
                 elif in_path.suffix.lower() == ".eds":
@@ -496,21 +512,38 @@ def _run(args: argparse.Namespace) -> None:
                         current_target = md_out
                         atomic_write_text(md_out, md_text)
                         written_files.append(md_out)
-                        current_target = dirs["latex"] / f"{base_name}.tex"
-                        pdf_out = build_latex_and_pdf(
-                            base_name, run_date, exp_title, operator, meta, design_info,
-                            recipe_cols, recipe_rows, total_vol, summary_df, df_wells,
-                            qc_flags, include_spec, dirs["png"], dirs["latex"], dirs["pdf"],
-                            thresholds=DEFAULT_THRESHOLDS, provenance_footer=provenance_footer,
-                            written_files=written_files,
-                            control_chart_pngs=control_chart_pngs,
-                            cycle_diagram_png=cycle_diagram_png,
-                            crossval_summary=crossval_out,
-                            telemetry_summary=telemetry_out,
-                            curve_df=curve_df,
-                            lod_df=lod_df,
-                            quant_pngs=quant_pngs,
-                        )
+                        if effective_pdf_engine == "typst":
+                            current_target = dirs["typst"] / f"{base_name}.typ"
+                            pdf_out = build_qpcr_typst_and_pdf(
+                                base_name, run_date, exp_title, operator, meta, design_info,
+                                recipe_cols, recipe_rows, total_vol, summary_df, df_wells,
+                                qc_flags, include_spec, dirs["png"], dirs["typst"], dirs["pdf"], out_root,
+                                thresholds=DEFAULT_THRESHOLDS, provenance_footer=provenance_footer,
+                                written_files=written_files,
+                                control_chart_pngs=control_chart_pngs,
+                                cycle_diagram_png=cycle_diagram_png,
+                                crossval_summary=crossval_out,
+                                telemetry_summary=telemetry_out,
+                                curve_df=curve_df,
+                                lod_df=lod_df,
+                                quant_pngs=quant_pngs,
+                            )
+                        else:
+                            current_target = dirs["latex"] / f"{base_name}.tex"
+                            pdf_out = build_latex_and_pdf(
+                                base_name, run_date, exp_title, operator, meta, design_info,
+                                recipe_cols, recipe_rows, total_vol, summary_df, df_wells,
+                                qc_flags, include_spec, dirs["png"], dirs["latex"], dirs["pdf"],
+                                thresholds=DEFAULT_THRESHOLDS, provenance_footer=provenance_footer,
+                                written_files=written_files,
+                                control_chart_pngs=control_chart_pngs,
+                                cycle_diagram_png=cycle_diagram_png,
+                                crossval_summary=crossval_out,
+                                telemetry_summary=telemetry_out,
+                                curve_df=curve_df,
+                                lod_df=lod_df,
+                                quant_pngs=quant_pngs,
+                            )
                         print("Markdown:", md_out)
                         if pdf_out is not None:
                             print("PDF:", pdf_out)

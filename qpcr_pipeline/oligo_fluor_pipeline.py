@@ -25,6 +25,7 @@ from qpcr_pipeline.oligo_fluor_plotting import (
 )
 from qpcr_pipeline.oligo_fluor_pptx import build_oligo_pptx
 from qpcr_pipeline.oligo_fluor_reports import build_oligo_latex_and_pdf, build_oligo_markdown
+from qpcr_pipeline.typst_reports import build_oligo_typst_and_pdf
 
 logger = logging.getLogger("qpcr_pipeline")
 
@@ -44,6 +45,8 @@ def run_oligo_fluorescence(
     provenance_footer: str,
     written_files: List[Path],
     resolve_operator_fn: Optional[Callable[[Optional[str], Dict[str, Any], Dict[str, Any], str], Tuple[str, str]]] = None,
+    pdf_engine: str = "pdflatex",
+    out_root: Optional[Path] = None,
 ) -> Tuple[Dict[str, Any], pd.DataFrame, pd.DataFrame, int, str, str]:
     """Execute oligo fluorescence extraction, QC, plots, PPTX, and reports."""
     meta, records = parse_oligo_fluor_eds(in_path)
@@ -212,13 +215,22 @@ def run_oligo_fluorescence(
         md_out = dirs["markdown"] / f"{base_name}.md"
         atomic_write_text(md_out, md_text)
         written_files.append(md_out)
-        pdf_out = build_oligo_latex_and_pdf(
-            base_name, run_date, exp_title, resolved_op, meta,
-            recipe_cols, recipe_rows, total_vol, df_wells, summary_primary,
-            dirs["latex"], dirs["pdf"],
-            has_quencher=has_q, plot_paths=plot_paths,
-            provenance_footer=provenance_footer, written_files=written_files,
-        )
+        if pdf_engine == "typst":
+            pdf_out = build_oligo_typst_and_pdf(
+                base_name, run_date, exp_title, resolved_op, meta,
+                recipe_cols, recipe_rows, total_vol, df_wells, summary_primary,
+                dirs["typst"], dirs["pdf"], out_root or dirs["pdf"].parent,
+                has_quencher=has_q, plot_paths=plot_paths,
+                provenance_footer=provenance_footer, written_files=written_files,
+            )
+        else:
+            pdf_out = build_oligo_latex_and_pdf(
+                base_name, run_date, exp_title, resolved_op, meta,
+                recipe_cols, recipe_rows, total_vol, df_wells, summary_primary,
+                dirs["latex"], dirs["pdf"],
+                has_quencher=has_q, plot_paths=plot_paths,
+                provenance_footer=provenance_footer, written_files=written_files,
+            )
         print("Markdown:", md_out)
         if pdf_out is not None:
             print("PDF:", pdf_out)

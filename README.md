@@ -15,10 +15,12 @@ Unified qPCR and oligo-fluorescence analysis and multi-format reporting pipeline
   - `.[probit]`: `statsmodels>=0.14` (for `--lod-method probit|both`)
 
 ### External Tools (Windows & Linux)
-- **`pdflatex` (optional, for PDF reports)**:
+- **`pdflatex` (default PDF engine, optional)**:
   - **Windows**: MiKTeX or TeX Live
   - **Linux (Debian/Ubuntu)**: `texlive-latex-base` and `texlive-latex-extra`
   - If `pdflatex` is absent, all other deliverables (CSV, PNG/SVG, Markdown, LaTeX, PPTX) still generate and PDF compilation is skipped with a warning.
+- **`typst` (opt-in PDF engine via `--pdf-engine typst|auto`)**:
+  - Single-binary upstream Typst CLI (e.g. `winget install Typst.Typst` on Windows, `cargo install --locked typst-cli`, or OS package manager). No extra Python packages required.
 - **`git`**: Used by `setuptools-scm` for package versioning and by `provenance.json` to record commit/dirty state.
 - **Inkscape (optional)**: Generated `.svg` plots use `svg.fonttype = "none"` so text remains editable in Inkscape.
 
@@ -82,6 +84,7 @@ Optional overrides:
 - `--mode auto|qpcr|oligo-fluorescence`: Analysis mode (`auto` detects non-qPCR oligo fluorescence `.eds` acquisitions)
 - `--lod-method ep17|probit|both|none`: LoB/LoD/LoQ method when standard curves are present (default `ep17`; `probit`/`both` require `pip install -e ".[probit]"`)
 - `--no-standard-curve`: Disable automatic standard-curve and LoB/LoD/LoQ analysis
+- `--pdf-engine pdflatex|typst|auto`: PDF report engine (default `pdflatex`; `auto` prefers `typst` on `PATH` and falls back to `pdflatex` with a warning)
 - `--version`: Print resolved package version and `git describe` tag
 
 ## EDS Support & Anti-Fabrication

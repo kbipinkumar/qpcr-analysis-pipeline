@@ -17,8 +17,8 @@ STAGE_CHECK_DIRS: Dict[str, Tuple[str, ...]] = {
     "analyze": ("csv",),
     "plots": ("csv", "png", "svg"),
     "pptx": ("csv", "png", "svg", "pptx"),
-    "reports": ("csv", "markdown", "latex", "pdf", "png", "svg", "pptx"),
-    "all": ("csv", "markdown", "latex", "pdf", "png", "svg", "pptx"),
+    "reports": ("csv", "markdown", "latex", "typst", "pdf", "png", "svg", "pptx"),
+    "all": ("csv", "markdown", "latex", "typst", "pdf", "png", "svg", "pptx"),
 }
 
 

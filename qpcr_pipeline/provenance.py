@@ -146,8 +146,8 @@ def get_pipeline_info() -> Dict[str, Any]:
     }
 
 
-def get_environment_info(include_pdflatex: bool) -> Dict[str, Any]:
-    """Collect Python, OS, dependency versions, and optional pdflatex version."""
+def get_environment_info(include_pdflatex: bool, include_typst: bool = False) -> Dict[str, Any]:
+    """Collect Python, OS, dependency versions, and optional pdflatex/typst versions."""
     pdflatex_ver: Optional[str] = None
     if include_pdflatex:
         try:
@@ -160,11 +160,24 @@ def get_environment_info(include_pdflatex: bool) -> Dict[str, Any]:
         except (OSError, subprocess.SubprocessError):
             pdflatex_ver = None
 
+    typst_ver: Optional[str] = None
+    if include_typst:
+        try:
+            res = subprocess.run(
+                ["typst", "--version"],
+                capture_output=True, text=True, check=False,
+            )
+            lines = [ln.strip() for ln in (res.stdout or "").splitlines() if ln.strip()]
+            typst_ver = lines[0] if lines else None
+        except (OSError, subprocess.SubprocessError):
+            typst_ver = None
+
     return {
         "python": platform.python_version(),
         "platform": platform.platform(),
         "packages": {pkg: _pkg_version(pkg) for pkg in ENV_PACKAGES},
         "pdflatex": pdflatex_ver,
+        "typst": typst_ver,
     }
 
 
