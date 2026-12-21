@@ -15,6 +15,7 @@ import pytest
 from qpcr_pipeline import cli
 from qpcr_pipeline.qc_metrics import build_summary_and_qc
 from qpcr_pipeline.typst_helpers import (
+    build_typst_recipe_section,
     compile_typst_to_pdf,
     resolve_pdf_engine,
     typst_escape,
@@ -224,6 +225,16 @@ def test_oligo_typst_real_compile(tmp_path):
     )
     assert pdf_path is not None and pdf_path.exists()
     assert (typst_dir / f"{base_name}.typ").exists()
+
+
+def test_wide_recipe_table_scales_font_and_adds_break_hints():
+    cols = ["Component (µL)"] + [f"PB4BPO4-FP4BHQ1-2(3x)-RP{i}" for i in range(1, 11)]
+    rows = [["Water"] + ["4.5"] * 10, ["Total"] + ["10.0"] * 10]
+    sec = build_typst_recipe_section(cols, rows, "10.0")
+    assert "size: 5.8pt" in sec
+    assert "inset: (x: 2pt, y: 3pt)" in sec
+    assert "-\u200b" in sec
+    assert "\u200b(" in sec
 
 
 @pytest.mark.skipif(not HAS_TYPST, reason="typst CLI not installed")

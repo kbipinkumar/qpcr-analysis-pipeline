@@ -48,8 +48,23 @@ def _meta_disp(meta: Dict, key: str) -> str:
 def build_tex_recipe_section(recipe_cols: List[str], recipe_rows: List[List[str]], total_vol: str) -> str:
     if not (recipe_cols and recipe_rows):
         return ""
-    col_spec = "@{}l" + "c" * (len(recipe_cols) - 1) + "@{}"
-    hdr_tex = " & ".join(f"\\textbf{{{tex_escape(c)}}}" for c in recipe_cols) + " \\\\"
+    wide = len(recipe_cols) > 6
+    if wide:
+        n_data = len(recipe_cols) - 1
+        col_cm = max(1.0, (17.5 - 2.4 - 0.18 * n_data) / n_data)
+        col_spec = "@{}l" + (f">{{\\centering\\arraybackslash}}p{{{col_cm:.2f}cm}}" * n_data) + "@{}"
+        hdr_cells = [
+            f"\\textbf{{{tex_escape(c).replace('-', '-\\hspace{0pt}').replace('(', '\\hspace{0pt}(')}}}"
+            for c in recipe_cols
+        ]
+        hdr_tex = " & ".join(hdr_cells) + " \\\\"
+        font_open = "\\begingroup\\setlength{\\tabcolsep}{2.5pt}\\fontsize{6}{7.5}\\selectfont\n"
+        font_close = "\n\\endgroup\n"
+    else:
+        col_spec = "@{}l" + "c" * (len(recipe_cols) - 1) + "@{}"
+        hdr_tex = " & ".join(f"\\textbf{{{tex_escape(c)}}}" for c in recipe_cols) + " \\\\"
+        font_open = "\\footnotesize\n"
+        font_close = "\n\\normalsize\n"
     r_lines = []
     for i, r in enumerate(recipe_rows):
         esc = [tex_escape(x) for x in r]
@@ -60,9 +75,9 @@ def build_tex_recipe_section(recipe_cols: List[str], recipe_rows: List[List[str]
     vol_lbl = f" ({tex_escape(total_vol)} $\\mu$L / reaction)" if total_vol else ""
     return (
         f"\\section*{{2. PCR Reaction Setup Recipe{vol_lbl}}}\n"
-        f"\\footnotesize\n\\begin{{tabular}}{{{col_spec}}}\n\\toprule\n{hdr_tex}\n\\midrule\n"
+        f"{font_open}\\begin{{tabular}}{{{col_spec}}}\n\\toprule\n{hdr_tex}\n\\midrule\n"
         + "\n".join(r_lines)
-        + "\n\\bottomrule\n\\end{tabular}\n\\normalsize\n"
+        + f"\n\\bottomrule\n\\end{{tabular}}{font_close}"
     )
 
 

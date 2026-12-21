@@ -101,14 +101,29 @@ def build_typst_preamble(
 ) -> str:
     """Return A4 Typst document preamble and centered title block."""
     return (
-        '#set page(paper: "a4", margin: 0.6in)\n'
+        "#set page(\n"
+        '  paper: "a4",\n'
+        "  margin: 0.6in,\n"
+        "  footer: context [\n"
+        "    #set text(size: 7.5pt, fill: luma(100))\n"
+        "    #line(length: 100%, stroke: 0.3pt + luma(190))\n"
+        "    #v(-4pt)\n"
+        "    #grid(\n"
+        "      columns: (1fr, 2fr, 1fr),\n"
+        f"      align(left)[#({typst_str(date_disp)})],\n"
+        f"      align(center)[#({typst_str(title)})],\n"
+        '      align(right)[#counter(page).display("1 / 1", both: true)],\n'
+        "    )\n"
+        "  ],\n"
+        ")\n"
         '#set text(font: ("DejaVu Sans", "Libertinus Serif"), size: 9.5pt)\n'
         "#set heading(numbering: none)\n"
         "#set table(\n"
         "  inset: (x: 5pt, y: 4pt),\n"
+        '  fill: (_, y) => if y == 0 { white } else if calc.odd(y) { rgb("#e8eff5") } else { white },\n'
         "  stroke: (_, y) => (\n"
-        "    top: if y == 0 { 0.8pt } else { 0pt },\n"
-        "    bottom: if y == 0 { 0.6pt } else { 0.25pt + luma(215) },\n"
+        '    top: if y == 0 { 0.8pt + rgb("#1f2937") } else { 0pt },\n'
+        '    bottom: if y == 0 { 0.6pt + rgb("#1f2937") } else { 0pt },\n'
         "  ),\n"
         ")\n"
         "#show heading.where(level: 1): it => {\n"
@@ -136,9 +151,16 @@ def typst_table(
     align: Optional[str] = None,
     bold_last_row: bool = False,
     font_size: str = "8.5pt",
+    inset: Optional[str] = None,
+    cell_overflow_break: bool = False,
 ) -> str:
     """Build a Typst ``#table`` with repeating header and safely escaped string cells."""
-    hdr_cells = ", ".join(f"strong({typst_str(h)})" for h in headers)
+    def _hdr_text(text: str) -> str:
+        if cell_overflow_break:
+            text = text.replace("-", "-\u200b").replace("(", "\u200b(")
+        return text
+
+    hdr_cells = ", ".join(f"strong({typst_str(_hdr_text(h))})" for h in headers)
     body_lines: List[str] = []
     for idx, row in enumerate(rows):
         is_bold = bold_last_row and idx == len(rows) - 1
@@ -149,14 +171,18 @@ def typst_table(
             cells = ", ".join(typst_str(c) for c in row)
             body_lines.append(f"  {cells},")
     align_arg = f"\n  align: {align}," if align else ""
+    inset_arg = f"\n  inset: {inset}," if inset else ""
     body = "\n".join(body_lines)
+    n_cols = len(headers)
     return (
         f"#text(size: {font_size})[\n"
         f"#table(\n"
-        f"  columns: {columns},{align_arg}\n"
+        f"  columns: {columns},{align_arg}{inset_arg}\n"
+        f'  table.vline(x: 0, stroke: 0.7pt + rgb("#1f2937")),\n'
+        f'  table.vline(x: {n_cols}, stroke: 0.7pt + rgb("#1f2937")),\n'
         f"  table.header({hdr_cells}),\n"
         f"{body}\n"
-        f"  table.hline(stroke: 0.8pt),\n"
+        f'  table.hline(stroke: 0.8pt + rgb("#1f2937")),\n'
         f")\n]\n"
     )
 
@@ -168,8 +194,26 @@ def build_typst_recipe_section(recipe_cols: List[str], recipe_rows: List[List[st
     n = len(recipe_cols)
     cols = "(" + ", ".join(["auto"] + ["1fr"] * (n - 1)) + ")" if n > 1 else "(1fr,)"
     align = "(" + ", ".join(["left"] + ["center"] * (n - 1)) + ")"
+    if n >= 10:
+        font_size = "5.8pt"
+        inset = "(x: 2pt, y: 3pt)"
+    elif n >= 7:
+        font_size = "6.8pt"
+        inset = "(x: 3pt, y: 3pt)"
+    else:
+        font_size = "8pt"
+        inset = None
     vol_lbl = f" ({total_vol} µL / reaction)" if total_vol else ""
-    tbl = typst_table(recipe_cols, recipe_rows, columns=cols, align=align, bold_last_row=True, font_size="8pt")
+    tbl = typst_table(
+        recipe_cols,
+        recipe_rows,
+        columns=cols,
+        align=align,
+        bold_last_row=True,
+        font_size=font_size,
+        inset=inset,
+        cell_overflow_break=(n >= 7),
+    )
     return f"= 2. PCR Reaction Setup Recipe{typst_escape(vol_lbl)}\n{tbl}\n"
 
 
