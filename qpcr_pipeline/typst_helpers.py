@@ -116,7 +116,7 @@ def build_typst_preamble(
         "    )\n"
         "  ],\n"
         ")\n"
-        '#set text(font: ("DejaVu Sans", "Libertinus Serif"), size: 9.5pt)\n'
+        '#set text(font: ("New Computer Modern", "Libertinus Serif"), size: 9.5pt)\n'
         "#set heading(numbering: none)\n"
         "#set table(\n"
         "  inset: (x: 5pt, y: 4pt),\n"
