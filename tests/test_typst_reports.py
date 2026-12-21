@@ -282,21 +282,30 @@ def test_preflight_output_dirs_skips_inactive_pdf_engine(tmp_path, monkeypatch):
     import builtins
     orig_open = builtins.open
 
+    locked = {locked_latex, locked_typst}
+
     def fake_open(file, mode="r", *args, **kwargs):
-        if mode == "ab" and Path(file) in (locked_latex, locked_typst):
+        if mode == "ab" and Path(file) in locked:
             raise PermissionError("locked")
         return orig_open(file, mode, *args, **kwargs)
 
     monkeypatch.setattr(builtins, "open", fake_open)
     dirs = {"latex": latex_dir, "typst": typst_dir}
 
-    with pytest.raises(InputError, match="old.typ"):
+    with pytest.raises(InputError, match="old.typ") as exc_typst:
         preflight_output_dirs(dirs, "reports", pdf_engine="typst")
-    with pytest.raises(InputError, match="old.pdf"):
+    assert "old.pdf" not in str(exc_typst.value)
+    with pytest.raises(InputError, match="old.pdf") as exc_latex:
         preflight_output_dirs(dirs, "reports", pdf_engine="pdflatex")
+    assert "old.typ" not in str(exc_latex.value)
     with pytest.raises(InputError, match="old.pdf") as exc:
         preflight_output_dirs(dirs, "reports")
     assert "old.typ" in str(exc.value)
+
+    locked = {locked_latex}
+    preflight_output_dirs(dirs, "reports", pdf_engine="typst")
+    locked = {locked_typst}
+    preflight_output_dirs(dirs, "reports", pdf_engine="pdflatex")
 
 
 @pytest.mark.skipif(not HAS_TYPST, reason="typst CLI not installed")
