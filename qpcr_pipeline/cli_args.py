@@ -76,4 +76,5 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--mode", default="auto", choices=["auto", "qpcr", "oligo-fluorescence"], help="Analysis mode (auto-detects non-qPCR oligo fluorescence .eds runs)")
     parser.add_argument("--lod-method", default="ep17", choices=["ep17", "probit", "both", "none"], help="LoB/LoD/LoQ method when standard curve is active (default: ep17)")
     parser.add_argument("--no-standard-curve", action="store_true", help="Disable automatic standard-curve and LoB/LoD/LoQ analysis")
+    parser.add_argument("--pdf-engine", default="pdflatex", choices=["pdflatex", "typst", "auto"], help="PDF report engine (default: pdflatex; use typst or auto for Typst CLI)")
     return parser

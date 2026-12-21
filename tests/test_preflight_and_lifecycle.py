@@ -78,7 +78,7 @@ def test_provisional_incomplete_provenance_written_before_preflight(tmp_path, mo
     out_root = tmp_path / "15-01-2026 - Provisional_rdml"
     observed = {}
 
-    def spy_preflight(dirs, stage):
+    def spy_preflight(dirs, stage, pdf_engine=None):
         prov = json.loads((out_root / "provenance.json").read_text(encoding="utf-8"))
         observed["status"] = prov["status"]
         observed["outputs"] = prov["outputs"]

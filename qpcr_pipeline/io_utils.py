@@ -17,8 +17,8 @@ STAGE_CHECK_DIRS: Dict[str, Tuple[str, ...]] = {
     "analyze": ("csv",),
     "plots": ("csv", "png", "svg"),
     "pptx": ("csv", "png", "svg", "pptx"),
-    "reports": ("csv", "markdown", "latex", "pdf", "png", "svg", "pptx"),
-    "all": ("csv", "markdown", "latex", "pdf", "png", "svg", "pptx"),
+    "reports": ("csv", "markdown", "latex", "typst", "pdf", "png", "svg", "pptx"),
+    "all": ("csv", "markdown", "latex", "typst", "pdf", "png", "svg", "pptx"),
 }
 
 
@@ -108,9 +108,13 @@ def unique_temps_sorted(values: Iterable[Any]) -> List[float]:
     return finite
 
 
-def preflight_output_dirs(dirs: Dict[str, Path], stage: str) -> None:
+def preflight_output_dirs(dirs: Dict[str, Path], stage: str, pdf_engine: Optional[str] = None) -> None:
     """Probe existing files in stage output directories for write locks before generating anything."""
     dir_keys = STAGE_CHECK_DIRS.get(stage, tuple(dirs.keys()))
+    if pdf_engine == "typst":
+        dir_keys = tuple(k for k in dir_keys if k != "latex")
+    elif pdf_engine == "pdflatex":
+        dir_keys = tuple(k for k in dir_keys if k != "typst")
     locked: List[str] = []
     for key in dir_keys:
         d = dirs.get(key)
