@@ -536,3 +536,16 @@ def test_raw_matrix_paginates_component_rows():
         for sh in s.shapes:
             if sh.has_table:
                 assert (sh.top + sh.height) <= Inches(7.5)
+
+
+def test_duplicate_component_and_total_rows_rejected():
+    with pytest.raises(Exception, match="duplicate component"):
+        parse_target_assignments_table(
+            ["Component (µl / 10 µl rxn)", "Target 1"],
+            [["Primer (5 µM)", "0.4"], ["Primer  (5 µM)", "0.6"]],
+        )
+    with pytest.raises(Exception, match="duplicate Total"):
+        parse_target_assignments_table(
+            ["Component (µl / 10 µl rxn)", "Target 1"],
+            [["Primer (5 µM)", "0.4"], ["Total", "10"], ["Total rxn", "10"]],
+        )

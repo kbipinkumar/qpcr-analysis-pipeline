@@ -147,6 +147,7 @@ def parse_target_assignments_table(
         raise InputError(f"{source_label}: duplicate target column header(s): {', '.join(dups)}.")
 
     components: List[Dict[str, Any]] = []
+    seen_comp_labels: set[str] = set()
     volumes: Dict[str, Dict[str, float]] = {t: {} for t in raw_targets}
     total_row: Optional[Dict[str, float]] = None
 
@@ -171,10 +172,16 @@ def parse_target_assignments_table(
             parsed_vals[t] = val
 
         if _TOTAL_ROW_RE.match(raw_label):
+            if total_row is not None:
+                raise InputError(f"{source_label}: duplicate Total row '{raw_label}'.")
             total_row = parsed_vals
             continue
 
         stock_info = parse_stock_label(raw_label)
+        norm_comp_label = stock_info["raw_label"]
+        if norm_comp_label in seen_comp_labels:
+            raise InputError(f"{source_label}: duplicate component row '{norm_comp_label}'.")
+        seen_comp_labels.add(norm_comp_label)
         comp_class = classify_component(raw_label)
         is_template = bool(_TEMPLATE_RE.match(stock_info["base_name"]))
         if is_template and stock_info["stock_conc"] is None:
