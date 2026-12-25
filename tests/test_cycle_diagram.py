@@ -203,4 +203,6 @@ def test_rdml_melt_endpoint_scoped_to_experiment(tmp_path, caplog):
 def test_fmt_hhmmss_preserves_fractional_seconds():
     from qpcr_pipeline.cycle_diagram import _fmt_hhmmss
     assert _fmt_hhmmss(0.4) == "00:00:00.4"
+    assert _fmt_hhmmss(59.9999) == "00:01:00"
+    assert _fmt_hhmmss(0.0001) == "00:00:00"
     assert _fmt_hhmmss(60.0) == "00:01:00"

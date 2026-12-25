@@ -32,17 +32,18 @@ _ICON_BLUE = "#1B7ED6"
 def _fmt_hhmmss(duration_s: Optional[float]) -> str:
     if duration_s is None:
         return "n/a"
-    dur = max(0.0, float(duration_s))
-    if abs(dur - round(dur)) > 1e-6:
-        whole = int(dur)
-        frac = f"{dur - whole:.3f}".lstrip("0").rstrip("0")
-        hrs, rem = divmod(whole, 3600)
-        mins, secs = divmod(rem, 60)
-        return f"{hrs:02d}:{mins:02d}:{secs:02d}{frac}"
-    total = int(round(dur))
-    hrs, rem = divmod(total, 3600)
+    dur_r = round(max(0.0, float(duration_s)), 3)
+    whole = int(dur_r)
+    frac_ms = int(round((dur_r - whole) * 1000))
+    if frac_ms >= 1000:
+        whole += 1
+        frac_ms = 0
+    hrs, rem = divmod(whole, 3600)
     mins, secs = divmod(rem, 60)
-    return f"{hrs:02d}:{mins:02d}:{secs:02d}"
+    base = f"{hrs:02d}:{mins:02d}:{secs:02d}"
+    if frac_ms > 0:
+        return f"{base}.{str(frac_ms).zfill(3).rstrip('0')}"
+    return base
 
 
 def _stage_title(raw_name: str, *, has_melt: bool = False, is_cycling: bool = False) -> str:
