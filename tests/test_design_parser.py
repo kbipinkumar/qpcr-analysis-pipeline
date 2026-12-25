@@ -476,3 +476,21 @@ def test_parse_md_sample_concentrations_and_rdml_quantity(tmp_path):
     assert wells[0]["Conc_Unit"] == "copies/uL"
     assert wells[0]["Conc_Source"] == "file:rdml_sample_quantity"
     assert wells[0]["Control_Role"] == "standard"
+
+
+def test_parse_md_table_stops_after_first_table():
+    from qpcr_pipeline.design_parser import _parse_md_table
+
+    sec = (
+        "| Component | Vol |\n"
+        "| --- | --- |\n"
+        "| Water | 5 |\n"
+        "\n"
+        "### Plate Samples\n"
+        "| Sample | Type |\n"
+        "| --- | --- |\n"
+        "| S1 | Unknown |\n"
+    )
+    cols, rows = _parse_md_table(sec)
+    assert cols == ["Component", "Vol"]
+    assert rows == [["Water", "5"]]

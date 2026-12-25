@@ -45,8 +45,16 @@ def _extract_section_body(text: str, heading_pattern: str, *, stop_at_any_headin
 
 
 def _parse_md_table(section_text: str) -> Tuple[List[str], List[List[str]]]:
-    """Parse the first markdown pipe table found in section_text into (cols, rows)."""
-    tbl_lines = [ln.strip() for ln in section_text.splitlines() if ln.strip().startswith("|") and ln.strip().endswith("|")]
+    """Parse the first contiguous markdown pipe table found in section_text into (cols, rows)."""
+    tbl_lines: List[str] = []
+    in_table = False
+    for ln in section_text.splitlines():
+        s = ln.strip()
+        if s.startswith("|") and s.endswith("|"):
+            tbl_lines.append(s)
+            in_table = True
+        elif in_table:
+            break
     cols: List[str] = []
     rows: List[List[str]] = []
     if len(tbl_lines) < 3:
