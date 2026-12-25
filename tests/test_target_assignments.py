@@ -573,3 +573,34 @@ def test_component_nl_unit_preserved_and_missing_unit_warns():
     )
     assert ta_none["vol_unit"] is None
     assert any("volume unit not recorded" in w for w in ta_none["warnings"])
+
+
+def test_report_pivots_preserve_multiple_annealing_temperatures():
+    from qpcr_pipeline.target_report_sections import (
+        format_target_assignments_md,
+        format_target_assignments_tex,
+        format_target_assignments_typst,
+    )
+
+    ta = parse_target_assignments_table(
+        ["Component (µl / 10 µl rxn)", "Target 1"],
+        [["Primer 1 (10 µM)", "0.4"], ["Water", "9.6"], ["Total", "10"]],
+    )
+    enr = pd.DataFrame([
+        {
+            "Raw_Target": "Target 1", "Assignment_Key": "Target 1", "Oligo_Combination": "Primer 1",
+            "Annealing_Temp_C": 58.0, "Template": "S1", "Replicates_Amplified": "3/3",
+            "Amp_Pct": 100.0, "Mean_Cq": 21.0, "SD_Cq": 0.1, "Mean_Tm_C": 82.0, "SD_Tm_C": 0.1,
+        },
+        {
+            "Raw_Target": "Target 1", "Assignment_Key": "Target 1", "Oligo_Combination": "Primer 1",
+            "Annealing_Temp_C": 62.0, "Template": "S1", "Replicates_Amplified": "3/3",
+            "Amp_Pct": 100.0, "Mean_Cq": 19.5, "SD_Cq": 0.1, "Mean_Tm_C": 82.1, "SD_Tm_C": 0.1,
+        },
+    ])
+    md = format_target_assignments_md(ta, enr)
+    assert "Target 1 (58 °C)" in md and "Target 1 (62 °C)" in md
+    tex = format_target_assignments_tex(ta, enr, lambda s: s)
+    assert "Target 1 (58 °C)" in tex and "Target 1 (62 °C)" in tex
+    typ = format_target_assignments_typst(ta, enr, lambda h, r, **kw: "\n".join(" | ".join(x) for x in r))
+    assert "Target 1 (58 °C)" in typ and "Target 1 (62 °C)" in typ

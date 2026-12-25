@@ -62,13 +62,25 @@ def _conc_col_headers(active_c: List[Dict[str, Any]]) -> List[str]:
 
 
 def _rows_for_member(enriched_df: pd.DataFrame, member_key: str) -> List[tuple]:
-    """Return (display_row_label, sub_df) pairs preserving distinct run-target identities."""
+    """Return (display_row_label, sub_df) pairs preserving distinct run-target and temperature identities."""
     key_col = "Assignment_Key" if "Assignment_Key" in enriched_df.columns else "Raw_Target"
     sub_all = enriched_df[enriched_df[key_col].astype(str) == str(member_key)]
     if sub_all.empty:
         return [(member_key, sub_all)]
-    unique_rts = list(dict.fromkeys(sub_all["Raw_Target"].astype(str)))
-    return [(urt, sub_all[sub_all["Raw_Target"].astype(str) == urt]) for urt in unique_rts]
+    out: List[tuple] = []
+    has_temp = "Annealing_Temp_C" in sub_all.columns
+    for urt in dict.fromkeys(sub_all["Raw_Target"].astype(str)):
+        sub_u = sub_all[sub_all["Raw_Target"].astype(str) == urt]
+        if has_temp and sub_u["Annealing_Temp_C"].dropna().nunique() > 1:
+            for t_val in sorted(sub_u["Annealing_Temp_C"].dropna().unique()):
+                t_lbl = f"{float(t_val):g} °C"
+                out.append((f"{urt} ({t_lbl})", sub_u[sub_u["Annealing_Temp_C"] == t_val]))
+            na_sub = sub_u[sub_u["Annealing_Temp_C"].isna()]
+            if not na_sub.empty:
+                out.append((f"{urt} (n/a)", na_sub))
+        else:
+            out.append((urt, sub_u))
+    return out
 
 
 def format_target_assignments_md(
