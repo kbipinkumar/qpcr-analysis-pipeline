@@ -494,3 +494,24 @@ def test_parse_md_table_stops_after_first_table():
     cols, rows = _parse_md_table(sec)
     assert cols == ["Component", "Vol"]
     assert rows == [["Water", "5"]]
+
+
+def test_sample_concentrations_allows_h4_subheading_and_stops_at_h3(tmp_path):
+    from qpcr_pipeline.design_parser import parse_md_design
+
+    md = tmp_path / "design.md"
+    md.write_text(
+        "## Sample Concentrations\n"
+        "#### Dilution Series\n"
+        "| Sample | Conc | Unit |\n"
+        "| --- | --- | --- |\n"
+        "| Std1 | 1000 | copies/ul |\n"
+        "\n"
+        "### Unrelated Child\n"
+        "| Sample | Conc | Unit |\n"
+        "| --- | --- | --- |\n"
+        "| Bad | 1 | copies/ul |\n",
+        encoding="utf-8",
+    )
+    info = parse_md_design(md)
+    assert [e["sample"] for e in info["sample_concentrations"]] == ["Std1"]
