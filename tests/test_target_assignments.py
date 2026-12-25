@@ -532,7 +532,7 @@ def test_raw_matrix_paginates_component_rows():
     s_next = build_reaction_setup_slides(prs, prs.slide_layouts[6], 2, "25-12-2026", {}, "Bipin", ta)
     # 1 Table A+B slide + 2 raw matrix row-chunk slides (20 + 10+Total)
     assert s_next == 5
-    for s in prs.slides[1:]:
+    for s in list(prs.slides)[1:]:
         for sh in s.shapes:
             if sh.has_table:
                 assert (sh.top + sh.height) <= Inches(7.5)

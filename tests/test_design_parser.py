@@ -503,14 +503,14 @@ def test_sample_concentrations_allows_h4_subheading_and_stops_at_h3(tmp_path):
     md.write_text(
         "## Sample Concentrations\n"
         "#### Dilution Series\n"
-        "| Sample | Conc | Unit |\n"
-        "| --- | --- | --- |\n"
-        "| Std1 | 1000 | copies/ul |\n"
+        "| Sample | Concentration (copies/ul) |\n"
+        "| --- | --- |\n"
+        "| Std1 | 1000 |\n"
         "\n"
         "### Unrelated Child\n"
-        "| Sample | Conc | Unit |\n"
-        "| --- | --- | --- |\n"
-        "| Bad | 1 | copies/ul |\n",
+        "| Sample | Concentration (copies/ul) |\n"
+        "| --- | --- |\n"
+        "| Bad | 1 |\n",
         encoding="utf-8",
     )
     info = parse_md_design(md)
