@@ -40,6 +40,7 @@ GRID_MAX_GROUPS = 4
 GRID_MAX_TARGETS_PER_GROUP = 8
 GRID_MAX_SAMPLES_PER_CARD = 4
 RAW_MATRIX_COLS_PER_SLIDE = 8
+RAW_MATRIX_ROWS_PER_SLIDE = 20
 QUANT_MAX_ROWS_PER_SLIDE = 12
 FLAT_MAX_ROWS_PER_SLIDE = 18
 HIGH_REP_MAIN_SLIDE_MAX = 10
@@ -314,40 +315,48 @@ def build_reaction_setup_slides(
     t_chunks = [targets[i:i + RAW_MATRIX_COLS_PER_SLIDE] for i in range(0, len(targets), RAW_MATRIX_COLS_PER_SLIDE)]
     comp_rows = assignments["components"]
     total_row = assignments.get("total_row")
-    n_data_rows = len(comp_rows) + (1 if total_row else 0)
+    r_chunks = [comp_rows[i:i + RAW_MATRIX_ROWS_PER_SLIDE] for i in range(0, max(1, len(comp_rows)), RAW_MATRIX_ROWS_PER_SLIDE)]
     for p_idx, t_chunk in enumerate(t_chunks, start=1):
-        sr = prs.slides.add_slide(layout)
-        suffix = f" (Part {p_idx}/{len(t_chunks)})" if len(t_chunks) > 1 else ""
-        add_title(sr, f"Reaction Setup Matrix — Raw Input Table{suffix}", f"Source: {assignments['source']} | Descriptive headers derived from Target Assignments")
-        add_footer(sr, slide_num, run_date, meta, operator)
-        slide_num += 1
-        hdrs = [assignments.get("header_label") or f"Component ({vol_unit})"] + [
-            f"{assignments['display_names'].get(t, t)}\n({_short_tag(t)})" for t in t_chunk
-        ]
-        n_cols = len(hdrs)
-        c0_w = 2.89
-        cw = (12.49 - c0_w) / max(1, n_cols - 1)
-        hdr_h = 0.62
-        row_h = min(0.35, max(0.20, (5.75 - hdr_h) / max(1, n_data_rows)))
-        rt = sr.shapes.add_table(n_data_rows + 1, n_cols, Inches(0.42), Inches(1.04), Inches(12.49), Inches(hdr_h + n_data_rows * row_h)).table
-        rt.columns[0].width = Inches(c0_w)
-        for j in range(1, n_cols):
-            rt.columns[j].width = Inches(cw)
-        rt.rows[0].height = Inches(hdr_h)
-        for j, h in enumerate(hdrs):
-            _style_cell(rt.cell(0, j), h, 8.6 if j == 0 else 7.2, True, RGB_WHITE, RGB_HDR, PP_ALIGN.LEFT if j == 0 else PP_ALIGN.CENTER, lr_pt=2.0)
-        for r_i, c in enumerate(comp_rows, start=1):
-            rt.rows[r_i].height = Inches(row_h)
-            bg = RGB_ALT_ROW if r_i % 2 == 1 else RGB_WHITE
-            _style_cell(rt.cell(r_i, 0), c["raw_label"], 8.0, True, RGB_NAVY, bg, PP_ALIGN.LEFT)
-            for j, t in enumerate(t_chunk, start=1):
-                v = assignments["volumes"][t].get(c["raw_label"], 0.0)
-                _style_cell(rt.cell(r_i, j), _fmt_num(v) if v > 0 else "", 8.0, False, RGB_DARK, bg)
-        if total_row:
-            rt.rows[n_data_rows].height = Inches(row_h)
-            _style_cell(rt.cell(n_data_rows, 0), "Total", 8.4, True, RGB_NAVY, RGB_TOTAL_BG, PP_ALIGN.LEFT)
-            for j, t in enumerate(t_chunk, start=1):
-                _style_cell(rt.cell(n_data_rows, j), _fmt_num(total_row.get(t, 0.0)), 8.4, True, RGB_NAVY, RGB_TOTAL_BG)
+        for r_idx, r_chunk in enumerate(r_chunks, start=1):
+            include_total = bool(total_row) and (r_idx == len(r_chunks))
+            n_data_rows = len(r_chunk) + (1 if include_total else 0)
+            sr = prs.slides.add_slide(layout)
+            part_bits: List[str] = []
+            if len(t_chunks) > 1:
+                part_bits.append(f"Cols {p_idx}/{len(t_chunks)}")
+            if len(r_chunks) > 1:
+                part_bits.append(f"Rows {r_idx}/{len(r_chunks)}")
+            suffix = f" ({', '.join(part_bits)})" if part_bits else ""
+            add_title(sr, f"Reaction Setup Matrix — Raw Input Table{suffix}", f"Source: {assignments['source']} | Descriptive headers derived from Target Assignments")
+            add_footer(sr, slide_num, run_date, meta, operator)
+            slide_num += 1
+            hdrs = [assignments.get("header_label") or f"Component ({vol_unit})"] + [
+                f"{assignments['display_names'].get(t, t)}\n({_short_tag(t)})" for t in t_chunk
+            ]
+            n_cols = len(hdrs)
+            c0_w = 2.89
+            cw = (12.49 - c0_w) / max(1, n_cols - 1)
+            hdr_h = 0.62
+            row_h = min(0.35, max(0.20, (5.75 - hdr_h) / max(1, n_data_rows)))
+            rt = sr.shapes.add_table(n_data_rows + 1, n_cols, Inches(0.42), Inches(1.04), Inches(12.49), Inches(hdr_h + n_data_rows * row_h)).table
+            rt.columns[0].width = Inches(c0_w)
+            for j in range(1, n_cols):
+                rt.columns[j].width = Inches(cw)
+            rt.rows[0].height = Inches(hdr_h)
+            for j, h in enumerate(hdrs):
+                _style_cell(rt.cell(0, j), h, 8.6 if j == 0 else 7.2, True, RGB_WHITE, RGB_HDR, PP_ALIGN.LEFT if j == 0 else PP_ALIGN.CENTER, lr_pt=2.0)
+            for r_i, c in enumerate(r_chunk, start=1):
+                rt.rows[r_i].height = Inches(row_h)
+                bg = RGB_ALT_ROW if r_i % 2 == 1 else RGB_WHITE
+                _style_cell(rt.cell(r_i, 0), c["raw_label"], 8.0, True, RGB_NAVY, bg, PP_ALIGN.LEFT)
+                for j, t in enumerate(t_chunk, start=1):
+                    v = assignments["volumes"][t].get(c["raw_label"], 0.0)
+                    _style_cell(rt.cell(r_i, j), _fmt_num(v) if v > 0 else "", 8.0, False, RGB_DARK, bg)
+            if include_total:
+                rt.rows[n_data_rows].height = Inches(row_h)
+                _style_cell(rt.cell(n_data_rows, 0), "Total", 8.4, True, RGB_NAVY, RGB_TOTAL_BG, PP_ALIGN.LEFT)
+                for j, t in enumerate(t_chunk, start=1):
+                    _style_cell(rt.cell(n_data_rows, j), _fmt_num(total_row.get(t, 0.0)), 8.4, True, RGB_NAVY, RGB_TOTAL_BG)
     return slide_num
 
 

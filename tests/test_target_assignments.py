@@ -521,3 +521,18 @@ def test_triage_fixes_edge_cases():
     _build_flat_summary_slide(prs, prs.slide_layouts[6], 2, "25-12-2026", {}, "Bipin", mt_df, ["S1"], include_specificity=True)
     ftxt = "\n".join(c.text for sh in prs.slides[0].shapes if sh.has_table for r in sh.table.rows for c in r.cells)
     assert "58°C:" in ftxt and "60°C:" in ftxt
+
+
+def test_raw_matrix_paginates_component_rows():
+    cols = ["Component (µl / 20 µl rxn)", "Target 1"]
+    rows = [[f"Oligo_{i} (10 µM)", "0.2"] for i in range(1, 31)] + [["Total", "6.0"]]
+    ta = parse_target_assignments_table(cols, rows)
+    prs = Presentation()
+    prs.slide_width, prs.slide_height = Inches(13.333333), Inches(7.5)
+    s_next = build_reaction_setup_slides(prs, prs.slide_layouts[6], 2, "25-12-2026", {}, "Bipin", ta)
+    # 1 Table A+B slide + 2 raw matrix row-chunk slides (20 + 10+Total)
+    assert s_next == 5
+    for s in prs.slides[1:]:
+        for sh in s.shapes:
+            if sh.has_table:
+                assert (sh.top + sh.height) <= Inches(7.5)
