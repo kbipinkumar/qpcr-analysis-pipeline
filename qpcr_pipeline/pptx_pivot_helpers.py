@@ -21,7 +21,13 @@ from qpcr_pipeline.pptx_helpers import (
     add_footer,
     add_title,
 )
-from qpcr_pipeline.target_assignments import _fmt_conc, _fmt_num, _short_tag, split_recipe_common_and_variable
+from qpcr_pipeline.target_assignments import (
+    _fmt_conc,
+    _fmt_num,
+    _short_tag,
+    resolve_assignment_target,
+    split_recipe_common_and_variable,
+)
 
 RGB_HDR_ALT = RGBColor(0x1B, 0x6B, 0x8A)
 RGB_TOTAL_BG = RGBColor(0xE6, 0xF0, 0xF5)
@@ -41,17 +47,30 @@ HIGH_REP_CONT_PANEL_MAX = 18
 
 
 def _summarize_target_specificity(sub_rt: pd.DataFrame, samples: List[str]) -> str:
-    """Summarize per-sample Specificity_Assessment without dropping divergent sample statuses."""
+    """Summarize per-sample/temperature Specificity_Assessment without dropping divergent statuses."""
     if sub_rt.empty or "Specificity_Assessment" not in sub_rt.columns:
         return ""
+    has_multi_temp = "Annealing_Temp_C" in sub_rt.columns and sub_rt["Annealing_Temp_C"].dropna().nunique() > 1
     pairs: List[Tuple[str, str]] = []
     for tmpl in samples:
         m = sub_rt[sub_rt["Template"].astype(str) == tmpl]
         if m.empty:
             continue
-        vals = [str(v).strip() for v in m["Specificity_Assessment"].dropna() if str(v).strip()]
-        if vals:
-            pairs.append((tmpl, vals[0]))
+        uniq_rows: List[str] = []
+        seen_vals = set()
+        for _, row in m.iterrows():
+            val = str(row.get("Specificity_Assessment") or "").strip()
+            if not val:
+                continue
+            if has_multi_temp and pd.notna(row.get("Annealing_Temp_C")):
+                entry = f"{float(row['Annealing_Temp_C']):g}°C={val}"
+            else:
+                entry = val
+            if entry not in seen_vals:
+                seen_vals.add(entry)
+                uniq_rows.append(entry)
+        if uniq_rows:
+            pairs.append((tmpl, ", ".join(uniq_rows)))
     if not pairs:
         return ""
     uniq_vals = {v for _, v in pairs}
@@ -174,23 +193,51 @@ def _format_cell_metrics(row: Optional[pd.Series]) -> Tuple[str, str, bool]:
     return l1, l2, True
 
 
-def _fixed_and_varying_for_group(assignments: Dict[str, Any], members: List[str]) -> Tuple[str, List[Dict[str, Any]]]:
+def _assignment_key_for_target(
+    rt: str,
+    assignments: Dict[str, Any],
+    enriched_df: Optional[pd.DataFrame] = None,
+) -> Optional[str]:
+    """Return matching matrix key for a run target, or None if unmatched."""
+    volumes = assignments.get("volumes") or {}
+    if rt in volumes:
+        return rt
+    if enriched_df is not None and "Assignment_Key" in enriched_df.columns and "Raw_Target" in enriched_df.columns:
+        m = enriched_df.loc[enriched_df["Raw_Target"].astype(str) == str(rt), "Assignment_Key"].dropna()
+        if not m.empty:
+            ak = str(m.iloc[0])
+            if ak in volumes:
+                return ak
+    return resolve_assignment_target(str(rt), volumes)
+
+
+def _fixed_and_varying_for_group(
+    assignments: Dict[str, Any],
+    members: List[str],
+    enriched_df: Optional[pd.DataFrame] = None,
+) -> Tuple[str, List[Dict[str, Any]]]:
     vol_unit = assignments.get("vol_unit") or "µl"
     volumes = assignments["volumes"]
     final_concs = assignments["final_concs"]
+    assigned_keys = [
+        ak for t in members
+        if (ak := _assignment_key_for_target(str(t), assignments, enriched_df)) is not None
+    ]
+    if not assigned_keys:
+        return "", []
     fixed_parts: List[str] = []
     varying_comps: List[Dict[str, Any]] = []
     for c in assignments["components"]:
         if c["class"] == "backbone":
             continue
         lbl = c["raw_label"]
-        vals = {round(volumes[t].get(lbl, 0.0), 6) for t in members}
+        vals = {round(volumes[ak].get(lbl, 0.0), 6) for ak in assigned_keys}
         if vals == {0.0}:
             continue
         if len(vals) == 1:
             v = next(iter(vals))
             if v > 0:
-                fc = final_concs[members[0]].get(lbl)
+                fc = final_concs.get(assigned_keys[0], {}).get(lbl)
                 if fc is not None and c["stock_unit"]:
                     fixed_parts.append(f"{c['base_name']} = {_fmt_num(v)} {vol_unit} ({_fmt_conc(fc, c['stock_unit'])})")
                 else:
@@ -315,18 +362,23 @@ def build_component_summary_slides(
         return slide_num
     oligo_sets_map = assignments["oligo_sets"]
     groups_dict: Dict[str, List[str]] = {}
-    included_targets = set()
+    included_keys = set()
+    rt_by_key: Dict[str, List[str]] = {}
+    unmatched_targets: List[str] = []
+    if "Raw_Target" in enriched_df.columns:
+        for rt in dict.fromkeys(enriched_df["Raw_Target"].astype(str)):
+            ak = _assignment_key_for_target(rt, assignments, enriched_df)
+            if ak is not None:
+                rt_by_key.setdefault(ak, []).append(rt)
+            else:
+                unmatched_targets.append(rt)
     for t in assignments["targets"]:
         oset = oligo_sets_map.get(t, t)
-        groups_dict.setdefault(oset, []).append(t)
-        included_targets.add(str(t))
-    if "Raw_Target" in enriched_df.columns:
-        unmatched_targets = [
-            rt for rt in dict.fromkeys(enriched_df["Raw_Target"].astype(str))
-            if rt not in included_targets
-        ]
-        if unmatched_targets:
-            groups_dict.setdefault("Unmatched Run Targets", []).extend(unmatched_targets)
+        actual_rts = rt_by_key.get(t) or [t]
+        groups_dict.setdefault(oset, []).extend(actual_rts)
+        included_keys.add(str(t))
+    if unmatched_targets:
+        groups_dict.setdefault("Unmatched Run Targets", []).extend(unmatched_targets)
     oligo_groups = list(groups_dict.items())
     samples = list(dict.fromkeys(enriched_df["Template"].astype(str)))
     mode = choose_grid_layout(oligo_groups, len(samples), quant_active=quant_active)
@@ -336,7 +388,7 @@ def build_component_summary_slides(
         positions_check = _grid_positions(mode, len(oligo_groups))
         spec_extra_w = 1.15 if include_specificity else 0.0
         for (_, members), (_, _, card_w, _) in zip(oligo_groups, positions_check):
-            _, var_comps = _fixed_and_varying_for_group(assignments, members)
+            _, var_comps = _fixed_and_varying_for_group(assignments, members, enriched_df)
             max_chunk_len = max(len(sc) for sc in sample_chunks)
             req_w = 0.72 + 0.58 * len(var_comps) + 0.75 * max_chunk_len + spec_extra_w
             if req_w > card_w:
@@ -381,7 +433,7 @@ def _render_group_card(
     assignments: Dict[str, Any], enriched_df: pd.DataFrame, s_chunk: List[str],
     *, include_specificity: bool = False,
 ) -> None:
-    fixed_str, var_comps = _fixed_and_varying_for_group(assignments, members)
+    fixed_str, var_comps = _fixed_and_varying_for_group(assignments, members, enriched_df)
     banner_h = 0.42 if fixed_str else 0.30
     _add_banner(slide, x, y, w, banner_h, oset, fixed_str, f1=8.5, f2=6.7)
     hdrs = ["Target"] + [c["base_name"] for c in var_comps] + s_chunk + (["Spec."] if include_specificity else [])
@@ -407,7 +459,9 @@ def _render_group_card(
         bg = RGB_ALT_ROW if r_i % 2 == 1 else RGB_WHITE
         _style_cell(tbl.cell(r_i, 0), rt, 7.4, True, RGB_NAVY, bg, PP_ALIGN.LEFT, lr_pt=2.5)
         for v_j, vc in enumerate(var_comps, start=1):
-            _style_cell(tbl.cell(r_i, v_j), _fmt_num(assignments["volumes"].get(rt, {}).get(vc["raw_label"], 0.0)), 7.4, False, RGB_DARK, bg)
+            ak = _assignment_key_for_target(str(rt), assignments, enriched_df)
+            vol_txt = _fmt_num(assignments["volumes"].get(ak, {}).get(vc["raw_label"], 0.0)) if ak is not None else "—"
+            _style_cell(tbl.cell(r_i, v_j), vol_txt, 7.4, False, RGB_DARK, bg)
         sub_rt = enriched_df[enriched_df["Raw_Target"].astype(str) == str(rt)]
         for s_j, tmpl in enumerate(s_chunk, start=1 + len(var_comps)):
             match = sub_rt[sub_rt["Template"].astype(str) == tmpl]
@@ -437,7 +491,7 @@ def _build_quant_per_set_slides(
         and curve_df["Curve_ID"].dropna().nunique() > 1
     )
     for oset, members in oligo_groups:
-        fixed_str, var_comps = _fixed_and_varying_for_group(assignments, members)
+        fixed_str, var_comps = _fixed_and_varying_for_group(assignments, members, enriched_df)
         row_items: List[Tuple[str, Optional[str]]] = []
         for rt in members:
             if has_multi_curve:
@@ -476,7 +530,9 @@ def _build_quant_per_set_slides(
                 if has_multi_curve:
                     _style_cell(tbl.cell(r_i, col_pos), cid or "—", 7.3, False, RGB_DARK, bg); col_pos += 1
                 for vc in var_comps:
-                    _style_cell(tbl.cell(r_i, col_pos), _fmt_num(assignments["volumes"].get(rt, {}).get(vc["raw_label"], 0.0)), 7.5, False, RGB_DARK, bg); col_pos += 1
+                    ak = _assignment_key_for_target(str(rt), assignments, enriched_df)
+                    vol_txt = _fmt_num(assignments["volumes"].get(ak, {}).get(vc["raw_label"], 0.0)) if ak is not None else "—"
+                    _style_cell(tbl.cell(r_i, col_pos), vol_txt, 7.5, False, RGB_DARK, bg); col_pos += 1
                 sub_rt = enriched_df[enriched_df["Raw_Target"].astype(str) == str(rt)]
                 if cid is not None and "Curve_ID" in sub_rt.columns:
                     sub_rt = sub_rt[sub_rt["Curve_ID"].astype(str) == cid]
@@ -488,7 +544,15 @@ def _build_quant_per_set_slides(
                     col_pos += 1
                 r2_s, eff_s = "—", "—"
                 if curve_df is not None and not curve_df.empty:
-                    cm = curve_df[curve_df["Oligo_Combination"] == assignments["display_names"].get(rt, rt)]
+                    ak = _assignment_key_for_target(str(rt), assignments, enriched_df)
+                    disp_lbl = (
+                        str(sub_rt["Oligo_Combination"].iloc[0])
+                        if (not sub_rt.empty and "Oligo_Combination" in sub_rt.columns)
+                        else assignments["display_names"].get(ak or rt, rt)
+                    )
+                    cm = curve_df[curve_df["Oligo_Combination"] == disp_lbl]
+                    if cm.empty and ak is not None:
+                        cm = curve_df[curve_df["Oligo_Combination"] == assignments["display_names"].get(ak, rt)]
                     if cid is not None and "Curve_ID" in cm.columns:
                         cm = cm[cm["Curve_ID"].astype(str) == cid]
                     if not cm.empty:
@@ -543,9 +607,22 @@ def _build_flat_summary_slide(
             _style_cell(tbl.cell(r_i, 1), combo, 7.4, False, RGB_DARK, bg, PP_ALIGN.LEFT)
             for s_j, tmpl in enumerate(samples, start=2):
                 m = sub_rt[sub_rt["Template"].astype(str) == tmpl]
-                l1, l2, is_amp = _format_cell_metrics(m.iloc[0] if not m.empty else None)
-                is_ntc_hit = is_amp and (ROLE_NTC in tmpl.lower() or "blank" in tmpl.lower())
-                _style_cell(tbl.cell(r_i, s_j), f"{l1}; {l2}" if l2 else l1, 7.2, is_ntc_hit, RGB_RED_TXT if is_ntc_hit else (RGB_MUTED if not is_amp else RGB_DARK), RED_BG if is_ntc_hit else bg)
+                if len(m) > 1 and "Annealing_Temp_C" in m.columns and m["Annealing_Temp_C"].dropna().nunique() > 1:
+                    parts: List[str] = []
+                    any_ntc_hit = False
+                    any_amp = False
+                    for _, trow in m.iterrows():
+                        l1, l2, is_amp = _format_cell_metrics(trow)
+                        any_amp = any_amp or is_amp
+                        if is_amp and (ROLE_NTC in tmpl.lower() or "blank" in tmpl.lower()):
+                            any_ntc_hit = True
+                        t_lbl = f"{float(trow['Annealing_Temp_C']):g}°C: " if pd.notna(trow.get("Annealing_Temp_C")) else ""
+                        parts.append(f"{t_lbl}{l1}" + (f"; {l2}" if l2 else ""))
+                    _style_cell(tbl.cell(r_i, s_j), "\n".join(parts), 6.5, any_ntc_hit, RGB_RED_TXT if any_ntc_hit else (RGB_MUTED if not any_amp else RGB_DARK), RED_BG if any_ntc_hit else bg)
+                else:
+                    l1, l2, is_amp = _format_cell_metrics(m.iloc[0] if not m.empty else None)
+                    is_ntc_hit = is_amp and (ROLE_NTC in tmpl.lower() or "blank" in tmpl.lower())
+                    _style_cell(tbl.cell(r_i, s_j), f"{l1}; {l2}" if l2 else l1, 7.2, is_ntc_hit, RGB_RED_TXT if is_ntc_hit else (RGB_MUTED if not is_amp else RGB_DARK), RED_BG if is_ntc_hit else bg)
             if include_specificity:
                 spec = _summarize_target_specificity(sub_rt, samples)
                 _style_cell(tbl.cell(r_i, len(hdrs) - 1), spec, 6.8, False, RGB_DARK, bg, PP_ALIGN.LEFT)

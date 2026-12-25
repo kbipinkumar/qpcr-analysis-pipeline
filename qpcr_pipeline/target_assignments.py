@@ -137,6 +137,14 @@ def parse_target_assignments_table(
 
     if not raw_targets:
         return None
+    if len(set(raw_targets)) < len(raw_targets):
+        seen_t: set[str] = set()
+        dups: List[str] = []
+        for t_lbl in raw_targets:
+            if t_lbl in seen_t and t_lbl not in dups:
+                dups.append(t_lbl)
+            seen_t.add(t_lbl)
+        raise InputError(f"{source_label}: duplicate target column header(s): {', '.join(dups)}.")
 
     components: List[Dict[str, Any]] = []
     volumes: Dict[str, Dict[str, float]] = {t: {} for t in raw_targets}
@@ -187,7 +195,7 @@ def parse_target_assignments_table(
         }
         components.append(comp_rec)
         for t in raw_targets:
-            volumes[t][raw_label] = parsed_vals[t]
+            volumes[t][comp_rec["raw_label"]] = parsed_vals[t]
 
     if not components:
         return None
@@ -200,7 +208,12 @@ def parse_target_assignments_table(
             vol_unit = vol_unit or "µl"
             rxn_unit = rxn_unit or "µl"
 
-    # Check column sums against Total row
+    # Check column sums against Total row and Total row against header reaction volume
+    header_scale = (
+        _VOL_TO_UL[vol_unit] / _VOL_TO_UL[rxn_unit]
+        if (vol_unit and rxn_unit and vol_unit in _VOL_TO_UL and rxn_unit in _VOL_TO_UL)
+        else None
+    )
     if total_row is not None:
         for t in raw_targets:
             col_sum = sum(volumes[t].values())
@@ -209,6 +222,15 @@ def parse_target_assignments_table(
                 msg = f"{source_label}: '{t}' component volumes sum to {col_sum:g}, expected Total={expected:g}."
                 logger.warning(msg)
                 warnings.append(msg)
+            if rxn_vol is not None and header_scale is not None and expected > 0:
+                scaled_total = expected * header_scale
+                if abs(scaled_total - rxn_vol) > _VOL_SUM_TOL:
+                    msg = (
+                        f"{source_label}: '{t}' Total={expected:g} ({vol_unit}) disagrees with header "
+                        f"reaction volume {rxn_vol:g} ({rxn_unit})."
+                    )
+                    logger.warning(msg)
+                    warnings.append(msg)
 
     # Derive final concentrations where compatible
     final_concs: Dict[str, Dict[str, Optional[float]]] = {t: {} for t in raw_targets}
@@ -318,7 +340,7 @@ def build_target_display_names(
 
         # Subtitle: oligos + additives only (standard PCR backbone excluded)
         sub_parts: List[str] = []
-        for lbl in active_key_labels + additive_labels:
+        for lbl in oligo_labels + additive_labels:
             v = volumes[t].get(lbl, 0.0)
             if v <= 0:
                 continue
@@ -334,7 +356,7 @@ def build_target_display_names(
     for t in targets:
         d = raw_display[t]
         if display_counts[d] > 1:
-            final_display[t] = f"{d} ({_short_tag(t)})"
+            final_display[t] = f"{d} ({t})"
         else:
             final_display[t] = d
 
@@ -398,7 +420,7 @@ def split_recipe_common_and_variable(
                 continue
             b_lower = c["base_name"].lower()
             if re.search(r"\b(?:water|h2o|ddh2o|nfw)\b", b_lower):
-                water_vol = v
+                water_vol = (water_vol or 0.0) + v
             elif c["class"] == "oligo":
                 oligo_items.append(f"{c['base_name']} ({_fmt_num(v)})")
             else:
@@ -431,6 +453,7 @@ def enrich_summary_with_assignments(
     vol_unit = assignments.get("vol_unit") or "µl"
 
     raw_targets: List[str] = []
+    assignment_keys: List[str] = []
     if wells_df is not None and "Raw_Target" in wells_df.columns and "Oligo_Combination" in wells_df.columns:
         o_to_r = dict(zip(wells_df["Oligo_Combination"].astype(str), wells_df["Raw_Target"].astype(str)))
     else:
@@ -439,10 +462,12 @@ def enrich_summary_with_assignments(
     for o_val in out["Oligo_Combination"].astype(str):
         raw_t = o_to_r.get(o_val) or disp_to_raw.get(o_val) or o_val
         matched = resolve_assignment_target(raw_t, assignments["volumes"])
-        raw_targets.append(matched or raw_t)
+        raw_targets.append(raw_t)
+        assignment_keys.append(matched or raw_t)
 
     out.insert(0, "Raw_Target", raw_targets)
-    out.insert(1, "Oligo_Set", [oligo_sets.get(rt, rt) for rt in raw_targets])
+    out.insert(1, "Assignment_Key", assignment_keys)
+    out.insert(2, "Oligo_Set", [oligo_sets.get(ak, rt) for ak, rt in zip(assignment_keys, raw_targets)])
 
     stock_base_counts: Dict[str, int] = {}
     for comp in assignments["components"]:
@@ -451,12 +476,12 @@ def enrich_summary_with_assignments(
 
     for comp in assignments["components"]:
         lbl = comp["raw_label"]
-        out[f"{lbl} [{vol_unit}]"] = [volumes[rt][lbl] if rt in volumes else None for rt in raw_targets]
+        out[f"{lbl} [{vol_unit}]"] = [volumes[ak][lbl] if ak in volumes else None for ak in assignment_keys]
         if comp["stock_unit"]:
             conc_name = lbl if stock_base_counts.get(comp["base_name"], 0) > 1 else comp["base_name"]
             out[f"{conc_name} [final {comp['stock_unit']}]"] = [
-                round(final_concs[rt][lbl], 4) if (rt in final_concs and final_concs[rt][lbl] is not None) else None
-                for rt in raw_targets
+                round(final_concs[ak][lbl], 4) if (ak in final_concs and final_concs[ak][lbl] is not None) else None
+                for ak in assignment_keys
             ]
     return out
 

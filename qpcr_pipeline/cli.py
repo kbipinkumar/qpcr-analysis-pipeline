@@ -339,10 +339,19 @@ def _run(args: argparse.Namespace) -> None:
                         name_counts: Dict[str, int] = {}
                         for dn in tentative_map.values():
                             name_counts[dn] = name_counts.get(dn, 0) + 1
-                        resolved_display = {
-                            orig_str: (f"{dn} ({orig_str})" if name_counts[dn] > 1 else dn)
-                            for orig_str, dn in tentative_map.items()
-                        }
+                        used_names = {dn for dn, cnt in name_counts.items() if cnt == 1}
+                        resolved_display: Dict[str, str] = {}
+                        for orig_str, dn in tentative_map.items():
+                            if name_counts[dn] == 1:
+                                resolved_display[orig_str] = dn
+                            else:
+                                cand = f"{dn} ({orig_str})"
+                                suffix_n = 2
+                                while cand in used_names:
+                                    cand = f"{dn} ({orig_str} #{suffix_n})"
+                                    suffix_n += 1
+                                used_names.add(cand)
+                                resolved_display[orig_str] = cand
                         for w in wells_raw:
                             orig_target = w.get("Oligo_Combination")
                             if orig_target:

@@ -133,7 +133,23 @@ def _extract_rdml_protocol(zf: zipfile.ZipFile, names: set[str]) -> ProtocolMode
     ambiguous_melt_scope = False
     if not scoped_runs:
         if len(all_runs) == 1:
-            scoped_runs = all_runs
+            ref_el = all_runs[0].find(f"{ns}thermalCyclingConditionsId")
+            sole_ref_id = (ref_el.get("id") or "").strip() if ref_el is not None else ""
+            if sole_ref_id and tcc_id and sole_ref_id != tcc_id:
+                ambiguous_melt_scope = True
+                logger.warning(
+                    "RDML sole run references thermalCyclingConditionsId='%s', not '%s'; "
+                    "leaving melt_end_temp unset.",
+                    sole_ref_id,
+                    tcc_id,
+                )
+            else:
+                scoped_runs = all_runs
+                logger.warning(
+                    "RDML sole run does not reference thermalCyclingConditionsId='%s'; "
+                    "inferring association for melt endpoint extraction.",
+                    tcc_id or "<unnamed>",
+                )
         elif len(all_runs) > 1:
             ambiguous_melt_scope = True
 

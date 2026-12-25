@@ -32,7 +32,14 @@ _ICON_BLUE = "#1B7ED6"
 def _fmt_hhmmss(duration_s: Optional[float]) -> str:
     if duration_s is None:
         return "n/a"
-    total = int(round(max(0.0, float(duration_s))))
+    dur = max(0.0, float(duration_s))
+    if abs(dur - round(dur)) > 1e-6:
+        whole = int(dur)
+        frac = f"{dur - whole:.3f}".lstrip("0").rstrip("0")
+        hrs, rem = divmod(whole, 3600)
+        mins, secs = divmod(rem, 60)
+        return f"{hrs:02d}:{mins:02d}:{secs:02d}{frac}"
+    total = int(round(dur))
     hrs, rem = divmod(total, 3600)
     mins, secs = divmod(rem, 60)
     return f"{hrs:02d}:{mins:02d}:{secs:02d}"
@@ -241,7 +248,8 @@ def plot_cycle_diagram(
             ax.text((stage_x0 + x_cur) / 2.0, y_bot / 2.0, f"×{stage.repeat}", ha="center", va="center", fontsize=9.8, fontweight="bold", color=_TEXT_DARK, zorder=5)
         elif has_melt:
             mx = (stage_x0 + x_cur) / 2.0
-            ax.text(mx, y_bot / 2.0, "Continuous", ha="center", va="center", fontsize=9.5, fontweight="bold", color=_ICON_BLUE, zorder=5)
+            melt_lbl = "Stepped" if any(step.melt and step.temp_change for step in stage.steps) else "Continuous"
+            ax.text(mx, y_bot / 2.0, melt_lbl, ha="center", va="center", fontsize=9.5, fontweight="bold", color=_ICON_BLUE, zorder=5)
             ax.plot([mx - 0.34, mx + 0.34], [y_bot / 2.0 - 0.022, y_bot / 2.0 - 0.022], color=_ICON_BLUE, linewidth=0.9, zorder=5)
 
     lid_lbl = f"Lid: {model.lid_temp_c} °C" if model.lid_temp_c else "Lid: not recorded"

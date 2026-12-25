@@ -47,6 +47,30 @@ def _active_comps_with_stock(assignments: Dict[str, Any], members: List[str]) ->
     return out
 
 
+def _conc_col_headers(active_c: List[Dict[str, Any]]) -> List[str]:
+    """Build derived concentration headers, keeping raw stock label when (base_name, unit) collides."""
+    counts: Dict[tuple, int] = {}
+    for c in active_c:
+        k = (c["base_name"], c["stock_unit"] or "n/r")
+        counts[k] = counts.get(k, 0) + 1
+    hdrs: List[str] = []
+    for c in active_c:
+        unit = c["stock_unit"] or "n/r"
+        k = (c["base_name"], unit)
+        hdrs.append(c["raw_label"] if counts[k] > 1 else f"{c['base_name']} ({unit})")
+    return hdrs
+
+
+def _rows_for_member(enriched_df: pd.DataFrame, member_key: str) -> List[tuple]:
+    """Return (display_row_label, sub_df) pairs preserving distinct run-target identities."""
+    key_col = "Assignment_Key" if "Assignment_Key" in enriched_df.columns else "Raw_Target"
+    sub_all = enriched_df[enriched_df[key_col].astype(str) == str(member_key)]
+    if sub_all.empty:
+        return [(member_key, sub_all)]
+    unique_rts = list(dict.fromkeys(sub_all["Raw_Target"].astype(str)))
+    return [(urt, sub_all[sub_all["Raw_Target"].astype(str) == urt]) for urt in unique_rts]
+
+
 def format_target_assignments_md(
     assignments: Dict[str, Any],
     enriched_df: Optional[pd.DataFrame] = None,
@@ -92,7 +116,7 @@ def format_target_assignments_md(
         if not active_c:
             continue
         lines.append(f"### {md_escape_cell(oset)}")
-        hdrs = ["Raw Target", "Descriptive Name"] + [f"{c['base_name']} ({c['stock_unit'] or 'n/r'})" for c in active_c]
+        hdrs = ["Raw Target", "Descriptive Name"] + _conc_col_headers(active_c)
         lines.append("| " + " | ".join(md_escape_cell(h) for h in hdrs) + " |")
         lines.append("| :--- | :--- |" + " ---: |" * len(active_c))
         for rt in members:
@@ -118,15 +142,15 @@ def format_target_assignments_md(
                 lines.append("| " + " | ".join(md_escape_cell(h) for h in hdrs) + " |")
                 lines.append("| :--- |" + (" :--- |" if has_multi_curve else "") + " :--- |" * len(s_chunk))
                 for rt in members:
-                    sub_rt = enriched_df[enriched_df["Raw_Target"].astype(str) == rt]
-                    cids = list(dict.fromkeys(sub_rt["Curve_ID"].dropna().astype(str))) if has_multi_curve else [None]
-                    for cid in (cids or [None]):
-                        cur = sub_rt[sub_rt["Curve_ID"].astype(str) == cid] if (cid is not None and has_multi_curve) else sub_rt
-                        cells = [rt] + ([cid or "—"] if has_multi_curve else [])
-                        for tmpl in s_chunk:
-                            m = cur[cur["Template"].astype(str) == tmpl]
-                            cells.append(_fmt_sample_cell(m.iloc[0] if not m.empty else None))
-                        lines.append("| " + " | ".join(md_escape_cell(x) for x in cells) + " |")
+                    for row_lbl, sub_rt in _rows_for_member(enriched_df, rt):
+                        cids = list(dict.fromkeys(sub_rt["Curve_ID"].dropna().astype(str))) if has_multi_curve else [None]
+                        for cid in (cids or [None]):
+                            cur = sub_rt[sub_rt["Curve_ID"].astype(str) == cid] if (cid is not None and has_multi_curve) else sub_rt
+                            cells = [row_lbl] + ([cid or "—"] if has_multi_curve else [])
+                            for tmpl in s_chunk:
+                                m = cur[cur["Template"].astype(str) == tmpl]
+                                cells.append(_fmt_sample_cell(m.iloc[0] if not m.empty else None))
+                            lines.append("| " + " | ".join(md_escape_cell(x) for x in cells) + " |")
                 lines.append("")
 
     return "\n".join(lines)
@@ -172,8 +196,9 @@ def format_target_assignments_tex(
         lines.append(rf"\textbf{{\footnotesize {tex_escape(oset)}}}\\[2pt]")
         col_spec = "@{}lp{1.85in}" + "r" * len(active_c) + "@{}"
         hdr_cells = [r"\textbf{Raw Target}", r"\textbf{Descriptive Name}"] + [
-            rf"\textbf{{{tex_escape(c['base_name'] + ' (' + (c['stock_unit'] or 'n/r') + ')')}}}" for c in active_c
+            rf"\textbf{{{tex_escape(h)}}}" for h in _conc_col_headers(active_c)
         ]
+        lines.append(r"\resizebox{\textwidth}{!}{%")
         lines.append(rf"\footnotesize\begin{{tabular}}{{{col_spec}}}\toprule")
         lines.append(" & ".join(hdr_cells) + r" \\\midrule")
         for rt in members:
@@ -183,7 +208,7 @@ def format_target_assignments_tex(
                 fc = assignments["final_concs"][rt].get(c["raw_label"])
                 vals.append(tex_escape(_fmt_conc(fc, c["stock_unit"]) if (fc is not None and c["stock_unit"]) else "—"))
             lines.append(f"{tex_escape(rt)} & {tex_escape(dname)} & " + " & ".join(vals) + r" \\")
-        lines.append(r"\bottomrule\end{tabular}\\[6pt]")
+        lines.append(r"\bottomrule\end{tabular}}\\[6pt]")
     if enriched_df is not None and not enriched_df.empty:
         samples = list(dict.fromkeys(enriched_df["Template"].astype(str)))
         s_chunks = [samples[i:i + _MD_MAX_SAMPLES_PER_BLOCK] for i in range(0, len(samples), _MD_MAX_SAMPLES_PER_BLOCK)]
@@ -196,12 +221,12 @@ def format_target_assignments_tex(
                 lines.append(rf"\footnotesize\begin{{tabular}}{{{col_spec}}}\toprule")
                 lines.append(r"\textbf{Target} & " + " & ".join(rf"\textbf{{{tex_escape(s)}}}" for s in s_chunk) + r" \\\midrule")
                 for rt in members:
-                    sub_rt = enriched_df[enriched_df["Raw_Target"].astype(str) == rt]
-                    vals = []
-                    for tmpl in s_chunk:
-                        m = sub_rt[sub_rt["Template"].astype(str) == tmpl]
-                        vals.append(tex_escape(_fmt_sample_cell(m.iloc[0] if not m.empty else None)))
-                    lines.append(f"{tex_escape(rt)} & " + " & ".join(vals) + r" \\")
+                    for row_lbl, sub_rt in _rows_for_member(enriched_df, rt):
+                        vals = []
+                        for tmpl in s_chunk:
+                            m = sub_rt[sub_rt["Template"].astype(str) == tmpl]
+                            vals.append(tex_escape(_fmt_sample_cell(m.iloc[0] if not m.empty else None)))
+                        lines.append(f"{tex_escape(row_lbl)} & " + " & ".join(vals) + r" \\")
                 lines.append(r"\bottomrule\end{tabular}\\[6pt]")
     return "\n".join(lines)
 
@@ -232,7 +257,7 @@ def format_target_assignments_typst(
         active_c = _active_comps_with_stock(assignments, members)
         if not active_c:
             continue
-        hdrs = ["Raw Target", "Descriptive Name"] + [f"{c['base_name']} ({c['stock_unit'] or 'n/r'})" for c in active_c]
+        hdrs = ["Raw Target", "Descriptive Name"] + _conc_col_headers(active_c)
         c_rows = []
         for rt in members:
             dname = assignments["display_names"].get(rt, rt)
@@ -253,12 +278,12 @@ def format_target_assignments_typst(
                 part = f" (Samples {c_idx}/{len(s_chunks)})" if len(s_chunks) > 1 else ""
                 p_rows = []
                 for rt in members:
-                    sub_rt = enriched_df[enriched_df["Raw_Target"].astype(str) == rt]
-                    vals = [rt]
-                    for tmpl in s_chunk:
-                        m = sub_rt[sub_rt["Template"].astype(str) == tmpl]
-                        vals.append(_fmt_sample_cell(m.iloc[0] if not m.empty else None))
-                    p_rows.append(vals)
+                    for row_lbl, sub_rt in _rows_for_member(enriched_df, rt):
+                        vals = [row_lbl]
+                        for tmpl in s_chunk:
+                            m = sub_rt[sub_rt["Template"].astype(str) == tmpl]
+                            vals.append(_fmt_sample_cell(m.iloc[0] if not m.empty else None))
+                        p_rows.append(vals)
                 cols_spec = "(" + ", ".join(["0.85in"] + ["1fr"] * len(s_chunk)) + ")"
                 align_spec = "(" + ", ".join(["left"] * (1 + len(s_chunk))) + ")"
                 blocks.append(f"== {oset}{part}\n" + typst_table(["Target"] + s_chunk, p_rows, columns=cols_spec, align=align_spec, font_size="7.5pt"))

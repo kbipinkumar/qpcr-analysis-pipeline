@@ -24,8 +24,8 @@ def parse_run_name(stem: str) -> Tuple[str, str]:
     return "", stem.strip()
 
 
-def _extract_section_body(text: str, heading_pattern: str) -> str:
-    """Return markdown lines under a ##..#### heading matching heading_pattern until an equal/higher heading."""
+def _extract_section_body(text: str, heading_pattern: str, *, stop_at_any_heading: bool = False) -> str:
+    """Return markdown lines under a ##..#### heading matching heading_pattern until a stopping heading."""
     lines = text.splitlines()
     start_re = re.compile(rf"^\s*(#{{2,4}})\s+{heading_pattern}\s*$", re.IGNORECASE)
     heading_re = re.compile(r"^\s*(#{1,4})\s+\S")
@@ -38,7 +38,7 @@ def _extract_section_body(text: str, heading_pattern: str) -> str:
                 start_level = len(m.group(1))
             continue
         m_stop = heading_re.match(ln)
-        if m_stop and len(m_stop.group(1)) <= start_level:
+        if m_stop and (stop_at_any_heading or len(m_stop.group(1)) <= start_level):
             break
         collected.append(ln)
     return "\n".join(collected)
@@ -240,7 +240,7 @@ def parse_md_design(md_path: Optional[Path]) -> Dict:
             parsed_temps.append(int(val) if val.is_integer() else val)
         info["read_temperatures"] = parsed_temps
 
-    sc_sec = _extract_section_body(text, r"Sample\s+Concentrations")
+    sc_sec = _extract_section_body(text, r"Sample\s+Concentrations", stop_at_any_heading=True)
     sc_cols, sc_rows = _parse_md_table(sc_sec)
     if sc_cols and sc_rows:
         entries = _parse_sample_concentrations_table(sc_cols, sc_rows)

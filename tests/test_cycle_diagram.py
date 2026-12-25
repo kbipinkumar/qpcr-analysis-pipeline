@@ -158,3 +158,49 @@ def test_rdml_melt_endpoint_scoped_to_experiment(tmp_path, caplog):
         m_amb = extract_protocol_model(rdml_amb)
     assert m_amb.stages[0].steps[0].melt_end_temp is None
     assert any("unambiguous" in r.message for r in caplog.records)
+
+    # Case 3: sole run omitting thermalCyclingConditionsId -> warns AND uses sole run's readings
+    rdml_sole = tmp_path / "15-01-2026 - SoleMelt.rdml"
+    xml_sole = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<rdml xmlns="http://www.rdml.org" version="1.1">'
+        '<thermalCyclingConditions id="TCC1"><lidTemperature>95</lidTemperature>'
+        '<step><nr>1</nr><temperature><temperature>60</temperature><duration>5</duration><measure>meltcurve</measure></temperature></step>'
+        '</thermalCyclingConditions>'
+        '<experiment id="E1"><run id="R1">'
+        '<react id="1"><data><tar id="T1"/><mdp><tmp>84</tmp><fluor>100</fluor></mdp></data></react>'
+        '</run></experiment></rdml>'
+    )
+    with zipfile.ZipFile(rdml_sole, "w") as zf:
+        zf.writestr("rdml_data.xml", xml_sole)
+    caplog.clear()
+    with caplog.at_level("WARNING", logger="qpcr_pipeline"):
+        m_sole = extract_protocol_model(rdml_sole)
+    assert m_sole.stages[0].steps[0].melt_end_temp == pytest.approx(84.0)
+    assert any("sole run" in r.message.lower() for r in caplog.records)
+
+    # Case 4: sole run explicitly referencing a DIFFERENT protocol -> melt_end_temp is None + WARNING
+    rdml_mismatch = tmp_path / "15-01-2026 - MismatchMelt.rdml"
+    xml_mismatch = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<rdml xmlns="http://www.rdml.org" version="1.1">'
+        '<thermalCyclingConditions id="TCC1"><lidTemperature>95</lidTemperature>'
+        '<step><nr>1</nr><temperature><temperature>60</temperature><duration>5</duration><measure>meltcurve</measure></temperature></step>'
+        '</thermalCyclingConditions>'
+        '<experiment id="E1"><run id="R1"><thermalCyclingConditionsId id="OTHER"/>'
+        '<react id="1"><data><tar id="T1"/><mdp><tmp>88</tmp><fluor>100</fluor></mdp></data></react>'
+        '</run></experiment></rdml>'
+    )
+    with zipfile.ZipFile(rdml_mismatch, "w") as zf:
+        zf.writestr("rdml_data.xml", xml_mismatch)
+    caplog.clear()
+    with caplog.at_level("WARNING", logger="qpcr_pipeline"):
+        m_mis = extract_protocol_model(rdml_mismatch)
+    assert m_mis.stages[0].steps[0].melt_end_temp is None
+    assert any("other" in r.message.lower() for r in caplog.records)
+
+
+def test_fmt_hhmmss_preserves_fractional_seconds():
+    from qpcr_pipeline.cycle_diagram import _fmt_hhmmss
+    assert _fmt_hhmmss(0.4) == "00:00:00.4"
+    assert _fmt_hhmmss(60.0) == "00:01:00"

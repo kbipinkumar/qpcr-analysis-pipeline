@@ -33,10 +33,14 @@ def _match_md_entry(well: Dict[str, Any], entries: List[Dict[str, Any]]) -> Opti
     sample = str(well.get("Template") or "").strip()
     target = str(well.get("Oligo_Combination") or "").strip()
     raw_target = str(well.get("Raw_Target") or "").strip()
-    candidates = {t for t in (target, raw_target) if t}
-    exact = [e for e in entries if e["sample"] == sample and e.get("target") in candidates]
-    if exact:
-        return exact[0]
+    if target:
+        exact_disp = [e for e in entries if e["sample"] == sample and e.get("target") == target]
+        if exact_disp:
+            return exact_disp[0]
+    if raw_target:
+        exact_raw = [e for e in entries if e["sample"] == sample and e.get("target") == raw_target]
+        if exact_raw:
+            return exact_raw[0]
     broad = [e for e in entries if e["sample"] == sample and not e.get("target")]
     return broad[0] if broad else None
 

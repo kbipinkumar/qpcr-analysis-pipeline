@@ -36,7 +36,7 @@ qpcr_pipeline/
 ├── plotting.py       # Dual 240-DPI PNG and Inkscape-editable SVG (`svg.fonttype = "none"`) plots
 ├── control_chart.py  # Opt-in positive-vs-negative-control summary chart (`--control-chart`)
 ├── protocol_model.py # Thermal protocol model extraction for `.eds` and `.rdml`
-├── cycle_diagram.py  # Opt-in schematic PCR cycle diagram (`--cycle-diagram`)
+├── cycle_diagram.py  # Default-enabled schematic PCR cycle diagram (opt out with `--no-cycle-diagram`)
 ├── crossvalidation.py# Opt-in EDS-vs-RDML cross-validation (`--crossvalidate`, `--crossval-tol`)
 ├── telemetry.py      # Opt-in `qslib` instrument telemetry (`--telemetry on`)
 ├── layout_params.py  # Cosmetic-only `LayoutParams` frozen dataclass

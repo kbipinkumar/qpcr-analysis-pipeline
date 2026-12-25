@@ -77,10 +77,10 @@ def test_custom_target_names_and_matching():
     assert resolve_assignment_target("gapdh", ta["display_names"]) == "GAPDH"
     assert resolve_assignment_target("T1", ta["display_names"]) == "Target 1"
     assert resolve_assignment_target("UnknownAssay", ta["display_names"]) is None
-    # Identical recipes get collision guard using raw custom name / T<num>
+    # Identical recipes get collision guard using exact raw matrix header
     assert "(GAPDH)" in ta["display_names"]["GAPDH"]
     assert "(OSTN1_Mut)" in ta["display_names"]["OSTN1_Mut"]
-    assert "(T1)" in ta["display_names"]["Target 1"]
+    assert "(Target 1)" in ta["display_names"]["Target 1"]
 
 
 def test_h4_target_assignments_and_indented_pcr_setup_quirks(tmp_path: Path):
@@ -336,8 +336,15 @@ def test_review_fixes_pptx_pivot_and_crossval(tmp_path):
         [(ta["oligo_sets"]["Target 1"], ["Target 1"])], q_df, ["Std1"], curve_df,
         include_specificity=True,
     )
-    q_txt = "\n".join(c.text for sh in prs2.slides[0].shapes if sh.has_table for row in sh.table.rows for c in row.cells)
-    assert "0.997" in q_txt and "98.4%" in q_txt and "Specific" in q_txt
+    q_data_txt = "\n".join(
+        c.text
+        for sh in prs2.slides[0].shapes
+        if sh.has_table
+        for r_idx, row in enumerate(sh.table.rows)
+        if r_idx > 0
+        for c in row.cells
+    )
+    assert "0.997" in q_data_txt and "98.4%" in q_data_txt and "Specific" in q_data_txt
 
     # 3) Unmatched run target retained in enriched_df appears in grouped summary slides
     prs3 = Presentation()
@@ -378,3 +385,139 @@ def test_review_fixes_pptx_pivot_and_crossval(tmp_path):
     cv_df, _ = crossvalidate_eds_with_rdml({}, eds_wells, rdml, tol=0.5)
     assert bool(cv_df["Label_Match"].iloc[0]) is True
     assert cv_df["EDS_Target"].iloc[0] == "Target 1"
+
+
+def test_1x2_unmatched_target_and_disambiguated_alias_identity():
+    from qpcr_pipeline.target_report_sections import format_target_assignments_md
+    from qpcr_pipeline.pptx_pivot_helpers import _build_quant_per_set_slides
+
+    cols = ["Component (µl / 10 µl rxn)", "Target 1"]
+    rows = [
+        ["Primer 1 (10 µM)", "0.4"],
+        ["Primer 2 (10 µM)", "0.4"],
+        ["Water", "9.2"],
+        ["Total", "10"],
+    ]
+    ta = parse_target_assignments_table(cols, rows)
+
+    # 1) 1 matrix target with primer + 1 unmatched run target -> 1x2 layout without KeyError
+    e_1x2 = pd.DataFrame([
+        {
+            "Raw_Target": "Target 1", "Assignment_Key": "Target 1",
+            "Oligo_Combination": ta["display_names"]["Target 1"],
+            "Annealing_Temp_C": 60.0, "Template": "S1", "Replicates_Amplified": "3/3",
+            "Amp_Pct": 100.0, "Mean_Cq": 20.0, "SD_Cq": 0.1, "Mean_Tm_C": 82.0, "SD_Tm_C": 0.1,
+        },
+        {
+            "Raw_Target": "ORPHAN_TGT", "Assignment_Key": "ORPHAN_TGT",
+            "Oligo_Combination": "ORPHAN_TGT",
+            "Annealing_Temp_C": 60.0, "Template": "S1", "Replicates_Amplified": "3/3",
+            "Amp_Pct": 100.0, "Mean_Cq": 24.0, "SD_Cq": 0.1, "Mean_Tm_C": 80.5, "SD_Tm_C": 0.1,
+        },
+    ])
+    prs = Presentation()
+    prs.slide_width, prs.slide_height = Inches(13.333333), Inches(7.5)
+    s_next = build_component_summary_slides(prs, prs.slide_layouts[6], 2, "25-12-2026", {}, "Bipin", ta, e_1x2)
+    assert s_next == 3  # single 1x2 slide
+    txt = "\n".join(
+        (sh.text_frame.text if sh.has_text_frame else "") +
+        ("\n".join(c.text for r in sh.table.rows for c in r.cells) if sh.has_table else "")
+        for sh in prs.slides[0].shapes
+    )
+    assert "ORPHAN_TGT" in txt and "Primer 1" in txt
+
+    # 2) Distinct run targets (T1 and Target 1) stay separate through enrichment, MD pivot, and quant_per_set curve lookup
+    wells_df = pd.DataFrame([
+        {"Oligo_Combination": "Primer 1 + Primer 2 (T1)", "Raw_Target": "T1"},
+        {"Oligo_Combination": "Primer 1 + Primer 2 (Target 1)", "Raw_Target": "Target 1"},
+    ])
+    sdf = pd.DataFrame([
+        {
+            "Oligo_Combination": "Primer 1 + Primer 2 (T1)", "Annealing_Temp_C": 60.0, "Template": "Std1",
+            "Replicates_Amplified": "3/3", "Amp_Pct": 100.0, "Mean_Cq": 18.0, "SD_Cq": 0.1, "Mean_Tm_C": 82.0, "SD_Tm_C": 0.1,
+        },
+        {
+            "Oligo_Combination": "Primer 1 + Primer 2 (Target 1)", "Annealing_Temp_C": 60.0, "Template": "Std1",
+            "Replicates_Amplified": "3/3", "Amp_Pct": 100.0, "Mean_Cq": 21.0, "SD_Cq": 0.1, "Mean_Tm_C": 83.0, "SD_Tm_C": 0.1,
+        },
+    ])
+    enriched = enrich_summary_with_assignments(sdf, ta, wells_df=wells_df)
+    assert list(enriched["Raw_Target"]) == ["T1", "Target 1"]
+    assert list(enriched["Assignment_Key"]) == ["Target 1", "Target 1"]
+    md = format_target_assignments_md(ta, enriched)
+    assert "| T1 |" in md and "| Target 1 |" in md
+
+    curve_df = pd.DataFrame([
+        {"Oligo_Combination": "Primer 1 + Primer 2 (T1)", "R_Squared": 0.991, "Efficiency_Pct": 95.1},
+        {"Oligo_Combination": "Primer 1 + Primer 2 (Target 1)", "R_Squared": 0.998, "Efficiency_Pct": 99.8},
+    ])
+    prs2 = Presentation()
+    prs2.slide_width, prs2.slide_height = Inches(13.333333), Inches(7.5)
+    _build_quant_per_set_slides(
+        prs2, prs2.slide_layouts[6], 2, "25-12-2026", {}, "Bipin", ta,
+        [(ta["oligo_sets"]["Target 1"], ["T1", "Target 1"])], enriched, ["Std1"], curve_df,
+    )
+    q_txt = "\n".join(c.text for sh in prs2.slides[0].shapes if sh.has_table for r in sh.table.rows for c in r.cells)
+    assert "0.991" in q_txt and "95.1%" in q_txt
+    assert "0.998" in q_txt and "99.8%" in q_txt
+
+
+def test_triage_fixes_edge_cases():
+    from qpcr_pipeline.standard_curve import _match_md_entry
+    from qpcr_pipeline.target_report_sections import format_target_assignments_tex, format_target_assignments_typst
+    from qpcr_pipeline.pptx_pivot_helpers import _build_flat_summary_slide, _summarize_target_specificity
+
+    # 1) Duplicate target headers raise InputError
+    with pytest.raises(Exception, match="duplicate"):
+        parse_target_assignments_table(
+            ["Component (µl / 10 µl rxn)", "Target 1", "Target 1"],
+            [["Primer 1 (10 µM)", "0.4", "0.5"]],
+        )
+
+    # 2) Header volume vs Total disagreement emits warning
+    ta_mismatch = parse_target_assignments_table(
+        ["Component (µl / 20 µl rxn)", "Target 1"],
+        [["Primer 1 (10 µM)", "0.4"], ["Water", "9.6"], ["Total", "10"]],
+    )
+    assert any("disagrees with header" in w for w in ta_mismatch["warnings"])
+
+    # 3) PDF headers disambiguate distinct stocks & LaTeX uses \resizebox
+    ta_dup_stock = parse_target_assignments_table(
+        ["Component (µl / 10 µl rxn)", "Target 1"],
+        [["Primer (5 µM)", "0.4"], ["Primer (10 µM)", "0.2"], ["Water", "9.4"], ["Total", "10"]],
+    )
+    tex = format_target_assignments_tex(ta_dup_stock, None, lambda s: s)
+    assert r"\resizebox{\textwidth}{!}" in tex
+    assert "Primer (5 µM)" in tex and "Primer (10 µM)" in tex
+    typ = format_target_assignments_typst(ta_dup_stock, None, lambda h, r, **kw: " | ".join(h))
+    assert "Primer (5 µM)" in typ and "Primer (10 µM)" in typ
+
+    # 4) _match_md_entry prefers Oligo_Combination over Raw_Target
+    entries = [
+        {"sample": "S1", "target": "Target 1", "conc": 10.0},
+        {"sample": "S1", "target": "Display A", "conc": 99.0},
+    ]
+    assert _match_md_entry({"Template": "S1", "Oligo_Combination": "Display A", "Raw_Target": "Target 1"}, entries)["conc"] == 99.0
+
+    # 5) _summarize_target_specificity and flat summary preserve multiple temperatures
+    mt_df = pd.DataFrame([
+        {
+            "Raw_Target": "Target 1", "Oligo_Combination": "Combo 1", "Annealing_Temp_C": 58.0,
+            "Template": "S1", "Replicates_Amplified": "3/3", "Amp_Pct": 100.0,
+            "Mean_Cq": 20.0, "SD_Cq": 0.1, "Mean_Tm_C": 82.0, "SD_Tm_C": 0.1,
+            "Specificity_Assessment": "Specific",
+        },
+        {
+            "Raw_Target": "Target 1", "Oligo_Combination": "Combo 1", "Annealing_Temp_C": 60.0,
+            "Template": "S1", "Replicates_Amplified": "3/3", "Amp_Pct": 100.0,
+            "Mean_Cq": 19.2, "SD_Cq": 0.1, "Mean_Tm_C": 82.1, "SD_Tm_C": 0.1,
+            "Specificity_Assessment": "Non-specific",
+        },
+    ])
+    spec = _summarize_target_specificity(mt_df, ["S1"])
+    assert "58°C=Specific" in spec and "60°C=Non-specific" in spec
+    prs = Presentation()
+    prs.slide_width, prs.slide_height = Inches(13.333333), Inches(7.5)
+    _build_flat_summary_slide(prs, prs.slide_layouts[6], 2, "25-12-2026", {}, "Bipin", mt_df, ["S1"], include_specificity=True)
+    ftxt = "\n".join(c.text for sh in prs.slides[0].shapes if sh.has_table for r in sh.table.rows for c in r.cells)
+    assert "58°C:" in ftxt and "60°C:" in ftxt
