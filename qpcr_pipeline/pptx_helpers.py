@@ -112,51 +112,63 @@ def build_metadata_slide(
             p = c.text_frame.paragraphs[0]; p.text = str(tv); p.font.size = Pt(10)
             p.font.bold = (j == 0); p.font.color.rgb = RGB_NAVY if j == 0 else RGB_DARK
 
-    add_card_header(s2, Inches(6.65), Inches(1.18), Inches(6.13), "Oligo Combinations & Gradient Mapping")
+    add_card_header(s2, Inches(6.65), Inches(1.18), Inches(6.13), "Oligo Combinations & Temperature")
     row_map = meta.get("row_temp_map", {})
-    if row_map:
-        map_str = ", ".join(f"{r}={t:g}°C" for r, t in sorted(row_map.items()))
+    is_multi_temp = False
+    if row_map and len(row_map) > 1:
+        is_multi_temp = True
+        map_str = "\n".join(f"{idx}. Row {r} — {t:g} °C" for idx, (r, t) in enumerate(sorted(row_map.items()), start=1))
+    elif row_map:
+        r_only, t_only = next(iter(row_map.items()))
+        map_str = f"{t_only:g} °C (Row {r_only})"
     else:
         u_temps = sorted(float(t) for t in wells_df["Annealing_Temp_C"].dropna().unique())
-        map_str = ", ".join(f"{t:g} °C" for t in u_temps) if u_temps else "n/a"
+        if len(u_temps) > 1:
+            is_multi_temp = True
+            t_lines = []
+            for idx, t_val in enumerate(u_temps, start=1):
+                rows_for_t = sorted({str(rv) for rv in wells_df.loc[wells_df["Annealing_Temp_C"] == t_val, "Row"].dropna()})
+                row_lbl = f"Row {'/'.join(rows_for_t)} — " if rows_for_t else ""
+                t_lines.append(f"{idx}. {row_lbl}{t_val:g} °C")
+            map_str = "\n".join(t_lines)
+        else:
+            map_str = f"{u_temps[0]:g} °C" if u_temps else "n/a"
+    temp_hdr = "Temperature (gradient)" if is_multi_temp else "Temperature"
 
     oligo_lines = [f"{idx}. {name}" for idx, name in enumerate(oligos, start=1)]
-    oligo_text = "\n".join(oligo_lines) if oligo_lines else "n/a"
-    oligo_font_pt = 9 if len(oligo_lines) > 4 else 10
-    oligo_h = max(0.85, min(2.15, 0.34 + 0.23 * max(1, len(oligo_lines))))
-
-    otbl = s2.shapes.add_table(2, 2, Inches(6.65), Inches(1.56), Inches(6.13), Inches(oligo_h)).table
-    otbl.columns[0].width = Inches(3.45); otbl.columns[1].width = Inches(2.68)
-    for j, h in enumerate(["Oligo Combinations", "Annealing / Gradient Mapping"]):
-        c = otbl.cell(0, j); c.fill.solid(); c.fill.fore_color.rgb = RGBColor(0xE0, 0xEC, 0xF4); c.vertical_anchor = MSO_ANCHOR.MIDDLE
-        p = c.text_frame.paragraphs[0]; p.text = h; p.font.bold = True; p.font.size = Pt(10); p.font.color.rgb = RGB_NAVY
-    for j, val in enumerate([oligo_text, map_str]):
-        c = otbl.cell(1, j); c.fill.solid(); c.fill.fore_color.rgb = RGB_WHITE
-        c.vertical_anchor = MSO_ANCHOR.TOP if j == 0 else MSO_ANCHOR.MIDDLE
-        p = c.text_frame.paragraphs[0]; p.text = val; p.font.size = Pt(oligo_font_pt); p.font.color.rgb = RGB_DARK
-
-    therm_hdr_top = 1.56 + oligo_h + 0.14
-    ttbl_top = therm_hdr_top + 0.38
-    ttbl_h = max(1.45, 5.76 - ttbl_top)
-    add_card_header(s2, Inches(6.65), Inches(therm_hdr_top), Inches(6.13), "Thermal & Detection Settings")
-    ttbl = s2.shapes.add_table(4, 2, Inches(6.65), Inches(ttbl_top), Inches(6.13), Inches(ttbl_h)).table
-    ttbl.columns[0].width = Inches(2.05); ttbl.columns[1].width = Inches(4.08)
-    lid_val = format_meta_value(meta.get("lid_temp_c"), "")
-    lid_str = f"Lid {lid_val} °C" if lid_val else "Lid not recorded"
-    cq_m_val = format_meta_value(meta.get("cq_method"))
-    if meta.get("cq_source") is not None:
-        cq_m_val = f"{cq_m_val} (source: {meta['cq_source']})"
-    for i, (st, val) in enumerate([
-        ("Protocol", format_meta_value(meta.get("thermal_protocol"))),
-        ("Lid / Gradient", f"{lid_str} | Gradient {format_meta_value(meta.get('gradient_range'), 'n/a')}"),
-        ("Baseline Method", format_meta_value(meta.get("bg_method"))),
-        ("Cq Method", cq_m_val),
-    ]):
-        bg = RGB_ALT_ROW if i % 2 == 0 else RGB_WHITE
-        for j, tv in enumerate((st, val)):
-            c = ttbl.cell(i, j); c.fill.solid(); c.fill.fore_color.rgb = bg; c.vertical_anchor = MSO_ANCHOR.MIDDLE
-            p = c.text_frame.paragraphs[0]; p.text = str(tv); p.font.size = Pt(9.5)
-            p.font.bold = (j == 0); p.font.color.rgb = RGB_NAVY if j == 0 else RGB_DARK
+    use_two_col = len(oligo_lines) > 16
+    if use_two_col:
+        mid = (len(oligo_lines) + 1) // 2
+        left_oligos = "\n".join(oligo_lines[:mid])
+        right_oligos = "\n".join(oligo_lines[mid:])
+        otbl = s2.shapes.add_table(3, 2, Inches(6.65), Inches(1.56), Inches(6.13), Inches(4.15)).table
+        otbl.columns[0].width = Inches(3.07); otbl.columns[1].width = Inches(3.06)
+        otbl.rows[0].height = Inches(0.36)
+        otbl.rows[1].height = Inches(3.37)
+        otbl.rows[2].height = Inches(0.42)
+        for j, h in enumerate(["Oligo Combinations (1–{})".format(mid), "Oligo Combinations ({}–{})".format(mid + 1, len(oligo_lines))]):
+            c = otbl.cell(0, j); c.fill.solid(); c.fill.fore_color.rgb = RGBColor(0xE0, 0xEC, 0xF4); c.vertical_anchor = MSO_ANCHOR.MIDDLE
+            p = c.text_frame.paragraphs[0]; p.text = h; p.font.bold = True; p.font.size = Pt(9.0); p.font.color.rgb = RGB_NAVY
+        for j, val in enumerate([left_oligos, right_oligos]):
+            c = otbl.cell(1, j); c.fill.solid(); c.fill.fore_color.rgb = RGB_WHITE; c.vertical_anchor = MSO_ANCHOR.TOP
+            p = c.text_frame.paragraphs[0]; p.text = val; p.font.size = Pt(8.5); p.font.color.rgb = RGB_DARK
+        otbl.cell(2, 0).merge(otbl.cell(2, 1))
+        mc = otbl.cell(2, 0); mc.fill.solid(); mc.fill.fore_color.rgb = RGB_ALT_ROW; mc.vertical_anchor = MSO_ANCHOR.MIDDLE
+        mp = mc.text_frame.paragraphs[0]; mp.text = f"{temp_hdr}: {map_str.replace(chr(10), ' | ')}"; mp.font.size = Pt(8.5); mp.font.color.rgb = RGB_NAVY; mp.font.bold = True
+    else:
+        oligo_text = "\n".join(oligo_lines) if oligo_lines else "n/a"
+        oligo_font_pt = 9.0 if len(oligo_lines) > 10 else (9.5 if len(oligo_lines) > 4 else 10.0)
+        otbl = s2.shapes.add_table(2, 2, Inches(6.65), Inches(1.56), Inches(6.13), Inches(4.15)).table
+        otbl.columns[0].width = Inches(3.85); otbl.columns[1].width = Inches(2.28)
+        otbl.rows[0].height = Inches(0.36)
+        otbl.rows[1].height = Inches(3.79)
+        for j, h in enumerate(["Oligo Combinations", temp_hdr]):
+            c = otbl.cell(0, j); c.fill.solid(); c.fill.fore_color.rgb = RGBColor(0xE0, 0xEC, 0xF4); c.vertical_anchor = MSO_ANCHOR.MIDDLE
+            p = c.text_frame.paragraphs[0]; p.text = h; p.font.bold = True; p.font.size = Pt(9.5); p.font.color.rgb = RGB_NAVY
+        for j, val in enumerate([oligo_text, map_str]):
+            c = otbl.cell(1, j); c.fill.solid(); c.fill.fore_color.rgb = RGB_WHITE
+            c.vertical_anchor = MSO_ANCHOR.TOP
+            p = c.text_frame.paragraphs[0]; p.text = val; p.font.size = Pt(oligo_font_pt); p.font.color.rgb = RGB_DARK
 
     n_amp = int(wells_df["Amplified"].sum())
     banner = s2.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, Inches(0.55), Inches(5.92), Inches(12.23), Inches(0.88))
@@ -167,6 +179,59 @@ def build_metadata_slide(
     r1 = bp.add_run(); r1.text = "Run Summary: "; r1.font.bold = True; r1.font.size = Pt(12); r1.font.color.rgb = RGBColor(0xB4, 0x53, 0x09)
     r2 = bp.add_run(); r2.text = f"{n_amp}/{len(wells_df)} wells amplified across {len(oligos)} oligo combinations and {len(samples)} samples; {len(qc_flags)}/{len(summary_df)} conditions flagged for replicate variation (see final QC slide)."
     r2.font.size = Pt(11.5); r2.font.color.rgb = RGB_DARK
+    return slide_num + 1
+
+
+def build_thermal_settings_slide(
+    prs, layout, slide_num: int, run_date: str, meta: Dict, operator: str,
+    cycle_diagram_png: Optional[Path] = None,
+    wells_df: Optional[pd.DataFrame] = None,
+) -> int:
+    """Build Slide 3 combining Thermal & Detection Settings with the schematic PCR cycle diagram."""
+    s = prs.slides.add_slide(layout)
+    subtitle = "Schematic PCR cycle diagram & run detection settings" if cycle_diagram_png else "Thermal protocol & detection settings"
+    add_title(s, "Thermal Protocol & Detection Settings", subtitle)
+    add_footer(s, slide_num, run_date, meta, operator)
+
+    lid_val = format_meta_value(meta.get("lid_temp_c"), "")
+    lid_str = f"Lid {lid_val} °C" if lid_val else "Lid not recorded"
+    u_temps = sorted(float(t) for t in wells_df["Annealing_Temp_C"].dropna().unique()) if (wells_df is not None and "Annealing_Temp_C" in wells_df.columns) else []
+    grad_raw = meta.get("gradient_range")
+    if len(u_temps) > 1 or (grad_raw is not None and str(grad_raw).strip() not in ("", "n/a")):
+        temp_row_label = "Lid / Gradient"
+        temp_row_val = f"{lid_str} | Gradient {format_meta_value(grad_raw, f'{u_temps[0]:g}–{u_temps[-1]:g} °C' if len(u_temps) > 1 else 'n/a')}"
+    elif len(u_temps) == 1:
+        temp_row_label = "Lid / Annealing"
+        temp_row_val = f"{lid_str} | Annealing {u_temps[0]:g} °C"
+    else:
+        temp_row_label = "Lid Temp"
+        temp_row_val = lid_str
+    cq_m_val = format_meta_value(meta.get("cq_method"))
+    if meta.get("cq_source") is not None:
+        cq_m_val = f"{cq_m_val} (source: {meta['cq_source']})"
+    rows_data = [
+        ("Protocol", format_meta_value(meta.get("thermal_protocol"))),
+        (temp_row_label, temp_row_val),
+        ("Baseline Method", format_meta_value(meta.get("bg_method"))),
+        ("Cq Method", cq_m_val),
+    ]
+
+    if cycle_diagram_png is not None and cycle_diagram_png.exists():
+        _add_picture_fit(s, cycle_diagram_png, 0.55, 1.06, 12.23, 3.68)
+        add_card_header(s, Inches(0.55), Inches(4.86), Inches(12.23), "Thermal & Detection Settings")
+        ttbl = s.shapes.add_table(4, 2, Inches(0.55), Inches(5.22), Inches(12.23), Inches(1.56)).table
+        ttbl.columns[0].width = Inches(2.55); ttbl.columns[1].width = Inches(9.68)
+    else:
+        add_card_header(s, Inches(0.55), Inches(1.40), Inches(12.23), "Thermal & Detection Settings")
+        ttbl = s.shapes.add_table(4, 2, Inches(0.55), Inches(1.78), Inches(12.23), Inches(2.40)).table
+        ttbl.columns[0].width = Inches(2.85); ttbl.columns[1].width = Inches(9.38)
+
+    for i, (st, val) in enumerate(rows_data):
+        bg = RGB_ALT_ROW if i % 2 == 0 else RGB_WHITE
+        for j, tv in enumerate((st, val)):
+            c = ttbl.cell(i, j); c.fill.solid(); c.fill.fore_color.rgb = bg; c.vertical_anchor = MSO_ANCHOR.MIDDLE
+            p = c.text_frame.paragraphs[0]; p.text = str(tv); p.font.size = Pt(10.0)
+            p.font.bold = (j == 0); p.font.color.rgb = RGB_NAVY if j == 0 else RGB_DARK
     return slide_num + 1
 
 

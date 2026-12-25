@@ -78,7 +78,7 @@ def test_cq_comparison_grid_scales_to_2d_for_many_oligos(tmp_path):
 
     assert _cq_comparison_grid(2, 1)[:2] == (1, 2)
     assert _cq_comparison_grid(6, 1)[:2] == (2, 3)
-    assert _cq_comparison_grid(10, 1)[:2] == (2, 5)
+    assert _cq_comparison_grid(10, 1)[:2] == (4, 3)
 
     rows = []
     for i in range(10):
@@ -97,5 +97,5 @@ def test_cq_comparison_grid_scales_to_2d_for_many_oligos(tmp_path):
     out_png = plot_cq_comparison(summary_df, png_dir, svg_dir, "Test", get_sample_color_map(["NTC", "PC"]))
     with Image.open(out_png) as im:
         w, h = im.size
-    # 2x5 layout should have aspect ratio near ~2.0, not >5.0 (single-row squished)
-    assert 1.4 <= (w / h) <= 2.6
+    # 4x3 layout (3 charts wide) keeps aspect ratio portrait-friendly for PDF/MD
+    assert 0.7 <= (w / h) <= 1.2

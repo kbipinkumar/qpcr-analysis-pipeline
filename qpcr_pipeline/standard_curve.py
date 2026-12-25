@@ -32,7 +32,9 @@ def _canon_unit(unit: Optional[str]) -> Optional[str]:
 def _match_md_entry(well: Dict[str, Any], entries: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     sample = str(well.get("Template") or "").strip()
     target = str(well.get("Oligo_Combination") or "").strip()
-    exact = [e for e in entries if e["sample"] == sample and e.get("target") == target]
+    raw_target = str(well.get("Raw_Target") or "").strip()
+    candidates = {t for t in (target, raw_target) if t}
+    exact = [e for e in entries if e["sample"] == sample and e.get("target") in candidates]
     if exact:
         return exact[0]
     broad = [e for e in entries if e["sample"] == sample and not e.get("target")]

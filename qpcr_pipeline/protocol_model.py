@@ -21,6 +21,8 @@ class ProtocolStep:
     collects: bool = False
     melt: bool = False
     gradient: Optional[Tuple[float, float]] = None
+    temp_change: Optional[float] = None
+    melt_end_temp: Optional[float] = None
 
 
 @dataclass
@@ -143,12 +145,27 @@ def _extract_rdml_protocol(zf: zipfile.ZipFile, names: set[str]) -> ProtocolMode
         t_el = st.find(f"{ns}temperature")
         if t_el is not None:
             measure = (t_el.findtext(f"{ns}measure") or "").strip().lower()
+            is_melt = measure == "meltcurve"
+            start_t = _opt_float(t_el.findtext(f"{ns}temperature"))
+            t_chg = _opt_float(t_el.findtext(f"{ns}temperatureChange"))
+            m_end: Optional[float] = None
+            if is_melt and start_t is not None:
+                mdp_temps = [
+                    v for el in root.iter(f"{ns}mdp")
+                    if (v := _opt_float(el.findtext(f"{ns}tmp"))) is not None
+                ]
+                if mdp_temps:
+                    max_t = max(mdp_temps)
+                    if max_t > start_t:
+                        m_end = max_t
             step = ProtocolStep(
-                temperature=_opt_float(t_el.findtext(f"{ns}temperature")),
+                temperature=start_t,
                 duration_s=_opt_float(t_el.findtext(f"{ns}duration")),
                 ramp_rate=_opt_float(t_el.findtext(f"{ns}ramp")),
                 collects=measure in ("real time", "meltcurve"),
-                melt=measure == "meltcurve",
+                melt=is_melt,
+                temp_change=t_chg,
+                melt_end_temp=m_end,
             )
             raw_items.append(("step", (nr, step)))
 

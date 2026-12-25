@@ -29,11 +29,19 @@ from qpcr_pipeline.pptx_helpers import (
     build_qc_slide,
     build_recipe_slide,
     build_summary_slides,
+    build_thermal_settings_slide,
+)
+from qpcr_pipeline.pptx_pivot_helpers import (
+    HIGH_REP_MAIN_SLIDE_MAX,
+    add_high_rep_continuation_slides,
+    build_component_summary_slides,
+    build_reaction_setup_slides,
 )
 from qpcr_pipeline.pptx_target_helpers import (
     add_concise_sample_table,
     add_overview_pills,
     add_replicate_table,
+    compute_dynamic_pill_width,
     ordered_templates,
 )
 from qpcr_pipeline.thresholds import DEFAULT_THRESHOLDS, QCThresholds
@@ -71,6 +79,8 @@ def build_pptx(
     lod_df: Optional[pd.DataFrame] = None,
     quant_pngs: Optional[List[Path]] = None,
     quant_active: bool = False,
+    target_assignments: Optional[Dict] = None,
+    enriched_summary_df: Optional[pd.DataFrame] = None,
 ) -> Path:
     """Build the standardized qPCR PowerPoint deck."""
     if template_pptx and template_pptx.exists():
@@ -114,18 +124,26 @@ def build_pptx(
     slide_num = build_metadata_slide(
         prs, layout, 2, run_date, operator, meta, design_info, samples, oligos, wells_df, summary_df, qc_flags,
     )
-    if cycle_diagram_png is not None:
-        slide_num = build_figure_slides(
-            prs, layout, slide_num, run_date, meta, operator,
-            "Thermal Protocol", "Schematic PCR cycle diagram (equal step widths)",
-            [cycle_diagram_png],
-        )
-    if recipe_cols and recipe_rows:
-        slide_num = build_recipe_slide(prs, layout, slide_num, run_date, meta, operator, recipe_cols, recipe_rows, total_vol)
-    slide_num = build_summary_slides(
-        prs, layout, slide_num, run_date, meta, operator, summary_df, include_specificity,
-        wells_df=wells_df, quant_active=quant_active,
+    slide_num = build_thermal_settings_slide(
+        prs, layout, slide_num, run_date, meta, operator, cycle_diagram_png=cycle_diagram_png, wells_df=wells_df,
     )
+    if target_assignments:
+        slide_num = build_reaction_setup_slides(
+            prs, layout, slide_num, run_date, meta, operator, target_assignments,
+        )
+    elif recipe_cols and recipe_rows:
+        slide_num = build_recipe_slide(prs, layout, slide_num, run_date, meta, operator, recipe_cols, recipe_rows, total_vol)
+    if target_assignments and enriched_summary_df is not None and not enriched_summary_df.empty:
+        slide_num = build_component_summary_slides(
+            prs, layout, slide_num, run_date, meta, operator,
+            target_assignments, enriched_summary_df,
+            quant_active=quant_active, curve_df=curve_df, include_specificity=include_specificity,
+        )
+    else:
+        slide_num = build_summary_slides(
+            prs, layout, slide_num, run_date, meta, operator, summary_df, include_specificity,
+            wells_df=wells_df, quant_active=quant_active,
+        )
 
     # Overview Chart Slide
     s_ov = prs.slides.add_slide(layout)
@@ -175,15 +193,22 @@ def build_pptx(
 
             s = prs.slides.add_slide(layout)
             t_hdr = "n/a" if pd.isna(temp) else f"{int(temp) if float(temp).is_integer() else temp}.0 °C"
-            tb_t = s.shapes.add_textbox(Inches(0.55), Inches(0.28), Inches(11.5), Inches(0.55))
-            p_t = tb_t.text_frame.paragraphs[0]
             show_row = bool(is_gradient and not quant_active)
-            p_t.text = f"{oligo} - {t_hdr} (Row {row_ch})" if show_row else f"{oligo} - {t_hdr}"
-            p_t.font.size = Pt(24); p_t.font.bold = True; p_t.font.color.rgb = RGBColor(0x11, 0x11, 0x11)
+            target_title = f"{oligo} - {t_hdr} (Row {row_ch})" if show_row else f"{oligo} - {t_hdr}"
+            conc_sub = ""
+            if target_assignments and "Raw_Target" in sub_t.columns:
+                raw_t = str(sub_t["Raw_Target"].iloc[0])
+                conc_sub = (target_assignments.get("conc_subtitles") or {}).get(raw_t, "")
+            t_font_pt = 18 if len(target_title) > 58 else (20 if len(target_title) > 42 else 22)
+            add_title(s, target_title, conc_sub)
+            s.shapes[-1].text_frame.paragraphs[0].font.size = Pt(t_font_pt)
 
-            s.shapes.add_picture(str(amp_png), Inches(0.55), Inches(0.92), width=Inches(5.05))
-            s.shapes.add_picture(str(melt_png), Inches(5.75), Inches(0.92), width=Inches(5.05))
-            add_overview_pills(s, tmpls_ordered, color_map)
+            pills_left = add_overview_pills(s, tmpls_ordered, color_map)
+            plot_gap = 0.18
+            plot_w = min(5.42, max(4.50, ((pills_left - 0.18) - 0.42 - plot_gap) / 2.0))
+            plot_y = 1.06 if conc_sub else 0.94
+            s.shapes.add_picture(str(amp_png), Inches(0.42), Inches(plot_y), width=Inches(plot_w))
+            s.shapes.add_picture(str(melt_png), Inches(0.42 + plot_w + plot_gap), Inches(plot_y), width=Inches(plot_w))
 
             if not split_mode:
                 add_replicate_table(s, sub_t)
@@ -197,7 +222,7 @@ def build_pptx(
             sum_sub["_ord"] = sum_sub["Template"].map(lambda t: order_idx.get(t, 999))
             sum_sub = sum_sub.sort_values("_ord").drop(columns=["_ord"])
 
-            chunk_size = 9
+            chunk_size = 10
             sum_chunks = [sum_sub.iloc[i:i + chunk_size] for i in range(0, max(1, len(sum_sub)), chunk_size)]
             add_concise_sample_table(s, sum_chunks[0], role_map=role_map)
             add_footer(s, slide_num, run_date, meta, operator)
@@ -229,16 +254,31 @@ def build_pptx(
                 role_txt = (role_map.get(tmpl) or "sample").capitalize()
                 if len(conc_vals) == 1 and len(unit_vals) <= 1:
                     u_str = f" {unit_vals[0]}" if len(unit_vals) and str(unit_vals[0]).strip() else ""
-                    sub_txt = f"{role_txt} | Concentration: {float(conc_vals[0]):g}{u_str}"
+                    role_conc = f"{role_txt} | Concentration: {float(conc_vals[0]):g}{u_str}"
                 else:
-                    sub_txt = f"{role_txt} | {len(sub_tmpl)} replicates"
-                add_title(sd, f"{oligo} - {t_hdr} — {tmpl}", sub_txt)
-                sd.shapes.add_picture(str(s_amp), Inches(0.55), Inches(1.04), width=Inches(4.90))
-                sd.shapes.add_picture(str(s_melt), Inches(5.65), Inches(1.04), width=Inches(4.90))
-                add_pill(sd, Inches(11.10), Inches(1.45), Inches(1.65), Inches(0.45), _hex_to_rgb(color_map[tmpl]), tmpl)
-                add_replicate_table(sd, sub_tmpl, top=4.22, height=2.55)
+                    role_conc = f"{role_txt} | {len(sub_tmpl)} replicates"
+                sub_txt = f"{role_conc} | {conc_sub}" if conc_sub else role_conc
+                d_title = f"{oligo} - {t_hdr} — {tmpl}"
+                add_title(sd, d_title, sub_txt)
+                sd.shapes[-1].text_frame.paragraphs[0].font.size = Pt(17 if len(d_title) > 58 else 20)
+                sd.shapes[-1].text_frame.paragraphs[1].font.size = Pt(9.5 if len(sub_txt) > 90 else 11)
+                d_pill_w = compute_dynamic_pill_width([tmpl], font_pt=10.0, pad_pt=6.0, min_in=0.90, max_in=1.55)
+                d_pill_x = 12.91 - d_pill_w
+                d_plot_w = min(5.45, max(4.60, ((d_pill_x - 0.18) - 0.42 - 0.18) / 2.0))
+                sd.shapes.add_picture(str(s_amp), Inches(0.42), Inches(1.06), width=Inches(d_plot_w))
+                sd.shapes.add_picture(str(s_melt), Inches(0.42 + d_plot_w + 0.18), Inches(1.06), width=Inches(d_plot_w))
+                add_pill(sd, Inches(d_pill_x), Inches(1.50), Inches(d_pill_w), Inches(0.40), _hex_to_rgb(color_map[tmpl]), tmpl)
+                sd.shapes[-1].text_frame.margin_left = Pt(4)
+                sd.shapes[-1].text_frame.margin_right = Pt(4)
+                main_reps = sub_tmpl.iloc[:HIGH_REP_MAIN_SLIDE_MAX] if len(sub_tmpl) > HIGH_REP_MAIN_SLIDE_MAX else sub_tmpl
+                add_replicate_table(sd, main_reps, top=4.22, height=2.58)
                 add_footer(sd, slide_num, run_date, meta, operator)
                 slide_num += 1
+                if len(sub_tmpl) > HIGH_REP_MAIN_SLIDE_MAX:
+                    slide_num = add_high_rep_continuation_slides(
+                        prs, layout, slide_num, run_date, meta, operator,
+                        d_title, sub_txt, sub_tmpl,
+                    )
 
     slide_num = build_quant_slides(prs, layout, slide_num, run_date, meta, operator, curve_df, lod_df, quant_pngs or [])
     build_qc_slide(prs, layout, slide_num, run_date, meta, operator, wells_df, summary_df, qc_flags, thresholds, provenance_footer, crossval_summary=crossval_summary)

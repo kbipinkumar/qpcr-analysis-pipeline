@@ -1,4 +1,4 @@
-"""Schematic PCR cycle diagram plotter (--cycle-diagram)."""
+"""QuantStudio-style filled-area schematic PCR cycle diagram plotter (default enabled)."""
 
 import logging
 from pathlib import Path
@@ -16,6 +16,69 @@ logger = logging.getLogger("qpcr_pipeline")
 
 plt.rcParams["svg.fonttype"] = "none"
 
+_BLUE_FILL = "#89C9F8"
+_BLUE_EDGE = "#5DAEF0"
+_AMBER_FILL = "#FDE68A"
+_AMBER_EDGE = "#D97706"
+_DIV_STAGE = "#B8C7D4"
+_DIV_STEP = "#D5E2EC"
+_FRAME_EDGE = "#CBD5E1"
+_TEXT_DARK = "#111827"
+_TEXT_MUTED = "#475569"
+_STEP_LBL = "#EFF7FF"
+_ICON_BLUE = "#1B7ED6"
+
+
+def _fmt_hhmmss(duration_s: Optional[float]) -> str:
+    if duration_s is None:
+        return "n/a"
+    total = int(round(max(0.0, float(duration_s))))
+    hrs, rem = divmod(total, 3600)
+    mins, secs = divmod(rem, 60)
+    return f"{hrs:02d}:{mins:02d}:{secs:02d}"
+
+
+def _stage_title(raw_name: str, *, has_melt: bool = False, is_cycling: bool = False) -> str:
+    n = (raw_name or "").strip()
+    low = n.lower()
+    if low == "hold":
+        return "Hold"
+    if low == "melt" or (has_melt and low == "stage"):
+        return "Melt Curve"
+    if low in ("pcr", "cycling") or (is_cycling and low == "stage"):
+        return "PCR"
+    return n or "Stage"
+
+
+def _draw_camera_icon(ax, cx: float, cy: float, w: float = 0.19, h: float = 0.13) -> None:
+    """Draw a crisp vector camera icon (no emoji fonts; Inkscape-editable)."""
+    # White outer badge
+    badge = patches.FancyBboxPatch(
+        (cx - w * 0.62, cy - h * 0.68), w * 1.24, h * 1.36,
+        boxstyle="round,pad=0.01,rounding_size=0.025",
+        facecolor="#FFFFFF", edgecolor="#DBEAFE", linewidth=0.8, zorder=6,
+    )
+    ax.add_patch(badge)
+    # Camera body
+    body = patches.FancyBboxPatch(
+        (cx - w * 0.44, cy - h * 0.36), w * 0.88, h * 0.66,
+        boxstyle="round,pad=0.0,rounding_size=0.015",
+        facecolor=_ICON_BLUE, edgecolor=_ICON_BLUE, linewidth=0.5, zorder=7,
+    )
+    ax.add_patch(body)
+    # Top viewfinder bump
+    bump = patches.Rectangle(
+        (cx - w * 0.18, cy + h * 0.28), w * 0.36, h * 0.16,
+        facecolor=_ICON_BLUE, edgecolor=_ICON_BLUE, zorder=7,
+    )
+    ax.add_patch(bump)
+    # White lens ring
+    lens = patches.Ellipse(
+        (cx, cy - h * 0.03), w * 0.34, h * 0.40,
+        facecolor="#FFFFFF", edgecolor=_ICON_BLUE, linewidth=0.5, zorder=8,
+    )
+    ax.add_patch(lens)
+
 
 def plot_cycle_diagram(
     model: ProtocolModel,
@@ -26,8 +89,9 @@ def plot_cycle_diagram(
     layout: LayoutParams = DEFAULT_LAYOUT_PARAMS,
     warnings_out: Optional[List[str]] = None,
 ) -> Optional[Path]:
-    """Render schematic PCR cycle diagram to PNG and SVG. Returns PNG path or None."""
-    all_steps = [st for stage in model.stages for st in stage.steps]
+    """Render QuantStudio-style schematic PCR cycle diagram to PNG and SVG. Returns PNG path or None."""
+    active_stages = [st for st in model.stages if st.steps]
+    all_steps = [st for stage in active_stages for st in stage.steps]
     if not all_steps:
         msg = "No thermal cycling steps found; skipping --cycle-diagram."
         logger.warning(msg)
@@ -35,66 +99,154 @@ def plot_cycle_diagram(
             warnings_out.append(msg)
         return None
 
-    fig, ax = plt.subplots(figsize=(12.5, 4.8))
-    x_cur = 0.0
-    prev_temp: Optional[float] = None
     temps_seen = [s.temperature for s in all_steps if s.temperature is not None]
     for s in all_steps:
         if s.gradient is not None:
             temps_seen.extend([s.gradient[0], s.gradient[1]])
-    y_min = min(temps_seen) - 10.0 if temps_seen else 30.0
-    y_max = max(temps_seen) + 12.0 if temps_seen else 105.0
+        if s.melt_end_temp is not None:
+            temps_seen.append(s.melt_end_temp)
+    t_min = min(temps_seen) if temps_seen else 50.0
+    t_max = max(temps_seen) if temps_seen else 95.0
+    span = max(20.0, t_max - t_min)
 
-    for stage in model.stages:
-        if not stage.steps:
-            continue
+    # Normalized vertical layout in axes coordinates (0..1)
+    y_bot = 0.13
+    y_area_min = 0.46
+    y_area_max = 0.78
+    y_top_hdr = 0.90
+
+    def temp_to_y(t_val: float) -> float:
+        return y_area_min + ((t_val - t_min) / span) * (y_area_max - y_area_min)
+
+    # RDML melt steps with derived melt_end_temp render as 2 linked columns (start -> end)
+    n_cols = sum(2 if (s.melt and s.melt_end_temp is not None and s.temperature is not None and s.melt_end_temp > s.temperature) else 1 for s in all_steps)
+    fig_w = max(11.5, min(14.5, 2.05 * n_cols))
+    fig, ax = plt.subplots(figsize=(fig_w, 3.85))
+    ax.set_xlim(0.0, float(n_cols))
+    ax.set_ylim(0.0, 1.0)
+    ax.axis("off")
+
+    # Outer frame + top header / bottom footer bands
+    ax.add_patch(patches.Rectangle((0.0, 0.0), float(n_cols), 1.0, facecolor="#FFFFFF", edgecolor=_FRAME_EDGE, linewidth=1.2, zorder=0))
+    ax.plot([0.0, float(n_cols)], [y_top_hdr, y_top_hdr], color=_FRAME_EDGE, linewidth=1.0, zorder=5)
+    ax.plot([0.0, float(n_cols)], [y_bot, y_bot], color=_FRAME_EDGE, linewidth=1.0, zorder=5)
+
+    x_cur = 0.0
+    # Visual starting temperature (slightly below first step if heating)
+    first_t = next((s.temperature for s in all_steps if s.temperature is not None), 60.0)
+    prev_y = max(y_bot + 0.05, temp_to_y(first_t) - 0.18)
+
+    for s_idx, stage in enumerate(active_stages):
         stage_x0 = x_cur
-        for step in stage.steps:
+        has_melt = any(st.melt for st in stage.steps)
+        for st_idx, step in enumerate(stage.steps, start=1):
             x0, x1 = x_cur, x_cur + 1.0
-            dur_txt = f"{step.duration_s:g}s" if step.duration_s is not None else "n/a"
+            x_ramp_end = x0 + 0.44
+            dur_txt = _fmt_hhmmss(step.duration_s)
 
             if step.gradient is not None:
                 lo, hi = step.gradient
-                rect = patches.Rectangle((x0, lo), 1.0, max(1.0, hi - lo), facecolor="#FDE68A", edgecolor="#D97706", alpha=0.65)
-                ax.add_patch(rect)
-                ax.text(x0 + 0.5, (lo + hi) / 2.0, f"{lo:g}–{hi:g} °C\n(across rows)\n{dur_txt}", ha="center", va="center", fontsize=8, fontweight="bold", color="#92400E")
-                prev_temp = (lo + hi) / 2.0
-            elif step.melt and step.temperature is not None:
-                t_start = prev_temp if prev_temp is not None else step.temperature
-                ax.plot([x0, x1], [t_start, step.temperature], color="#DC2626", lw=2.5)
-                rate_txt = f"{step.ramp_rate:g} °C/s" if step.ramp_rate is not None else "rate n/a"
-                ax.text(x0 + 0.5, (t_start + step.temperature) / 2.0 + 3.0, f"Melt\n{rate_txt}", ha="center", va="bottom", fontsize=8, color="#991B1B")
+                y_lo, y_hi = temp_to_y(lo), temp_to_y(hi)
+                # Fill base up to midpoint and highlight gradient band in amber
+                ax.add_patch(patches.Rectangle((x0, y_bot), 1.0, y_lo - y_bot, facecolor=_BLUE_FILL, edgecolor="none", zorder=1))
+                ax.add_patch(patches.Rectangle((x0, y_lo), 1.0, max(0.04, y_hi - y_lo), facecolor=_AMBER_FILL, edgecolor=_AMBER_EDGE, linewidth=1.2, zorder=2))
+                ax.text(x0 + 0.5, (y_lo + y_hi) / 2.0, f"{lo:g}–{hi:g} °C\n(across rows)", ha="center", va="center", fontsize=8.0, fontweight="bold", color="#92400E", zorder=5)
+                ax.text(x0 + 0.5, y_hi + 0.025, dur_txt, ha="center", va="bottom", fontsize=8.0, fontweight="bold", color=_TEXT_DARK, zorder=5)
+                prev_y = (y_lo + y_hi) / 2.0
+            elif step.melt and step.melt_end_temp is not None and step.temperature is not None and step.melt_end_temp > step.temperature:
+                x_mid = x0 + 1.0
+                x_end = x0 + 2.0
+                x_ramp_end = x_mid + 0.44
+                y_start = temp_to_y(step.temperature)
+                y_finish = temp_to_y(step.melt_end_temp)
+                # Column 1: start hold plateau (e.g., 58 °C, 00:00:05) with camera icon
+                x_hold_end = x0 + 0.30
+                poly1 = [(x0, y_bot), (x0, prev_y), (x_hold_end, y_start), (x_mid, y_start), (x_mid, y_bot)]
+                ax.add_patch(patches.Polygon(poly1, closed=True, facecolor=_BLUE_FILL, edgecolor="none", zorder=1))
+                ax.plot([x0, x_hold_end, x_mid], [prev_y, y_start, y_start], color=_BLUE_EDGE, linewidth=1.3, zorder=2)
+                xp1 = (x_hold_end + x_mid) / 2.0
+                ax.text(xp1, y_start + 0.032, f"{step.temperature:g} °C", ha="center", va="bottom", fontsize=9.0, fontweight="bold", color=_TEXT_DARK, zorder=5)
+                ax.text(xp1, y_start - 0.030, dur_txt, ha="center", va="top", fontsize=8.5, fontweight="bold", color=_TEXT_DARK, zorder=5)
                 if step.collects:
-                    ax.plot(x1, step.temperature, marker="*", markersize=9, color="#DC2626")
-                prev_temp = step.temperature
+                    _draw_camera_icon(ax, xp1, y_start - 0.155, w=0.15, h=0.062)
+                ax.text(x0 + 0.5, y_bot + 0.042, f"Step {st_idx}", ha="center", va="center", fontsize=8.5, fontweight="bold", color=_STEP_LBL, zorder=4)
+                ax.plot([x_mid, x_mid], [y_bot, y_top_hdr], color=_DIV_STEP, linewidth=0.9, zorder=3)
+                # Column 2: melt ramp up to end temp (derived from <mdp><tmp>)
+                poly2 = [(x_mid, y_bot), (x_mid, y_start), (x_ramp_end, y_finish), (x_end, y_finish), (x_end, y_bot)]
+                ax.add_patch(patches.Polygon(poly2, closed=True, facecolor=_BLUE_FILL, edgecolor="none", zorder=1))
+                ax.plot([x_mid, x_ramp_end, x_end], [y_start, y_finish, y_finish], color=_BLUE_EDGE, linewidth=1.3, zorder=2)
+                xp2 = (x_ramp_end + x_end) / 2.0
+                ax.text(xp2, y_finish + 0.032, f"{step.melt_end_temp:g} °C", ha="center", va="bottom", fontsize=9.0, fontweight="bold", color=_TEXT_DARK, zorder=5)
+                if step.temp_change is not None:
+                    ax.text(xp2, y_finish - 0.030, f"+{step.temp_change:g} °C/step", ha="center", va="top", fontsize=8.0, fontweight="bold", color=_TEXT_DARK, zorder=5)
+                    ax.text((x_mid + x_ramp_end) / 2.0, (y_start + y_finish) / 2.0 + 0.032, f"{step.temp_change:g} °C", ha="center", va="bottom", fontsize=7.8, fontweight="bold", color=_TEXT_DARK, zorder=5)
+                elif step.ramp_rate is not None:
+                    ax.text((x_mid + x_ramp_end) / 2.0, (y_start + y_finish) / 2.0 + 0.032, f"{step.ramp_rate:g} °C/s", ha="center", va="bottom", fontsize=8.0, fontweight="bold", color=_TEXT_DARK, zorder=5)
+                ax.text(x_mid + 0.5, y_bot + 0.068, "Dissociation\n(from data)", ha="center", va="center", fontsize=8.0, fontweight="bold", color=_STEP_LBL, zorder=4)
+                prev_y = y_finish
+                x_cur = x_end
+                continue
             elif step.temperature is not None:
-                t_val = step.temperature
-                if prev_temp is not None:
-                    ax.plot([x0, x0], [prev_temp, t_val], color="#0B4F6C", lw=1.8, linestyle="--")
-                ax.plot([x0, x1], [t_val, t_val], color="#0B4F6C", lw=3.0)
-                ax.text(x0 + 0.5, t_val + 2.0, f"{t_val:g}°C\n{dur_txt}", ha="center", va="bottom", fontsize=8, color="#1B365D")
+                y_cur = temp_to_y(step.temperature)
+                # Filled blue polygon from ramp start -> plateau -> bottom edge
+                poly_pts = [
+                    (x0, y_bot),
+                    (x0, prev_y),
+                    (x_ramp_end, y_cur),
+                    (x1, y_cur),
+                    (x1, y_bot),
+                ]
+                ax.add_patch(patches.Polygon(poly_pts, closed=True, facecolor=_BLUE_FILL, edgecolor="none", zorder=1))
+                ax.plot([x0, x_ramp_end, x1], [prev_y, y_cur, y_cur], color=_BLUE_EDGE, linewidth=1.3, zorder=2)
+
+                # Plateau temperature (above) & duration (below)
+                x_plat_mid = (x_ramp_end + x1) / 2.0
+                ax.text(x_plat_mid, y_cur + 0.032, f"{step.temperature:g} °C", ha="center", va="bottom", fontsize=9.0, fontweight="bold", color=_TEXT_DARK, zorder=5)
+                ax.text(x_plat_mid, y_cur - 0.030, dur_txt, ha="center", va="top", fontsize=8.5, fontweight="bold", color=_TEXT_DARK, zorder=5)
+
+                # Ramp rate above slope (only when actually recorded in protocol)
+                if step.ramp_rate is not None:
+                    rx = (x0 + x_ramp_end) / 2.0
+                    ry = (prev_y + y_cur) / 2.0
+                    ax.text(rx, ry + 0.032, f"{step.ramp_rate:g} °C/s", ha="center", va="bottom", fontsize=8.0, fontweight="bold", color=_TEXT_DARK, zorder=5)
+
+                # Data collection camera badge (compact aspect-compensated size)
                 if step.collects:
-                    ax.plot(x0 + 0.5, t_val, marker="o", markersize=7, color="#00897B")
-                    ax.text(x0 + 0.5, t_val - 3.5, "Collect", ha="center", va="top", fontsize=7, color="#00695C")
-                prev_temp = t_val
+                    if step.melt:
+                        _draw_camera_icon(ax, (x0 + x_ramp_end) / 2.0, (prev_y + y_cur) / 2.0 - 0.058, w=0.15, h=0.062)
+                    else:
+                        _draw_camera_icon(ax, x_plat_mid, y_cur - 0.155, w=0.15, h=0.062)
+
+                prev_y = y_cur
             else:
-                ax.text(x0 + 0.5, (y_min + y_max) / 2.0, f"n/a\n{dur_txt}", ha="center", va="center", fontsize=8, color="#666666")
+                ax.add_patch(patches.Rectangle((x0, y_bot), 1.0, y_area_min - y_bot, facecolor=_BLUE_FILL, edgecolor="none", zorder=1))
+                ax.text(x0 + 0.5, (y_area_min + y_area_max) / 2.0, f"n/a\n{dur_txt}", ha="center", va="center", fontsize=8.5, color=_TEXT_MUTED, zorder=5)
+
+            # Subtle step label near bottom inside blue band
+            step_lbl = f"Step {st_idx}\n(Dissociation)" if step.melt else f"Step {st_idx}"
+            ax.text(x0 + 0.5, y_bot + (0.068 if step.melt else 0.042), step_lbl, ha="center", va="center", fontsize=8.5, fontweight="bold", color=_STEP_LBL, zorder=4)
+
+            # Vertical divider inside stage
+            if st_idx < len(stage.steps):
+                ax.plot([x1, x1], [y_bot, y_top_hdr], color=_DIV_STEP, linewidth=0.9, zorder=3)
             x_cur = x1
 
-        if stage.repeat > 1:
-            bracket_y = y_max - 4.0
-            ax.plot([stage_x0 + 0.05, stage_x0 + 0.05, x_cur - 0.05, x_cur - 0.05],
-                    [bracket_y - 2.0, bracket_y, bracket_y, bracket_y - 2.0], color="#334155", lw=1.5)
-            ax.text((stage_x0 + x_cur) / 2.0, bracket_y + 1.0, f"{stage.name} ×{stage.repeat}", ha="center", va="bottom", fontsize=9, fontweight="bold", color="#1E293B")
+        # Stage header title & vertical stage boundary
+        ax.text((stage_x0 + x_cur) / 2.0, (y_top_hdr + 1.0) / 2.0, _stage_title(stage.name, has_melt=has_melt, is_cycling=stage.repeat > 1), ha="center", va="center", fontsize=10.5, fontweight="bold", color=_TEXT_DARK, zorder=5)
+        if s_idx < len(active_stages) - 1:
+            ax.plot([x_cur, x_cur], [0.0, 1.0], color=_DIV_STAGE, linewidth=1.2, zorder=4)
 
-    lid_lbl = f"Lid: {model.lid_temp_c} °C" if model.lid_temp_c else "Lid: n/a"
-    ax.set_xlim(-0.2, x_cur + 0.2)
-    ax.set_ylim(y_min, y_max + 6.0)
-    ax.set_ylabel("Temperature (°C)")
-    ax.set_xticks([])
-    ax.set_xlabel("Time axis is schematic (equal step widths)", fontsize=9, color="#475569")
-    ax.set_title(f"Thermal Cycling Protocol ({lid_lbl})", fontsize=12, fontweight="bold")
-    fig.tight_layout()
+        # Bottom footer annotation (repeat count / Continuous melt)
+        if stage.repeat > 1:
+            ax.text((stage_x0 + x_cur) / 2.0, y_bot / 2.0, f"×{stage.repeat}", ha="center", va="center", fontsize=9.8, fontweight="bold", color=_TEXT_DARK, zorder=5)
+        elif has_melt:
+            mx = (stage_x0 + x_cur) / 2.0
+            ax.text(mx, y_bot / 2.0, "Continuous", ha="center", va="center", fontsize=9.5, fontweight="bold", color=_ICON_BLUE, zorder=5)
+            ax.plot([mx - 0.34, mx + 0.34], [y_bot / 2.0 - 0.022, y_bot / 2.0 - 0.022], color=_ICON_BLUE, linewidth=0.9, zorder=5)
+
+    lid_lbl = f"Lid: {model.lid_temp_c} °C" if model.lid_temp_c else "Lid: not recorded"
+    fig.text(0.5, 0.015, f"{lid_lbl}   |   Time axis is schematic (equal step widths)   |   Camera icon = fluorescence data collection", ha="center", va="bottom", fontsize=7.8, color=_TEXT_MUTED)
+    fig.subplots_adjust(left=0.01, right=0.99, top=0.98, bottom=0.07)
 
     png_path = png_dir / f"{base_name} - PCR_Cycle.png"
     svg_path = svg_dir / f"{base_name} - PCR_Cycle.svg"

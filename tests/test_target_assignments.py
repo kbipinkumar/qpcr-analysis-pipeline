@@ -1,0 +1,242 @@
+"""Unit tests for Target Assignments parsing, naming, pivots, report escaping, and PPTX layout helpers."""
+
+from pathlib import Path
+
+import pandas as pd
+import pytest
+from pptx import Presentation
+from pptx.util import Inches
+
+from qpcr_pipeline.design_parser import parse_md_design
+from qpcr_pipeline.errors import InputError
+from qpcr_pipeline.pptx_pivot_helpers import (
+    add_high_rep_continuation_slides,
+    build_component_summary_slides,
+    build_reaction_setup_slides,
+    choose_grid_layout,
+    paginate_sample_columns,
+)
+from qpcr_pipeline.pptx_target_helpers import compute_dynamic_pill_width
+from qpcr_pipeline.standard_curve import merge_concentrations
+from qpcr_pipeline.target_assignments import (
+    build_component_pivot_df,
+    enrich_summary_with_assignments,
+    parse_target_assignments_table,
+    resolve_assignment_target,
+    split_recipe_common_and_variable,
+)
+from qpcr_pipeline.target_report_sections import format_target_assignments_md, md_escape_cell
+
+
+def _sample_24_matrix():
+    cols = ["Component (µl/10 µl Reaction)"] + [f"Target {i}" for i in range(1, 25)]
+    rows = [
+        ["Primer 1 (5 µM)"] + ["0.4"] * 6 + ["0"] * 18,
+        ["Primer 2 (5 µM)"] + ["0.4", "0.6", "0.3", "0.4", "0.6", "0.3"] + ["0"] * 18,
+        ["Primer 3 (5 µM)"] + ["0"] * 6 + ["0.4"] * 6 + ["0"] * 12,
+        ["Primer 4 (5 µM)"] + ["0"] * 6 + ["0.4", "0.6", "0.3", "0.4", "0.6", "0.3"] + ["0"] * 12,
+        ["Primer 5 (5 µM)"] + ["0"] * 12 + ["0.4"] * 12,
+        ["Primer 6 (5 µM)"] + ["0"] * 12 + ["0.4"] * 12,
+        ["Probe 1 (5 µM)"] + ["0"] * 12 + ["0.2", "0.25", "0.3", "0.2", "0.25", "0.3"] + ["0"] * 6,
+        ["Probe 2 (5 µM)"] + ["0"] * 18 + ["0.2", "0.25", "0.3", "0.2", "0.25", "0.3"],
+        ["MgCl2 (25 mM)"] + ["0.7", "0.7", "0.7", "0.8", "0.8", "0.8"] * 4,
+    ]
+    return cols, rows
+
+
+def test_parse_24_target_matrix_and_derived_concentrations():
+    cols, rows = _sample_24_matrix()
+    ta = parse_target_assignments_table(cols, rows)
+    assert ta is not None
+    assert len(ta["targets"]) == 24
+    assert ta["rxn_vol"] == 10.0
+    assert ta["final_concs"]["Target 1"]["Primer 1 (5 µM)"] == pytest.approx(0.2)
+    assert ta["final_concs"]["Target 2"]["Primer 2 (5 µM)"] == pytest.approx(0.3)
+    assert ta["final_concs"]["Target 1"]["MgCl2 (25 mM)"] == pytest.approx(1.75)
+    assert ta["final_concs"]["Target 4"]["MgCl2 (25 mM)"] == pytest.approx(2.0)
+    assert ta["final_concs"]["Target 14"]["Probe 1 (5 µM)"] == pytest.approx(0.125)
+    # 4 unique oligo sets (MgCl2 excluded from Oligo_Set)
+    assert len(set(ta["oligo_sets"].values())) == 4
+    # Full primer names used, never raw '|' in display_names
+    for dname in ta["display_names"].values():
+        assert "|" not in dname
+        assert "Primer " in dname
+    assert "Primer 5" in ta["conc_subtitles"]["Target 14"]
+    assert "0.125 µM" in ta["conc_subtitles"]["Target 14"]
+
+
+def test_custom_target_names_and_matching():
+    cols = ["Component (µl/10 µl)", " GAPDH ", "OSTN1_Mut", "Target 1"]
+    rows = [
+        ["OSTN1F8 (5 µM)", "0.4", "0.4", "0.4"],
+        ["Tn1R1 (5 µM)", "0.4", "0.4", "0.4"],
+    ]
+    ta = parse_target_assignments_table(cols, rows)
+    assert ta is not None
+    assert ta["targets"] == ["GAPDH", "OSTN1_Mut", "Target 1"]
+    assert resolve_assignment_target("gapdh", ta["display_names"]) == "GAPDH"
+    assert resolve_assignment_target("T1", ta["display_names"]) == "Target 1"
+    assert resolve_assignment_target("UnknownAssay", ta["display_names"]) is None
+    # Identical recipes get collision guard using raw custom name / T<num>
+    assert "(GAPDH)" in ta["display_names"]["GAPDH"]
+    assert "(OSTN1_Mut)" in ta["display_names"]["OSTN1_Mut"]
+    assert "(T1)" in ta["display_names"]["Target 1"]
+
+
+def test_h4_target_assignments_and_indented_pcr_setup_quirks(tmp_path: Path):
+    md_text = """# Rice Oligo Check
+- Operator: Bipin
+
+### Oligos Combinations Tested
+1. Tn1R1-OsTN1F8
+2. Tn1R2-Tn1F8C
+
+#### Target Assignments
+| Component (µl/10 µl) | Target 1 | Target   |
+| --- | --- | --- |
+| OSTN1F8 (5 µM) | 0.4 | 0 |
+| OSTN1F8C (5 µM) | 0 | 0.4 |
+| Tn1R1 (5 µM) | 0.4 | 0 |
+| TN1R2 (5 µM) | 0 | 0.4 |
+| Template | 1 | 1 |
+| 2X SYBR | 5 | 0 |
+| 5X Kapa HS buffer | 0 | 2 |
+| MgCl2 (25 mM) | 0 | 0.7 |
+| dNTP (10 mM) | 0 | 0.2 |
+| ROX (50X ) | 0 | 0.1 |
+| Polymerase (5 U/µl) | 0 | 0.04 |
+| Water | 3.2 | 5.16 |
+| Total | 10 | 10 |
+
+### PCR Reaction Setup
+    | Component (µl/10 µl) | Target 1 | Target 2 |
+    | --- | --- | --- |
+    | OSTN1F8 (5 µM) | 0.4 | 0 |
+    | Total | 10 | 10 |
+"""
+    md_path = tmp_path / "notes.md"
+    md_path.write_text(md_text, encoding="utf-8")
+    info = parse_md_design(md_path)
+    ta = info["target_assignments"]
+    assert ta is not None
+    assert ta["targets"] == ["Target 1", "Target 2"]
+    assert any("missing numeral" in w for w in ta["warnings"])
+    assert any("Tn1F8C" in w for w in ta["warnings"])
+    assert any("Template" in msg for msg in ta["infos"])
+    # Leading & trailing stock formats derived cleanly
+    assert ta["final_concs"]["Target 1"]["2X SYBR"] == pytest.approx(1.0)
+    assert ta["final_concs"]["Target 2"]["5X Kapa HS buffer"] == pytest.approx(1.0)
+    assert ta["final_concs"]["Target 2"]["ROX (50X )"] == pytest.approx(0.5)
+    assert ta["final_concs"]["Target 2"]["Polymerase (5 U/µl)"] == pytest.approx(0.02)
+    # Backbone excluded from subtitle & Oligo_Set
+    assert "SYBR" not in ta["conc_subtitles"]["Target 1"]
+    assert "Kapa" not in ta["conc_subtitles"]["Target 2"]
+    assert "dNTP" not in ta["conc_subtitles"]["Target 2"]
+    assert "ROX" not in ta["conc_subtitles"]["Target 2"]
+    assert "MgCl2 1.75 mM" in ta["conc_subtitles"]["Target 2"]
+    common, variable = split_recipe_common_and_variable(ta)
+    assert len(common) == 1 and common[0]["component"] == "Template"
+    assert len(variable) == 2
+
+
+def test_total_volume_mismatch_warning_and_invalid_cell():
+    cols = ["Component (µl/10 µl)", "Target 1"]
+    bad_total_rows = [
+        ["OSTN1F8 (5 µM)", "0.4"],
+        ["Water", "5.0"],
+        ["Total", "10"],
+    ]
+    ta = parse_target_assignments_table(cols, bad_total_rows)
+    assert ta is not None
+    assert any("sum to 5.4" in w for w in ta["warnings"])
+
+    with pytest.raises(InputError):
+        parse_target_assignments_table(cols, [["OSTN1F8 (5 µM)", "abc"]])
+
+
+def test_standard_curve_matches_raw_target_and_pivot_separates_curves():
+    wells = [
+        {"Well": "A1", "Template": "Std1", "Oligo_Combination": "Primer 1 + Primer 2, MgCl2 0.7 µl", "Raw_Target": "Target 1"},
+    ]
+    design_info = {
+        "sample_concentrations": [
+            {"sample": "Std1", "target": "Target 1", "concentration": 1000.0, "unit": "copies/ul", "curve_id": "MatrixA"},
+        ]
+    }
+    merge_concentrations(wells, design_info, validate_curves=False)
+    assert wells[0]["Concentration"] == pytest.approx(1000.0)
+    assert wells[0]["Curve_ID"] == "MatrixA"
+
+    cols, rows = _sample_24_matrix()
+    ta = parse_target_assignments_table(cols, rows)
+    summary_df = pd.DataFrame([
+        {"Oligo_Combination": ta["display_names"]["Target 1"], "Annealing_Temp_C": 60.0, "Template": "Std1", "Curve_ID": "MatrixA", "Replicates_Amplified": "3/3", "Amp_Pct": 100.0, "Mean_Cq": 20.1, "SD_Cq": 0.1, "Mean_Tm_C": 82.4, "SD_Tm_C": 0.1, "Delta_Cq": float("nan")},
+        {"Oligo_Combination": ta["display_names"]["Target 1"], "Annealing_Temp_C": 60.0, "Template": "Std1", "Curve_ID": "MatrixB", "Replicates_Amplified": "3/3", "Amp_Pct": 100.0, "Mean_Cq": 21.4, "SD_Cq": 0.1, "Mean_Tm_C": 82.5, "SD_Tm_C": 0.1, "Delta_Cq": float("nan")},
+    ])
+    enriched = enrich_summary_with_assignments(summary_df, ta)
+    piv = build_component_pivot_df(enriched)
+    assert "Curve_ID" in piv.columns
+    assert len(piv) == 2
+    assert "Std1__Mean_Cq" in piv.columns
+
+
+def test_markdown_pipe_escape_and_table_alignment():
+    assert md_escape_cell("A | B") == r"A \| B"
+    cols, rows = _sample_24_matrix()
+    ta = parse_target_assignments_table(cols, rows)
+    md = format_target_assignments_md(ta)
+    expected_cols = None
+    for ln in md.splitlines():
+        if ln.startswith("|"):
+            n_cols = len(ln.strip("|").split("|"))
+            if expected_cols is None:
+                expected_cols = n_cols
+            else:
+                assert n_cols == expected_cols, f"Misaligned row ({n_cols} != {expected_cols}): {ln}"
+        else:
+            expected_cols = None
+
+
+def test_grid_layout_pagination_and_dynamic_pill_width():
+    assert choose_grid_layout([("A", ["T1", "T2"])], 3) == "1x1"
+    assert choose_grid_layout([("A", ["T1"]), ("B", ["T2"])], 3) == "1x2"
+    assert choose_grid_layout([("A", ["T1"]), ("B", ["T2"])], 6) == "2x1"
+    assert choose_grid_layout([("A", ["T1"]), ("B", ["T2"]), ("C", ["T3"])], 3) == "2+1"
+    assert choose_grid_layout([("A", ["T1"]), ("B", ["T2"]), ("C", ["T3"]), ("D", ["T4"])], 3) == "2x2"
+    assert choose_grid_layout([("A", [f"T{i}" for i in range(9)])] * 4, 3) == "flat"
+    assert choose_grid_layout([("A", ["T1"])] * 5, 3) == "flat"
+    assert choose_grid_layout([("A", ["T1"]), ("B", ["T2"])], 6, quant_active=True) == "quant_per_set"
+
+    chunks = paginate_sample_columns([f"Std{i}" for i in range(1, 9)], 4)
+    assert len(chunks) == 2 and len(chunks[0]) == 4 and len(chunks[1]) == 4
+
+    w_short = compute_dynamic_pill_width(["NTC", "A"])
+    w_long = compute_dynamic_pill_width(["VeryLongSampleName"])
+    assert w_short < w_long
+
+
+def test_pptx_helpers_build_recipe_grid_and_high_rep_slides():
+    cols, rows = _sample_24_matrix()
+    ta = parse_target_assignments_table(cols, rows)
+    prs = Presentation()
+    prs.slide_width, prs.slide_height = Inches(13.333333), Inches(7.5)
+    layout = prs.slide_layouts[6]
+
+    s_num = build_reaction_setup_slides(prs, layout, 2, "23-12-2026", {}, "Bipin", ta)
+    assert s_num == 7  # 2 Table B slides (24 rows / 14 per slide) + 3 chunked raw matrix slides (24 / 8)
+
+    enriched = enrich_summary_with_assignments(
+        pd.DataFrame([
+            {"Oligo_Combination": ta["display_names"]["Target 1"], "Annealing_Temp_C": 60.0, "Template": "S1", "Replicates_Amplified": "3/3", "Amp_Pct": 100.0, "Mean_Cq": 21.0, "SD_Cq": 0.1, "Mean_Tm_C": 82.4, "SD_Tm_C": 0.1},
+            {"Oligo_Combination": ta["display_names"]["Target 1"], "Annealing_Temp_C": 60.0, "Template": "NTC", "Replicates_Amplified": "1/3", "Amp_Pct": 33.3, "Mean_Cq": 37.8, "SD_Cq": float("nan"), "Mean_Tm_C": 78.6, "SD_Tm_C": float("nan")},
+        ]),
+        ta,
+    )
+    s_num2 = build_component_summary_slides(prs, layout, s_num, "23-12-2026", {}, "Bipin", ta, enriched)
+    assert s_num2 == s_num + 1  # single 2x2 summary slide for all 24 targets
+
+    # High-replicate continuation: n=24 -> 1 continuation slide; n=50 -> 2 continuation slides
+    rep24 = pd.DataFrame([{"Well": f"A{i}", "Amplified": i % 5 != 0, "Cq": 35.0 if i % 5 != 0 else float("nan"), "Tm_C": 84.0, "Melt_Peak_dFdT": 900.0} for i in range(24)])
+    assert add_high_rep_continuation_slides(prs, layout, s_num2, "23-12-2026", {}, "Bipin", "Title", "Sub", rep24) == s_num2 + 1
+    rep50 = pd.DataFrame([{"Well": f"B{i}", "Amplified": True, "Cq": 36.0, "Tm_C": 84.0, "Melt_Peak_dFdT": 900.0} for i in range(50)])
+    assert add_high_rep_continuation_slides(prs, layout, s_num2, "23-12-2026", {}, "Bipin", "Title", "Sub", rep50) == s_num2 + 2

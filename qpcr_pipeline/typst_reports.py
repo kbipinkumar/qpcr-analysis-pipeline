@@ -12,6 +12,7 @@ import pptx
 
 from qpcr_pipeline.io_utils import format_meta_value, safe_filename_part, unique_temps_sorted
 from qpcr_pipeline.report_sections import _meta_disp
+from qpcr_pipeline.target_report_sections import format_target_assignments_typst
 from qpcr_pipeline.thresholds import DEFAULT_THRESHOLDS, QCThresholds
 from qpcr_pipeline.typst_helpers import (
     build_typst_preamble,
@@ -60,6 +61,8 @@ def build_qpcr_typst_and_pdf(
     curve_df: Optional[pd.DataFrame] = None,
     lod_df: Optional[pd.DataFrame] = None,
     quant_pngs: Optional[List[Path]] = None,
+    target_assignments: Optional[Dict] = None,
+    enriched_summary_df: Optional[pd.DataFrame] = None,
 ) -> Optional[Path]:
     """Generate structured Typst report and compile to PDF using upstream ``typst`` CLI."""
     date_disp = run_date or format_meta_value(meta.get("date_made"), "")[:10] or "not recorded"
@@ -95,7 +98,10 @@ def build_qpcr_typst_and_pdf(
         font_size="8.5pt",
     )
 
-    recipe_section = build_typst_recipe_section(recipe_cols, recipe_rows, total_vol)
+    if target_assignments:
+        recipe_section = format_target_assignments_typst(target_assignments, enriched_summary_df, typst_table)
+    else:
+        recipe_section = build_typst_recipe_section(recipe_cols, recipe_rows, total_vol)
     cycle_section = (
         f"\n= Thermal protocol\n"
         f'#align(center)[#image({typst_image_path(cycle_diagram_png, out_root)}, width: 95%, height: 75%, fit: "contain")]\n'

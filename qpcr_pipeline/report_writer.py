@@ -23,6 +23,11 @@ from qpcr_pipeline.report_sections import (
     format_telemetry_tex,
     tex_escape,
 )
+from qpcr_pipeline.target_report_sections import (
+    format_target_assignments_md,
+    format_target_assignments_tex,
+    md_escape_cell,
+)
 from qpcr_pipeline.thresholds import DEFAULT_THRESHOLDS, QCThresholds
 
 
@@ -50,6 +55,8 @@ def build_markdown(
     curve_df: Optional[pd.DataFrame] = None,
     lod_df: Optional[pd.DataFrame] = None,
     quant_pngs: Optional[List[Path]] = None,
+    target_assignments: Optional[Dict] = None,
+    enriched_summary_df: Optional[pd.DataFrame] = None,
 ) -> str:
     """Generate the Markdown summary report."""
     date_disp = run_date or format_meta_value(meta.get("date_made"), "")[:10] or "not recorded"
@@ -97,7 +104,9 @@ def build_markdown(
             f"![PCR Cycle](../png/{cycle_diagram_png.name.replace(' ', '%20')})",
         ])
 
-    if recipe_cols and recipe_rows:
+    if target_assignments:
+        lines.append(format_target_assignments_md(target_assignments, enriched_summary_df))
+    elif recipe_cols and recipe_rows:
         vol_lbl = f" ({total_vol} µL / reaction)" if total_vol else ""
         lines.extend([
             "",
@@ -130,12 +139,12 @@ def build_markdown(
         sd_str = "n/a" if pd.isna(r["SD_Cq"]) else f"{r['SD_Cq']:.2f}"
         cq_str = f"Undetermined ({r['Replicates_Amplified']})" if pd.isna(r["Mean_Cq"]) else f"{r['Mean_Cq']:.2f} ± {sd_str} ({r['Replicates_Amplified']})"
         row_cells = [
-            str(r["Oligo_Combination"]),
+            md_escape_cell(r["Oligo_Combination"]),
             format_temp_label(r["Annealing_Temp_C"]),
-            str(r["Template"]),
+            md_escape_cell(r["Template"]),
             f"{r['Amp_Pct']:.0f}%",
             cq_str,
-            str(r["Melt_Curve_Analysis"]),
+            md_escape_cell(r["Melt_Curve_Analysis"]),
         ]
         if include_specificity:
             row_cells.append(str(r["Specificity_Assessment"]))
@@ -255,9 +264,14 @@ def build_latex_and_pdf(
     curve_df: Optional[pd.DataFrame] = None,
     lod_df: Optional[pd.DataFrame] = None,
     quant_pngs: Optional[List[Path]] = None,
+    target_assignments: Optional[Dict] = None,
+    enriched_summary_df: Optional[pd.DataFrame] = None,
 ) -> Optional[Path]:
     """Generate LaTeX report and compile to PDF using pdflatex."""
-    recipe_section = build_tex_recipe_section(recipe_cols, recipe_rows, total_vol)
+    if target_assignments:
+        recipe_section = format_target_assignments_tex(target_assignments, enriched_summary_df, tex_escape)
+    else:
+        recipe_section = build_tex_recipe_section(recipe_cols, recipe_rows, total_vol)
 
     has_cls = "Target_Classification" in summary_df.columns
     rows_tex = []

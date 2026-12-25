@@ -30,5 +30,14 @@ Evaluate primer pair specificity and annealing temperature gradient performance 
 | 1 | Target 1 | Primer_F1 | Primer_R1 |
 | 2 | Target 2 | Primer_F2 | Primer_R2 |
 
+### Target Assignments
+| Component (µl/10 µl Reaction) | Target 1 | Target 2 |
+| --- | --- | --- |
+| Primer_F1 (5 µM) | 0.4 | 0 |
+| Primer_R1 (5 µM) | 0.4 | 0 |
+| Primer_F2 (5 µM) | 0 | 0.4 |
+| Primer_R2 (5 µM) | 0 | 0.4 |
+| MgCl2 (25 mM) | 0.7 | 0.8 |
+
 ## Notes
 Include specificity assessment in summary tables.

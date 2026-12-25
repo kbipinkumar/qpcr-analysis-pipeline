@@ -11,6 +11,7 @@ import openpyxl
 from openpyxl.utils.exceptions import InvalidFileException
 
 from qpcr_pipeline.errors import InputError
+from qpcr_pipeline.target_assignments import parse_target_assignments_from_md
 
 logger = logging.getLogger("qpcr_pipeline")
 
@@ -24,18 +25,20 @@ def parse_run_name(stem: str) -> Tuple[str, str]:
 
 
 def _extract_section_body(text: str, heading_pattern: str) -> str:
-    """Return markdown lines under a ## or ### heading matching heading_pattern until the next heading."""
+    """Return markdown lines under a ##..#### heading matching heading_pattern until an equal/higher heading."""
     lines = text.splitlines()
-    start_re = re.compile(rf"^\s*#{{2,3}}\s+{heading_pattern}\s*$", re.IGNORECASE)
-    stop_re = re.compile(r"^\s*#{1,3}\s+\S")
-    in_section = False
+    start_re = re.compile(rf"^\s*(#{{2,4}})\s+{heading_pattern}\s*$", re.IGNORECASE)
+    heading_re = re.compile(r"^\s*(#{1,4})\s+\S")
+    start_level = 0
     collected: List[str] = []
     for ln in lines:
-        if not in_section:
-            if start_re.match(ln):
-                in_section = True
+        if start_level == 0:
+            m = start_re.match(ln)
+            if m:
+                start_level = len(m.group(1))
             continue
-        if stop_re.match(ln):
+        m_stop = heading_re.match(ln)
+        if m_stop and len(m_stop.group(1)) <= start_level:
             break
         collected.append(ln)
     return "\n".join(collected)
@@ -140,6 +143,7 @@ def parse_md_design(md_path: Optional[Path]) -> Dict:
         "md_recipe_rows": [],
         "md_total_vol": "",
         "target_primer_map": {},
+        "target_assignments": None,
         "fluorescent_oligos": [],
         "complement_oligos": [],
         "plate_samples": [],
@@ -181,6 +185,23 @@ def parse_md_design(md_path: Optional[Path]) -> Dict:
 
     oligo_sec = _extract_section_body(text, r"Oligos\s+Combinations\s+Tested")
     info["target_primer_map"] = _parse_target_primer_map(oligo_sec)
+    info["target_assignments"] = parse_target_assignments_from_md(_extract_section_body, _parse_md_table, text)
+    if info["target_assignments"] and oligo_sec.strip():
+        known_oligos = {
+            c["base_name"].lower()
+            for c in info["target_assignments"]["components"]
+            if c["class"] == "oligo"
+        }
+        for ln in oligo_sec.splitlines():
+            m_item = re.match(r"^\s*\d+[.)]\s*([A-Za-z0-9_]+)\s*[-–]\s*([A-Za-z0-9_]+)\s*$", ln)
+            if not m_item:
+                continue
+            for tok in (m_item.group(1), m_item.group(2)):
+                if tok.lower() not in known_oligos:
+                    msg = f"Oligo naming mismatch: prose lists '{tok}' which is not found in Target Assignments matrix (matrix labels used verbatim)."
+                    if msg not in info["target_assignments"]["warnings"]:
+                        logger.warning(msg)
+                        info["target_assignments"]["warnings"].append(msg)
 
     mm_sec = _extract_section_body(text, r"PCR\s+Master\s+Mix")
     md_cols, md_rows = _parse_md_table(mm_sec)
@@ -410,9 +431,11 @@ def parse_xlsx_recipe(xlsx_path: Optional[Path]) -> Tuple[List[str], List[List[s
             parts = []
             for _, vals in raw_rows[:4]:
                 if c < len(vals) and vals[c] is not None and not isinstance(vals[c], (int, float)):
-                    parts.append(str(vals[c]).strip())
+                    s_part = str(vals[c]).strip()
+                    if s_part:
+                        parts.append(s_part)
             label = "-".join(parts) if parts else f"Mix {idx}"
-            headers.append(f"{idx}: {label} (µL)")
+            headers.append(f"{idx}: {label.strip()} (µL)")
 
         # Build recipe rows, stopping after the first Total row
         recipe_rows: List[List[str]] = []

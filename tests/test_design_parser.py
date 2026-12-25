@@ -238,13 +238,14 @@ def test_eds_v2_metadata_and_slide2_numbered_oligos_no_overlap(tmp_path, monkeyp
 
     prs = Presentation(str(out_dir / "pptx" / "06-12-2026 - Slide2Check.pptx"))
     s2 = prs.slides[1]
-    s2_texts = "\n".join(sh.text for sh in s2.shapes if sh.has_text_frame)
-    assert "Thermal & Detection Settings" in s2_texts
+    s3 = prs.slides[2]
+    s3_texts = "\n".join(sh.text for sh in s3.shapes if sh.has_text_frame)
+    assert "Thermal & Detection Settings" in s3_texts
 
-    # Find oligo table and Thermal & Detection Settings header shape to verify zero vertical overlap
+    # Find oligo table on Slide 2 and verify it stays above the Run Summary banner
     oligo_shape = next(sh for sh in s2.shapes if sh.has_table and "Oligo Combinations" in sh.table.cell(0, 0).text)
-    therm_hdr = next(sh for sh in s2.shapes if sh.has_text_frame and "Thermal & Detection Settings" in sh.text)
-    assert oligo_shape.top + oligo_shape.height <= therm_hdr.top
+    banner = next(sh for sh in s2.shapes if sh.has_text_frame and "Run Summary:" in sh.text)
+    assert oligo_shape.top + oligo_shape.height <= banner.top
 
     oligo_cell_text = oligo_shape.table.cell(1, 0).text
     assert "1. PrimerA-Q1-PrimerB-F1" in oligo_cell_text
