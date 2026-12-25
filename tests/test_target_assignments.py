@@ -549,3 +549,27 @@ def test_duplicate_component_and_total_rows_rejected():
             ["Component (µl / 10 µl rxn)", "Target 1"],
             [["Primer (5 µM)", "0.4"], ["Total", "10"], ["Total rxn", "10"]],
         )
+
+
+def test_component_nl_unit_preserved_and_missing_unit_warns():
+    ta_nl = parse_target_assignments_table(
+        ["Component (nl)", "Target 1"],
+        [["Primer 1 (10 µM)", "400"], ["Water", "9600"], ["Total", "10000"]],
+    )
+    assert ta_nl["vol_unit"] == "nl"
+    assert ta_nl["rxn_vol"] == pytest.approx(10000.0)
+    sdf = pd.DataFrame([{
+        "Oligo_Combination": ta_nl["display_names"]["Target 1"], "Annealing_Temp_C": 60.0,
+        "Template": "S1", "Replicates_Amplified": "3/3", "Amp_Pct": 100.0,
+        "Mean_Cq": 20.0, "SD_Cq": 0.1, "Mean_Tm_C": 82.0, "SD_Tm_C": 0.1,
+    }])
+    enr = enrich_summary_with_assignments(sdf, ta_nl)
+    assert "Primer 1 (10 µM) [nl]" in enr.columns
+    assert enr["Primer 1 [final µM]"].iloc[0] == pytest.approx(0.4)
+
+    ta_none = parse_target_assignments_table(
+        ["Component", "Target 1"],
+        [["Primer 1 (10 µM)", "0.4"], ["Total", "10"]],
+    )
+    assert ta_none["vol_unit"] is None
+    assert any("volume unit not recorded" in w for w in ta_none["warnings"])

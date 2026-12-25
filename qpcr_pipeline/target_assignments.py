@@ -13,7 +13,8 @@ logger = logging.getLogger("qpcr_pipeline")
 
 _GENERIC_TARGET_RE = re.compile(r"^(?:target|t)\s*(\d+)$", re.IGNORECASE)
 _INCOMPLETE_TARGET_RE = re.compile(r"^target$", re.IGNORECASE)
-_HEADER_RXN_RE = re.compile(r"\(\s*([µμu]?l)\s*/\s*([0-9]+(?:\.[0-9]+)?)\s*([µμu]?l)", re.IGNORECASE)
+_HEADER_RXN_RE = re.compile(r"\(\s*([µμunm]?l)\s*/\s*([0-9]+(?:\.[0-9]+)?)\s*([µμunm]?l)", re.IGNORECASE)
+_HEADER_UNIT_RE = re.compile(r"\(\s*([µμunm]?l)\s*\)", re.IGNORECASE)
 _TRAILING_STOCK_RE = re.compile(
     r"^(?P<name>.+?)\s*\(\s*(?P<val>[0-9]+(?:\.[0-9]+)?)\s*(?P<unit>[^)]+?)\s*\)\s*$"
 )
@@ -114,11 +115,16 @@ def parse_target_assignments_table(
 
     header_0 = (cols[0] or "").strip()
     m_hdr = _HEADER_RXN_RE.search(header_0)
-    vol_unit = _norm_vol_unit(m_hdr.group(1)) if m_hdr else None
+    m_unit = None if m_hdr else _HEADER_UNIT_RE.search(header_0)
+    vol_unit = _norm_vol_unit(m_hdr.group(1)) if m_hdr else (_norm_vol_unit(m_unit.group(1)) if m_unit else None)
     rxn_vol = float(m_hdr.group(2)) if m_hdr else None
-    rxn_unit = _norm_vol_unit(m_hdr.group(3)) if m_hdr else None
+    rxn_unit = _norm_vol_unit(m_hdr.group(3)) if m_hdr else vol_unit
     warnings: List[str] = []
     infos: List[str] = []
+    if vol_unit is None:
+        msg = f"{source_label}: volume unit not recorded in header '{header_0}'; leaving vol_unit unset."
+        logger.warning(msg)
+        warnings.append(msg)
 
     raw_targets: List[str] = []
     for idx, c in enumerate(cols[1:], start=1):
@@ -212,8 +218,8 @@ def parse_target_assignments_table(
         pos_totals = sorted({round(v, 6) for v in total_row.values() if v > 0})
         if len(pos_totals) == 1:
             rxn_vol = pos_totals[0]
-            vol_unit = vol_unit or "µl"
-            rxn_unit = rxn_unit or "µl"
+            if rxn_unit is None:
+                rxn_unit = vol_unit
 
     # Check column sums against Total row and Total row against header reaction volume
     header_scale = (
@@ -265,7 +271,7 @@ def parse_target_assignments_table(
     assignments: Dict[str, Any] = {
         "source": source_label,
         "header_label": header_0,
-        "vol_unit": vol_unit or "µl",
+        "vol_unit": vol_unit,
         "rxn_vol": rxn_vol,
         "targets": raw_targets,
         "components": components,
