@@ -43,7 +43,7 @@ def _stage_title(raw_name: str, *, has_melt: bool = False, is_cycling: bool = Fa
     low = n.lower()
     if low == "hold":
         return "Hold"
-    if low == "melt" or (has_melt and low == "stage"):
+    if low == "melt" or (has_melt and low in ("stage", "cycling")):
         return "Melt Curve"
     if low in ("pcr", "cycling") or (is_cycling and low == "stage"):
         return "PCR"

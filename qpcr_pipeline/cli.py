@@ -14,7 +14,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import pandas as pd
 
 from qpcr_pipeline.classification import ClassificationParams, classify_summary
-from qpcr_pipeline.cli_args import _DedupeFilter, _WarningCollector, build_arg_parser
+from qpcr_pipeline.cli_args import _DedupeFilter, _WarningCollector, build_arg_parser, cycle_diagram_enabled
 from qpcr_pipeline.control_chart import plot_control_summary
 from qpcr_pipeline.control_roles import ROLE_NTC, ROLE_STANDARD, apply_cli_control_overrides
 from qpcr_pipeline.crossvalidation import crossvalidate_eds_with_rdml
@@ -187,7 +187,7 @@ def _run(args: argparse.Namespace) -> None:
             "classify": bool(getattr(args, "classify", False)),
             "low_rox_fraction": getattr(args, "low_rox_fraction", None),
             "control_chart": bool(getattr(args, "control_chart", False)),
-            "cycle_diagram": bool(getattr(args, "cycle_diagram", False)),
+            "cycle_diagram": cycle_diagram_enabled(args),
             "crossvalidate": getattr(args, "crossvalidate", None),
             "crossval_tol": getattr(args, "crossval_tol", None),
             "telemetry": getattr(args, "telemetry", "off"),
@@ -323,17 +323,32 @@ def _run(args: argparse.Namespace) -> None:
                         for msg in target_assignments.get("warnings") or []:
                             if isinstance(meta.get("warnings"), list) and msg not in meta["warnings"]:
                                 meta["warnings"].append(msg)
+                        tentative_map: Dict[str, str] = {}
+                        for w in wells_raw:
+                            orig_target = w.get("Oligo_Combination")
+                            if orig_target:
+                                orig_str = str(orig_target)
+                                if orig_str not in tentative_map:
+                                    key = resolve_assignment_target(orig_str, disp_names)
+                                    if key is not None:
+                                        matched_keys.add(key)
+                                        tentative_map[orig_str] = disp_names[key]
+                                    else:
+                                        unmatched_run.add(orig_str)
+                                        tentative_map[orig_str] = orig_str
+                        name_counts: Dict[str, int] = {}
+                        for dn in tentative_map.values():
+                            name_counts[dn] = name_counts.get(dn, 0) + 1
+                        resolved_display = {
+                            orig_str: (f"{dn} ({orig_str})" if name_counts[dn] > 1 else dn)
+                            for orig_str, dn in tentative_map.items()
+                        }
                         for w in wells_raw:
                             orig_target = w.get("Oligo_Combination")
                             if orig_target:
                                 orig_str = str(orig_target)
                                 w["Raw_Target"] = orig_str
-                                key = resolve_assignment_target(orig_str, disp_names)
-                                if key is not None:
-                                    matched_keys.add(key)
-                                    w["Oligo_Combination"] = disp_names[key]
-                                else:
-                                    unmatched_run.add(orig_str)
+                                w["Oligo_Combination"] = resolved_display[orig_str]
                         for ut in sorted(unmatched_run):
                             umsg = f"Target '{ut}' from run file not found in Target Assignments matrix; keeping raw target label."
                             logger.warning(umsg)
@@ -352,11 +367,26 @@ def _run(args: argparse.Namespace) -> None:
                                 new_rcols.append(disp_names[rk] if rk is not None else c)
                             recipe_cols = new_rcols
                     elif target_primer_map:
+                        tentative_pm: Dict[str, str] = {}
                         for w in wells_raw:
                             orig_target = w.get("Oligo_Combination")
                             if orig_target:
-                                w["Raw_Target"] = str(orig_target)
-                                w["Oligo_Combination"] = resolve_target_name(str(orig_target), target_primer_map)
+                                orig_str = str(orig_target)
+                                if orig_str not in tentative_pm:
+                                    tentative_pm[orig_str] = resolve_target_name(orig_str, target_primer_map)
+                        pm_counts: Dict[str, int] = {}
+                        for dn in tentative_pm.values():
+                            pm_counts[dn] = pm_counts.get(dn, 0) + 1
+                        resolved_pm = {
+                            orig_str: (f"{dn} ({orig_str})" if pm_counts[dn] > 1 else dn)
+                            for orig_str, dn in tentative_pm.items()
+                        }
+                        for w in wells_raw:
+                            orig_target = w.get("Oligo_Combination")
+                            if orig_target:
+                                orig_str = str(orig_target)
+                                w["Raw_Target"] = orig_str
+                                w["Oligo_Combination"] = resolved_pm[orig_str]
                         if recipe_cols:
                             recipe_cols = [resolve_target_name(c, target_primer_map) for c in recipe_cols]
                     apply_cli_control_overrides(
@@ -509,7 +539,7 @@ def _run(args: argparse.Namespace) -> None:
                             )
                             for cp in control_chart_pngs:
                                 written_files.extend([cp, dirs["svg"] / f"{cp.stem}.svg"])
-                        if not getattr(args, "no_cycle_diagram", False):
+                        if cycle_diagram_enabled(args):
                             layout_params_out = asdict(DEFAULT_LAYOUT_PARAMS)
                             proto_model = extract_protocol_model(in_path)
                             cycle_diagram_png = plot_cycle_diagram(

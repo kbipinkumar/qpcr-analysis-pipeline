@@ -240,3 +240,141 @@ def test_pptx_helpers_build_recipe_grid_and_high_rep_slides():
     assert add_high_rep_continuation_slides(prs, layout, s_num2, "23-12-2026", {}, "Bipin", "Title", "Sub", rep24) == s_num2 + 1
     rep50 = pd.DataFrame([{"Well": f"B{i}", "Amplified": True, "Cq": 36.0, "Tm_C": 84.0, "Melt_Peak_dFdT": 900.0} for i in range(50)])
     assert add_high_rep_continuation_slides(prs, layout, s_num2, "23-12-2026", {}, "Bipin", "Title", "Sub", rep50) == s_num2 + 2
+
+
+def test_review_fixes_target_assignments_parsing_and_reports():
+    from qpcr_pipeline.target_assignments import parse_target_assignments_from_md
+    from qpcr_pipeline.design_parser import _extract_section_body, _parse_md_table
+    from qpcr_pipeline.target_report_sections import format_target_assignments_tex, format_target_assignments_typst
+
+    # 1) Total RNA input preserved (not treated as total row); single-target matrix (2 cols) accepted
+    md = (
+        "### Target Assignments\n"
+        "| Component (µl / 10 µl rxn) | Target 1 |\n"
+        "| --- | --- |\n"
+        "| Primer (5 µM) | 0.4 |\n"
+        "| Primer (10 µM) | 0.2 |\n"
+        "| Total RNA input | 1.0 |\n"
+        "| Total | 10 |\n"
+    )
+    ta = parse_target_assignments_from_md(_extract_section_body, _parse_md_table, md)
+    assert ta is not None
+    assert ta["targets"] == ["Target 1"]
+    assert any(c["raw_label"] == "Total RNA input" for c in ta["components"])
+
+    # 2) Colliding base names produce distinct final-concentration columns
+    sdf = pd.DataFrame([{
+        "Oligo_Combination": ta["display_names"]["Target 1"],
+        "Annealing_Temp_C": 60.0,
+        "Template": "S1",
+        "Replicates_Amplified": "3/3",
+        "Amp_Pct": 100.0,
+        "Mean_Cq": 20.0,
+        "SD_Cq": 0.1,
+        "Mean_Tm_C": 82.0,
+        "SD_Tm_C": 0.1,
+        "Specificity_Assessment": "Specific",
+    }])
+    enriched = enrich_summary_with_assignments(sdf, ta)
+    assert "Primer (5 µM) [final µM]" in enriched.columns
+    assert "Primer (10 µM) [final µM]" in enriched.columns
+    assert enriched["Primer (5 µM) [final µM]"].iloc[0] == pytest.approx(0.2)
+    assert enriched["Primer (10 µM) [final µM]"].iloc[0] == pytest.approx(0.2)
+
+    # 3) LaTeX and Typst reports include Derived Final Concentrations
+    tex = format_target_assignments_tex(ta, enriched, lambda s: s)
+    assert "Derived Final Concentrations" in tex
+    typ = format_target_assignments_typst(ta, enriched, lambda h, r, **kw: "\n".join([" | ".join(h)] + [" | ".join(x) for x in r]))
+    assert "Derived Final Concentrations" in typ
+
+
+def test_review_fixes_pptx_pivot_and_crossval(tmp_path):
+    import zipfile
+    from qpcr_pipeline.crossvalidation import crossvalidate_eds_with_rdml
+    from qpcr_pipeline.pptx_pivot_helpers import _build_flat_summary_slide, _build_quant_per_set_slides
+
+    cols, rows = _sample_24_matrix()
+    ta = parse_target_assignments_table(cols, rows)
+    prs = Presentation()
+    prs.slide_width, prs.slide_height = Inches(13.333333), Inches(7.5)
+    layout = prs.slide_layouts[6]
+
+    # 1) 32-target flat summary chunks vertically (2 slides) and keeps per-sample specificity
+    rows_32 = []
+    for i in range(1, 33):
+        rows_32.append({
+            "Raw_Target": f"Target {i}", "Oligo_Combination": f"Combo {i}",
+            "Annealing_Temp_C": 60.0, "Template": "S1", "Replicates_Amplified": "3/3",
+            "Amp_Pct": 100.0, "Mean_Cq": 20.0, "SD_Cq": 0.1, "Mean_Tm_C": 82.0, "SD_Tm_C": 0.1,
+            "Specificity_Assessment": "Specific",
+        })
+        rows_32.append({
+            "Raw_Target": f"Target {i}", "Oligo_Combination": f"Combo {i}",
+            "Annealing_Temp_C": 60.0, "Template": "NTC", "Replicates_Amplified": "1/3",
+            "Amp_Pct": 33.3, "Mean_Cq": 37.0, "SD_Cq": 0.2, "Mean_Tm_C": 78.0, "SD_Tm_C": 0.1,
+            "Specificity_Assessment": "NTC hit",
+        })
+    df32 = pd.DataFrame(rows_32)
+    s_end = _build_flat_summary_slide(prs, layout, 2, "23-12-2026", {}, "Bipin", df32, ["S1", "NTC"], include_specificity=True)
+    assert s_end == 4  # 32 / 18 -> 2 slides
+    tbl_texts = "\n".join(c.text for sh in prs.slides[0].shapes if sh.has_table for row in sh.table.rows for c in row.cells)
+    assert "NTC: NTC hit" in tbl_texts
+
+    # 2) quant_per_set renders R_Squared (not R2) and includes Specificity when requested
+    prs2 = Presentation()
+    prs2.slide_width, prs2.slide_height = Inches(13.333333), Inches(7.5)
+    t1_disp = ta["display_names"]["Target 1"]
+    q_df = pd.DataFrame([{
+        "Raw_Target": "Target 1", "Oligo_Combination": t1_disp, "Annealing_Temp_C": 60.0,
+        "Template": "Std1", "Replicates_Amplified": "3/3", "Amp_Pct": 100.0,
+        "Mean_Cq": 18.0, "SD_Cq": 0.1, "Mean_Tm_C": 82.0, "SD_Tm_C": 0.1,
+        "Specificity_Assessment": "Specific",
+    }])
+    curve_df = pd.DataFrame([{"Oligo_Combination": t1_disp, "R_Squared": 0.997, "Efficiency_Pct": 98.4}])
+    _build_quant_per_set_slides(
+        prs2, prs2.slide_layouts[6], 2, "23-12-2026", {}, "Bipin", ta,
+        [(ta["oligo_sets"]["Target 1"], ["Target 1"])], q_df, ["Std1"], curve_df,
+        include_specificity=True,
+    )
+    q_txt = "\n".join(c.text for sh in prs2.slides[0].shapes if sh.has_table for row in sh.table.rows for c in row.cells)
+    assert "0.997" in q_txt and "98.4%" in q_txt and "Specific" in q_txt
+
+    # 3) Unmatched run target retained in enriched_df appears in grouped summary slides
+    prs3 = Presentation()
+    prs3.slide_width, prs3.slide_height = Inches(13.333333), Inches(7.5)
+    e_unmatched = pd.DataFrame([
+        {
+            "Raw_Target": "Target 1", "Oligo_Combination": t1_disp, "Annealing_Temp_C": 60.0,
+            "Template": "S1", "Replicates_Amplified": "3/3", "Amp_Pct": 100.0,
+            "Mean_Cq": 20.0, "SD_Cq": 0.1, "Mean_Tm_C": 82.0, "SD_Tm_C": 0.1,
+        },
+        {
+            "Raw_Target": "EXTRA_UNMATCHED", "Oligo_Combination": "EXTRA_UNMATCHED", "Annealing_Temp_C": 60.0,
+            "Template": "S1", "Replicates_Amplified": "3/3", "Amp_Pct": 100.0,
+            "Mean_Cq": 22.0, "SD_Cq": 0.1, "Mean_Tm_C": 81.0, "SD_Tm_C": 0.1,
+        },
+    ])
+    build_component_summary_slides(prs3, prs3.slide_layouts[6], 2, "23-12-2026", {}, "Bipin", ta, e_unmatched)
+    all_s3 = "\n".join(
+        (sh.text_frame.text if sh.has_text_frame else "") +
+        ("\n".join(c.text for row in sh.table.rows for c in row.cells) if sh.has_table else "")
+        for s in prs3.slides for sh in s.shapes
+    )
+    assert "EXTRA_UNMATCHED" in all_s3
+
+    # 4) crossvalidate_eds_with_rdml matches Raw_Target against RDML target
+    rdml = tmp_path / "15-01-2026 - CV.rdml"
+    xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<rdml xmlns="http://www.rdml.org" version="1.1">'
+        '<experiment id="E"><run id="R"><pcrFormat><rows>8</rows><columns>12</columns></pcrFormat>'
+        '<react id="1"><sample id="S1"/><data><tar id="Target 1"/><cq>20.0</cq>'
+        '<adp><cyc>1</cyc><fluor>100</fluor></adp><adp><cyc>2</cyc><fluor>200</fluor></adp>'
+        '</data></react></run></experiment></rdml>'
+    )
+    with zipfile.ZipFile(rdml, "w") as zf:
+        zf.writestr("rdml_data.xml", xml)
+    eds_wells = [{"Well": "A1", "Template": "S1", "Oligo_Combination": "Renamed Display", "Raw_Target": "Target 1", "Cq": 20.1, "Tm_C": float("nan")}]
+    cv_df, _ = crossvalidate_eds_with_rdml({}, eds_wells, rdml, tol=0.5)
+    assert bool(cv_df["Label_Match"].iloc[0]) is True
+    assert cv_df["EDS_Target"].iloc[0] == "Target 1"

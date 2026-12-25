@@ -44,6 +44,7 @@ from qpcr_pipeline.pptx_target_helpers import (
     compute_dynamic_pill_width,
     ordered_templates,
 )
+from qpcr_pipeline.target_assignments import resolve_assignment_target
 from qpcr_pipeline.thresholds import DEFAULT_THRESHOLDS, QCThresholds
 
 logger = logging.getLogger("qpcr_pipeline")
@@ -139,6 +140,11 @@ def build_pptx(
             target_assignments, enriched_summary_df,
             quant_active=quant_active, curve_df=curve_df, include_specificity=include_specificity,
         )
+        if "Target_Classification" in summary_df.columns:
+            slide_num = build_summary_slides(
+                prs, layout, slide_num, run_date, meta, operator, summary_df, include_specificity,
+                wells_df=wells_df, quant_active=quant_active,
+            )
     else:
         slide_num = build_summary_slides(
             prs, layout, slide_num, run_date, meta, operator, summary_df, include_specificity,
@@ -198,7 +204,9 @@ def build_pptx(
             conc_sub = ""
             if target_assignments and "Raw_Target" in sub_t.columns:
                 raw_t = str(sub_t["Raw_Target"].iloc[0])
-                conc_sub = (target_assignments.get("conc_subtitles") or {}).get(raw_t, "")
+                conc_map = target_assignments.get("conc_subtitles") or {}
+                resolved_t = resolve_assignment_target(raw_t, conc_map)
+                conc_sub = conc_map.get(resolved_t, "") if resolved_t is not None else ""
             t_font_pt = 18 if len(target_title) > 58 else (20 if len(target_title) > 42 else 22)
             add_title(s, target_title, conc_sub)
             s.shapes[-1].text_frame.paragraphs[0].font.size = Pt(t_font_pt)

@@ -119,6 +119,24 @@ def _extract_rdml_protocol(zf: zipfile.ZipFile, names: set[str]) -> ProtocolMode
     lid = (lid_el.text or "").strip() if lid_el is not None else None
     lid = lid or None
 
+    # Scope <mdp> melt readings to the experiment/runs referencing this thermalCyclingConditions.
+    tcc_id = (tcc.get("id") or "").strip()
+    scoped_runs: List[ET.Element] = []
+    all_runs: List[ET.Element] = []
+    for exp_el in root.findall(f"{ns}experiment"):
+        for run_el in exp_el.findall(f"{ns}run"):
+            all_runs.append(run_el)
+            ref_el = run_el.find(f"{ns}thermalCyclingConditionsId")
+            ref_id = (ref_el.get("id") or "").strip() if ref_el is not None else ""
+            if tcc_id and ref_id == tcc_id:
+                scoped_runs.append(run_el)
+    ambiguous_melt_scope = False
+    if not scoped_runs:
+        if len(all_runs) == 1:
+            scoped_runs = all_runs
+        elif len(all_runs) > 1:
+            ambiguous_melt_scope = True
+
     raw_items: List[Tuple[str, object]] = []
     for idx, st in enumerate(tcc.findall(f"{ns}step"), start=1):
         nr_el = st.find(f"{ns}nr")
@@ -150,14 +168,23 @@ def _extract_rdml_protocol(zf: zipfile.ZipFile, names: set[str]) -> ProtocolMode
             t_chg = _opt_float(t_el.findtext(f"{ns}temperatureChange"))
             m_end: Optional[float] = None
             if is_melt and start_t is not None:
-                mdp_temps = [
-                    v for el in root.iter(f"{ns}mdp")
-                    if (v := _opt_float(el.findtext(f"{ns}tmp"))) is not None
-                ]
-                if mdp_temps:
-                    max_t = max(mdp_temps)
-                    if max_t > start_t:
-                        m_end = max_t
+                if ambiguous_melt_scope:
+                    logger.warning(
+                        "Multiple RDML runs/experiments found without an unambiguous "
+                        "thermalCyclingConditionsId match for '%s'; leaving melt_end_temp unset.",
+                        tcc_id or "<unnamed>",
+                    )
+                else:
+                    mdp_temps = [
+                        v
+                        for run_el in scoped_runs
+                        for el in run_el.iter(f"{ns}mdp")
+                        if (v := _opt_float(el.findtext(f"{ns}tmp"))) is not None
+                    ]
+                    if mdp_temps:
+                        max_t = max(mdp_temps)
+                        if max_t > start_t:
+                            m_end = max_t
             step = ProtocolStep(
                 temperature=start_t,
                 duration_s=_opt_float(t_el.findtext(f"{ns}duration")),

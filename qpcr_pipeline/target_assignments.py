@@ -20,7 +20,10 @@ _TRAILING_STOCK_RE = re.compile(
 _LEADING_STOCK_RE = re.compile(
     r"^(?P<val>[0-9]+(?:\.[0-9]+)?)\s*(?P<unit>X|x|mM|µM|μM|uM|nM|pM|ng/µl|ng/ul|pg/µl|pg/ul|U/µl|U/ul|U/µL)\s+(?P<name>.+?)\s*$"
 )
-_TOTAL_ROW_RE = re.compile(r"^(?:rxn\s+|reaction\s+)?total\b", re.IGNORECASE)
+_TOTAL_ROW_RE = re.compile(
+    r"^(?:(?:rxn|reaction)\s+)?total(?:\s+(?:rxn|reaction))?(?:\s+vol(?:ume)?\.?)?(?:\s*(?:\([^)]*\)|\[[^\]]*\]))?:?$",
+    re.IGNORECASE,
+)
 
 _BACKBONE_RE = re.compile(
     r"\b(?:water|h2o|ddh2o|nfw|nuclease[\s-]*free\s+water|template|polymerase|taq|"
@@ -441,11 +444,17 @@ def enrich_summary_with_assignments(
     out.insert(0, "Raw_Target", raw_targets)
     out.insert(1, "Oligo_Set", [oligo_sets.get(rt, rt) for rt in raw_targets])
 
+    stock_base_counts: Dict[str, int] = {}
+    for comp in assignments["components"]:
+        if comp["stock_unit"]:
+            stock_base_counts[comp["base_name"]] = stock_base_counts.get(comp["base_name"], 0) + 1
+
     for comp in assignments["components"]:
         lbl = comp["raw_label"]
         out[f"{lbl} [{vol_unit}]"] = [volumes[rt][lbl] if rt in volumes else None for rt in raw_targets]
         if comp["stock_unit"]:
-            out[f"{comp['base_name']} [final {comp['stock_unit']}]"] = [
+            conc_name = lbl if stock_base_counts.get(comp["base_name"], 0) > 1 else comp["base_name"]
+            out[f"{conc_name} [final {comp['stock_unit']}]"] = [
                 round(final_concs[rt][lbl], 4) if (rt in final_concs and final_concs[rt][lbl] is not None) else None
                 for rt in raw_targets
             ]
@@ -508,7 +517,7 @@ def parse_target_assignments_from_md(
         if not sec.strip():
             continue
         cols, rows = parse_table_fn(sec)
-        if len(cols) >= 3 and rows:
+        if len(cols) >= 2 and rows:
             parsed = parse_target_assignments_table(cols, rows, source_label=label)
             if parsed:
                 return parsed

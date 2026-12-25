@@ -164,6 +164,26 @@ def format_target_assignments_tex(
                 f"{tex_escape(vr['chemistry'])} & {w_s} & {_fmt_num(vr['total'])} \\\\"
             )
         lines.append(r"\bottomrule\end{tabular}\\[8pt]")
+    lines.append(r"\subsection*{Derived Final Concentrations}")
+    for oset, members in _group_targets_by_set(assignments):
+        active_c = _active_comps_with_stock(assignments, members)
+        if not active_c:
+            continue
+        lines.append(rf"\textbf{{\footnotesize {tex_escape(oset)}}}\\[2pt]")
+        col_spec = "@{}lp{1.85in}" + "r" * len(active_c) + "@{}"
+        hdr_cells = [r"\textbf{Raw Target}", r"\textbf{Descriptive Name}"] + [
+            rf"\textbf{{{tex_escape(c['base_name'] + ' (' + (c['stock_unit'] or 'n/r') + ')')}}}" for c in active_c
+        ]
+        lines.append(rf"\footnotesize\begin{{tabular}}{{{col_spec}}}\toprule")
+        lines.append(" & ".join(hdr_cells) + r" \\\midrule")
+        for rt in members:
+            dname = assignments["display_names"].get(rt, rt)
+            vals = []
+            for c in active_c:
+                fc = assignments["final_concs"][rt].get(c["raw_label"])
+                vals.append(tex_escape(_fmt_conc(fc, c["stock_unit"]) if (fc is not None and c["stock_unit"]) else "—"))
+            lines.append(f"{tex_escape(rt)} & {tex_escape(dname)} & " + " & ".join(vals) + r" \\")
+        lines.append(r"\bottomrule\end{tabular}\\[6pt]")
     if enriched_df is not None and not enriched_df.empty:
         samples = list(dict.fromkeys(enriched_df["Template"].astype(str)))
         s_chunks = [samples[i:i + _MD_MAX_SAMPLES_PER_BLOCK] for i in range(0, len(samples), _MD_MAX_SAMPLES_PER_BLOCK)]
@@ -207,6 +227,23 @@ def format_target_assignments_typst(
             for vr in variable_rows
         ]
         blocks.append("== Table B — Variable & Target-Specific Components\n" + typst_table(["Target", "Active Oligos", "Chemistry / Mix", "Water", "Total"], v_rows, columns="(0.7in, 1.7in, 1fr, 0.55in, 0.55in)", align="(left, left, left, right, right)", font_size="7.5pt"))
+    blocks.append("\n= Derived Final Concentrations\n")
+    for oset, members in _group_targets_by_set(assignments):
+        active_c = _active_comps_with_stock(assignments, members)
+        if not active_c:
+            continue
+        hdrs = ["Raw Target", "Descriptive Name"] + [f"{c['base_name']} ({c['stock_unit'] or 'n/r'})" for c in active_c]
+        c_rows = []
+        for rt in members:
+            dname = assignments["display_names"].get(rt, rt)
+            vals = [rt, dname]
+            for c in active_c:
+                fc = assignments["final_concs"][rt].get(c["raw_label"])
+                vals.append(_fmt_conc(fc, c["stock_unit"]) if (fc is not None and c["stock_unit"]) else "—")
+            c_rows.append(vals)
+        cols_spec = "(" + ", ".join(["0.85in", "1.65in"] + ["1fr"] * len(active_c)) + ")"
+        align_spec = "(" + ", ".join(["left", "left"] + ["right"] * len(active_c)) + ")"
+        blocks.append(f"== {oset}\n" + typst_table(hdrs, c_rows, columns=cols_spec, align=align_spec, font_size="7.5pt"))
     if enriched_df is not None and not enriched_df.empty:
         samples = list(dict.fromkeys(enriched_df["Template"].astype(str)))
         s_chunks = [samples[i:i + _MD_MAX_SAMPLES_PER_BLOCK] for i in range(0, len(samples), _MD_MAX_SAMPLES_PER_BLOCK)]

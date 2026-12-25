@@ -79,3 +79,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--no-standard-curve", action="store_true", help="Disable automatic standard-curve and LoB/LoD/LoQ analysis")
     parser.add_argument("--pdf-engine", default="pdflatex", choices=["pdflatex", "typst", "auto"], help="PDF report engine (default: pdflatex; use typst or auto for Typst CLI)")
     return parser
+
+
+def cycle_diagram_enabled(args: argparse.Namespace) -> bool:
+    """Return effective cycle-diagram toggle, honoring --no-cycle-diagram over the enabled default."""
+    return bool(getattr(args, "cycle_diagram", True)) and not bool(getattr(args, "no_cycle_diagram", False))

@@ -99,3 +99,62 @@ def test_cycle_diagram_drawing_and_cli_slide_order(tmp_path, monkeypatch):
     md_text = (out_dir / "markdown" / "15-01-2026 - CycleCLI.md").read_text(encoding="utf-8")
     assert "## Thermal protocol" in md_text
     assert "PCR_Cycle.png" in md_text
+
+
+def test_stage_title_has_melt_precedence():
+    from qpcr_pipeline.cycle_diagram import _stage_title
+    assert _stage_title("CYCLING", has_melt=True) == "Melt Curve"
+    assert _stage_title("CYCLING", has_melt=False) == "PCR"
+    assert _stage_title("PCR", has_melt=True) == "PCR"
+
+
+def test_no_cycle_diagram_provenance(tmp_path):
+    from qpcr_pipeline.cli_args import build_arg_parser, cycle_diagram_enabled
+    parser = build_arg_parser()
+    assert cycle_diagram_enabled(parser.parse_args(["run.rdml"])) is True
+    assert cycle_diagram_enabled(parser.parse_args(["run.rdml", "--no-cycle-diagram"])) is False
+    assert cycle_diagram_enabled(parser.parse_args(["run.rdml", "--cycle-diagram", "--no-cycle-diagram"])) is False
+
+
+def test_rdml_melt_endpoint_scoped_to_experiment(tmp_path, caplog):
+    # Case 1: scoped to matching thermalCyclingConditionsId (ignores unrelated E2 melt endpoint)
+    rdml_scoped = tmp_path / "15-01-2026 - ScopedMelt.rdml"
+    xml_scoped = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<rdml xmlns="http://www.rdml.org" version="1.1">'
+        '<thermalCyclingConditions id="TCC1"><lidTemperature>95</lidTemperature>'
+        '<step><nr>1</nr><temperature><temperature>60</temperature><duration>5</duration><measure>meltcurve</measure></temperature></step>'
+        '</thermalCyclingConditions>'
+        '<experiment id="E1"><run id="R1"><thermalCyclingConditionsId id="TCC1"/>'
+        '<react id="1"><data><tar id="T1"/><mdp><tmp>80</tmp><fluor>100</fluor></mdp></data></react>'
+        '</run></experiment>'
+        '<experiment id="E2"><run id="R2"><thermalCyclingConditionsId id="OTHER"/>'
+        '<react id="1"><data><tar id="T1"/><mdp><tmp>99</tmp><fluor>100</fluor></mdp></data></react>'
+        '</run></experiment></rdml>'
+    )
+    with zipfile.ZipFile(rdml_scoped, "w") as zf:
+        zf.writestr("rdml_data.xml", xml_scoped)
+    m_scoped = extract_protocol_model(rdml_scoped)
+    assert m_scoped.stages[0].steps[0].melt_end_temp == pytest.approx(80.0)
+
+    # Case 2: ambiguous (multiple runs, none references TCC1) -> melt_end_temp is None + WARNING
+    rdml_amb = tmp_path / "15-01-2026 - AmbMelt.rdml"
+    xml_amb = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<rdml xmlns="http://www.rdml.org" version="1.1">'
+        '<thermalCyclingConditions id="TCC1"><lidTemperature>95</lidTemperature>'
+        '<step><nr>1</nr><temperature><temperature>60</temperature><duration>5</duration><measure>meltcurve</measure></temperature></step>'
+        '</thermalCyclingConditions>'
+        '<experiment id="E1"><run id="R1">'
+        '<react id="1"><data><tar id="T1"/><mdp><tmp>80</tmp><fluor>100</fluor></mdp></data></react>'
+        '</run></experiment>'
+        '<experiment id="E2"><run id="R2">'
+        '<react id="1"><data><tar id="T1"/><mdp><tmp>95</tmp><fluor>100</fluor></mdp></data></react>'
+        '</run></experiment></rdml>'
+    )
+    with zipfile.ZipFile(rdml_amb, "w") as zf:
+        zf.writestr("rdml_data.xml", xml_amb)
+    with caplog.at_level("WARNING", logger="qpcr_pipeline"):
+        m_amb = extract_protocol_model(rdml_amb)
+    assert m_amb.stages[0].steps[0].melt_end_temp is None
+    assert any("unambiguous" in r.message for r in caplog.records)
