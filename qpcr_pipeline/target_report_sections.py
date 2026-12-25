@@ -5,6 +5,7 @@ from typing import Any, Callable, Dict, List, Optional
 import pandas as pd
 
 from qpcr_pipeline.target_assignments import _fmt_conc, _fmt_num, split_recipe_common_and_variable
+from qpcr_pipeline.typst_helpers import typst_escape
 
 _MD_MAX_SAMPLES_PER_BLOCK = 5
 
@@ -280,7 +281,7 @@ def format_target_assignments_typst(
             c_rows.append(vals)
         cols_spec = "(" + ", ".join(["0.85in", "1.65in"] + ["1fr"] * len(active_c)) + ")"
         align_spec = "(" + ", ".join(["left", "left"] + ["right"] * len(active_c)) + ")"
-        blocks.append(f"== {oset}\n" + typst_table(hdrs, c_rows, columns=cols_spec, align=align_spec, font_size="7.5pt"))
+        blocks.append(f"== {typst_escape(oset)}\n" + typst_table(hdrs, c_rows, columns=cols_spec, align=align_spec, font_size="7.5pt"))
     if enriched_df is not None and not enriched_df.empty:
         samples = list(dict.fromkeys(enriched_df["Template"].astype(str)))
         s_chunks = [samples[i:i + _MD_MAX_SAMPLES_PER_BLOCK] for i in range(0, len(samples), _MD_MAX_SAMPLES_PER_BLOCK)]
@@ -298,5 +299,5 @@ def format_target_assignments_typst(
                         p_rows.append(vals)
                 cols_spec = "(" + ", ".join(["0.85in"] + ["1fr"] * len(s_chunk)) + ")"
                 align_spec = "(" + ", ".join(["left"] * (1 + len(s_chunk))) + ")"
-                blocks.append(f"== {oset}{part}\n" + typst_table(["Target"] + s_chunk, p_rows, columns=cols_spec, align=align_spec, font_size="7.5pt"))
+                blocks.append(f"== {typst_escape(oset)}{typst_escape(part)}\n" + typst_table(["Target"] + s_chunk, p_rows, columns=cols_spec, align=align_spec, font_size="7.5pt"))
     return "\n".join(blocks)

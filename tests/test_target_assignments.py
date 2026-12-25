@@ -604,3 +604,19 @@ def test_report_pivots_preserve_multiple_annealing_temperatures():
     assert "Target 1 (58 °C)" in tex and "Target 1 (62 °C)" in tex
     typ = format_target_assignments_typst(ta, enr, lambda h, r, **kw: "\n".join(" | ".join(x) for x in r))
     assert "Target 1 (58 °C)" in typ and "Target 1 (62 °C)" in typ
+
+
+def test_typst_oligo_set_headings_are_escaped():
+    from qpcr_pipeline.target_report_sections import format_target_assignments_typst
+
+    ta = parse_target_assignments_table(
+        ["Component (µl / 10 µl rxn)", "Target 1"],
+        [["Primer#A (10 µM)", "0.4"], ["Water", "9.6"], ["Total", "10"]],
+    )
+    enr = pd.DataFrame([{
+        "Raw_Target": "Target 1", "Assignment_Key": "Target 1", "Oligo_Combination": "Primer#A",
+        "Annealing_Temp_C": 60.0, "Template": "S1", "Replicates_Amplified": "3/3",
+        "Amp_Pct": 100.0, "Mean_Cq": 20.0, "SD_Cq": 0.1, "Mean_Tm_C": 82.0, "SD_Tm_C": 0.1,
+    }])
+    typ = format_target_assignments_typst(ta, enr, lambda h, r, **kw: "TBL")
+    assert "== Primer\\#A" in typ
