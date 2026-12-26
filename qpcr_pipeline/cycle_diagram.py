@@ -190,6 +190,8 @@ def plot_cycle_diagram(
                     ax.text((x_mid + x_ramp_end) / 2.0, (y_start + y_finish) / 2.0 + 0.032, f"{step.temp_change:g} °C", ha="center", va="bottom", fontsize=7.8, fontweight="bold", color=_TEXT_DARK, zorder=5)
                 elif step.ramp_rate is not None:
                     ax.text((x_mid + x_ramp_end) / 2.0, (y_start + y_finish) / 2.0 + 0.032, f"{step.ramp_rate:g} °C/s", ha="center", va="bottom", fontsize=8.0, fontweight="bold", color=_TEXT_DARK, zorder=5)
+                if step.collects:
+                    _draw_camera_icon(ax, (x_mid + x_ramp_end) / 2.0, (y_start + y_finish) / 2.0 - 0.058, w=0.15, h=0.062)
                 ax.text(x_mid + 0.5, y_bot + 0.068, "Dissociation\n(from data)", ha="center", va="center", fontsize=8.0, fontweight="bold", color=_STEP_LBL, zorder=4)
                 prev_y = y_finish
                 x_cur = x_end
