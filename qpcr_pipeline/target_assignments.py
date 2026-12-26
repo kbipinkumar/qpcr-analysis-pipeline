@@ -268,11 +268,12 @@ def parse_target_assignments_table(
             else:
                 final_concs[t][lbl] = (v * scale / rxn_vol) * s_conc
 
+    rxn_vol_out = (rxn_vol / scale) if (rxn_vol is not None and scale is not None and scale != 1.0) else rxn_vol
     assignments: Dict[str, Any] = {
         "source": source_label,
         "header_label": header_0,
         "vol_unit": vol_unit,
-        "rxn_vol": rxn_vol,
+        "rxn_vol": rxn_vol_out,
         "targets": raw_targets,
         "components": components,
         "volumes": volumes,

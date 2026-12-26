@@ -620,3 +620,13 @@ def test_typst_oligo_set_headings_are_escaped():
     }])
     typ = format_target_assignments_typst(ta, enr, lambda h, r, **kw: "TBL")
     assert "== Primer\\#A" in typ
+
+
+def test_rxn_vol_normalized_to_component_vol_unit():
+    ta = parse_target_assignments_table(
+        ["Component (µl / 0.01 ml rxn)", "Target 1"],
+        [["Primer 1 (10 µM)", "0.4"], ["Water", "9.6"], ["Total", "10"]],
+    )
+    assert ta["vol_unit"] == "µl"
+    assert ta["rxn_vol"] == pytest.approx(10.0)
+    assert ta["final_concs"]["Target 1"]["Primer 1 (10 µM)"] == pytest.approx(0.4)
