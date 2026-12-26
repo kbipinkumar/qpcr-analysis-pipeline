@@ -4,6 +4,7 @@ import colorsys
 import hashlib
 import logging
 import math
+import textwrap
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Set, Tuple
 
@@ -127,28 +128,19 @@ def save_dual(
     return png_path
 
 
-def _cq_comparison_grid(n_oligos: int, max_temps: int) -> Tuple[int, int, float, float]:
-    """Choose (nrows, ncols, fig_w, fig_h) matching 16:9 slide aspect (~2.19) for any oligo count."""
-    if n_oligos <= 3 or (n_oligos == 4 and max_temps >= 3):
-        return 1, n_oligos, max(10.5, 4.0 * n_oligos), 4.6
+def _cq_comparison_grid(n_oligos: int, max_temps: int, max_cols: int = 3) -> Tuple[int, int, float, float]:
+    """Choose (nrows, ncols, fig_w, fig_h) with at most max_cols charts wide so titles stay readable."""
+    if n_oligos <= max_cols:
+        return 1, max(1, n_oligos), max(9.6, 3.6 * n_oligos), 4.2
 
-    target_aspect = 12.23 / 5.58
-    sub_w = max(2.8, min(4.0, 1.7 + 1.0 * max(1, max_temps)))
-    sub_h = 3.0
-    overhead_h = 1.1
-
-    best: Optional[Tuple[float, int, int, int, float, float]] = None
-    for ncols in range(2, min(n_oligos, 6) + 1):
-        nrows = math.ceil(n_oligos / ncols)
-        fig_w = max(10.5, ncols * sub_w)
-        fig_h = max(4.6, nrows * sub_h + overhead_h)
-        empty = nrows * ncols - n_oligos
-        score = abs((fig_w / fig_h) - target_aspect) + 1.5 * (empty / (nrows * ncols))
-        cand = (score, empty, nrows, ncols, fig_w, fig_h)
-        if best is None or cand < best:
-            best = cand
-    assert best is not None
-    return best[2], best[3], best[4], best[5]
+    ncols = min(max_cols, n_oligos)
+    nrows = math.ceil(n_oligos / ncols)
+    sub_w = max(3.2, min(4.2, 2.0 + 0.9 * max(1, max_temps)))
+    sub_h = 2.65
+    overhead_h = 1.15
+    fig_w = max(10.0, ncols * sub_w)
+    fig_h = max(4.8, nrows * sub_h + overhead_h)
+    return nrows, ncols, fig_w, fig_h
 
 
 def _role_group_rank(role: Optional[str]) -> int:
@@ -248,7 +240,9 @@ def plot_cq_comparison(
                 )
 
         ax.axhline(thresholds.undetermined_cq, color="#666666", linestyle="--", linewidth=0.9, alpha=0.6)
-        ax.set_title(oligo, fontsize=11, fontweight="bold")
+        wrapped_title = textwrap.fill(str(oligo), width=24, break_long_words=False)
+        title_pt = 9.5 if ("\n" in wrapped_title or len(str(oligo)) > 20) else 10.5
+        ax.set_title(wrapped_title, fontsize=title_pt, fontweight="bold", pad=6)
         ax.set_xticks(x)
         ax.set_xticklabels([format_temp_label(t) for t in temps], fontsize=9)
         ax.set_ylim(0, max(52.0, thresholds.undetermined_cq + 7.0))
@@ -273,7 +267,7 @@ def plot_cq_comparison(
         loc="lower center", bbox_to_anchor=(0.5, 0.01),
         ncol=ncol_leg, frameon=True, fontsize=9.5,
     )
-    fig.tight_layout(rect=[0, bot_rect, 1, top_rect])
+    fig.tight_layout(rect=[0, bot_rect, 1, top_rect], h_pad=1.6, w_pad=1.2)
     return save_dual(fig, png_dir, svg_dir, base_name, "Cq_Comparison")
 
 
@@ -363,6 +357,7 @@ def plot_oligo_combined(
     svg_dir: Path,
     base_name: str,
     color_map: Dict[str, str],
+    reserved_stems: Optional[Set[str]] = None,
 ) -> Path:
     """Generate multi-temperature combined Amplification & Melt curves for one oligo."""
     sub_wells = [w for w in wells if w["Oligo_Combination"] == oligo]
@@ -426,4 +421,14 @@ def plot_oligo_combined(
             ncol=ncol_leg, frameon=True, fontsize=8.5,
         )
     fig.tight_layout(rect=[0, bot_rect, 1, 0.95])
-    return save_dual(fig, png_dir, svg_dir, base_name, safe_filename_part(oligo))
+    stem = safe_filename_part(oligo)
+    if reserved_stems is not None:
+        if stem in reserved_stems:
+            cand = f"Target_{stem}"
+            suffix_n = 2
+            while cand in reserved_stems:
+                cand = f"Target_{stem}_{suffix_n}"
+                suffix_n += 1
+            stem = cand
+        reserved_stems.add(stem)
+    return save_dual(fig, png_dir, svg_dir, base_name, stem)

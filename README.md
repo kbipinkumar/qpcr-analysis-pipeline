@@ -87,6 +87,15 @@ Optional overrides:
 - `--pdf-engine pdflatex|typst|auto`: PDF report engine (default `pdflatex`; `auto` prefers `typst` on `PATH` and falls back to `pdflatex` with a warning)
 - `--version`: Print resolved package version and `git describe` tag
 
+## Target Assignments Matrix (Companion Markdown)
+
+Add an optional `### Target Assignments` (or `#### Target Assignments`) subsection under `## Oligos Combinations Tested` (or `### Oligos Combinations Tested`) to keep the overview table concise for human readers while giving the pipeline a transposed `Component × Target` matrix.
+
+- Supports both numbered (`Target 1`, `Target 2`, `T1`) and **custom `.eds`/`.rdml` target names** (`GAPDH`, `OSTN1_Mut`, `FAM_Assay_A`). Matching order: exact → case-insensitive/trimmed → `Target N` ↔ `TN` alias; unmatched targets stay raw with a warning.
+- Supports both trailing parenthetical stock units (`Primer 1 (5 µM)`, `MgCl2 (25 mM)`, `ROX (50X )`, `Polymerase (5 U/µl)`) and leading multipliers/units (`2X SYBR`, `5X Kapa HS buffer`, `25 mM Mg`, `10 mM dNTP`, `50X ROX`).
+- Uses exclusion-based classification so arbitrary oligo names work verbatim: standard PCR backbone/diluents (`water`, `template`, `buffer`, `premix`, `dNTP`, `ROX`, `polymerase`) stay in **Table A (Common) / Table B (Variable)** reaction setup recipes and are excluded from `Oligo_Set`, `Oligo_Combination`, and slide subtitles; additives/cofactors/salts (`MgCl2`, `DMSO`, `Betaine`, etc.) are excluded from `Oligo_Set` grouping keys when oligos are present (if a matrix has no oligo rows, active additives are used as the fallback grouping key).
+- Emits `*_summary_enriched.csv` (long format for Excel PivotTables) and `*_component_pivot.csv` (wide flattened `<Sample>__<Metric>` columns), plus split Markdown/PDF tables (Table A + Table B, derived final concentrations, and `Oligo_Set` pivot sub-tables) and dynamic PowerPoint summary grids (`1x1`, `1x2`/`2x1`, `2+1`, `2x2`, `quant_per_set`, or flat fallback) with dynamic longest-label legend pills and side-by-side continuation slides for high-replicate dilutions (`> 10` replicates).
+
 ## EDS Support & Anti-Fabrication
 
 - **Metadata**: Read strictly from verified archive members (`apldbio/sds/*.xml`, `Manifest.mf`, `summary.json`, `run/run_summary.json`, `setup/plate_setup.json`, `primary/analysis_result.json`). Missing or unrecorded fields are set to `None` (rendered as `"not recorded"` in reports/slides and `"not_recorded"` in `meta["_sources"]`) rather than guessed.

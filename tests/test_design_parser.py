@@ -238,13 +238,14 @@ def test_eds_v2_metadata_and_slide2_numbered_oligos_no_overlap(tmp_path, monkeyp
 
     prs = Presentation(str(out_dir / "pptx" / "06-12-2026 - Slide2Check.pptx"))
     s2 = prs.slides[1]
-    s2_texts = "\n".join(sh.text for sh in s2.shapes if sh.has_text_frame)
-    assert "Thermal & Detection Settings" in s2_texts
+    s3 = prs.slides[2]
+    s3_texts = "\n".join(sh.text for sh in s3.shapes if sh.has_text_frame)
+    assert "Thermal & Detection Settings" in s3_texts
 
-    # Find oligo table and Thermal & Detection Settings header shape to verify zero vertical overlap
+    # Find oligo table on Slide 2 and verify it stays above the Run Summary banner
     oligo_shape = next(sh for sh in s2.shapes if sh.has_table and "Oligo Combinations" in sh.table.cell(0, 0).text)
-    therm_hdr = next(sh for sh in s2.shapes if sh.has_text_frame and "Thermal & Detection Settings" in sh.text)
-    assert oligo_shape.top + oligo_shape.height <= therm_hdr.top
+    banner = next(sh for sh in s2.shapes if sh.has_text_frame and "Run Summary:" in sh.text)
+    assert oligo_shape.top + oligo_shape.height <= banner.top
 
     oligo_cell_text = oligo_shape.table.cell(1, 0).text
     assert "1. PrimerA-Q1-PrimerB-F1" in oligo_cell_text
@@ -475,3 +476,42 @@ def test_parse_md_sample_concentrations_and_rdml_quantity(tmp_path):
     assert wells[0]["Conc_Unit"] == "copies/uL"
     assert wells[0]["Conc_Source"] == "file:rdml_sample_quantity"
     assert wells[0]["Control_Role"] == "standard"
+
+
+def test_parse_md_table_stops_after_first_table():
+    from qpcr_pipeline.design_parser import _parse_md_table
+
+    sec = (
+        "| Component | Vol |\n"
+        "| --- | --- |\n"
+        "| Water | 5 |\n"
+        "\n"
+        "### Plate Samples\n"
+        "| Sample | Type |\n"
+        "| --- | --- |\n"
+        "| S1 | Unknown |\n"
+    )
+    cols, rows = _parse_md_table(sec)
+    assert cols == ["Component", "Vol"]
+    assert rows == [["Water", "5"]]
+
+
+def test_sample_concentrations_allows_h4_subheading_and_stops_at_h3(tmp_path):
+    from qpcr_pipeline.design_parser import parse_md_design
+
+    md = tmp_path / "design.md"
+    md.write_text(
+        "## Sample Concentrations\n"
+        "#### Dilution Series\n"
+        "| Sample | Concentration (copies/ul) |\n"
+        "| --- | --- |\n"
+        "| Std1 | 1000 |\n"
+        "\n"
+        "### Unrelated Child\n"
+        "| Sample | Concentration (copies/ul) |\n"
+        "| --- | --- |\n"
+        "| Bad | 1 |\n",
+        encoding="utf-8",
+    )
+    info = parse_md_design(md)
+    assert [e["sample"] for e in info["sample_concentrations"]] == ["Std1"]

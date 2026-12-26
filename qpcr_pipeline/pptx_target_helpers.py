@@ -49,36 +49,62 @@ def ordered_templates(
     return sorted(templates, key=lambda t: _role_rank(role_map.get(t)))
 
 
+def compute_dynamic_pill_width(
+    templates: List[str],
+    font_pt: float = 10.0,
+    pad_pt: float = 6.0,
+    min_in: float = 0.78,
+    max_in: float = 1.65,
+) -> float:
+    """Compute a uniform pill width from the longest template label with tight horizontal padding."""
+    max_len = max((len(str(t)) for t in templates), default=4)
+    est_in = (max_len * font_pt * 0.56 + pad_pt * 2.0) / 72.0
+    return max(min_in, min(max_in, est_in))
+
+
 def add_overview_pills(
     slide,
     templates: List[str],
     color_map: Dict[str, str],
-) -> None:
-    """Place right-side legend pills, compacting into 2 columns above y=4.15\" when >4."""
+    right_edge_in: float = 12.91,
+) -> float:
+    """Place right-side legend pills sized to the longest label; compact to 2 cols above y=4.15\" when >4.
+
+    Returns the left x-coordinate (inches) occupied by the pill block.
+    """
     if len(templates) <= 4:
+        font_pt = 10.0
+        pill_w = compute_dynamic_pill_width(templates, font_pt=font_pt, pad_pt=6.0, min_in=0.88, max_in=1.55)
+        x_in = right_edge_in - pill_w
         for s_idx, tmpl in enumerate(templates):
             add_pill(
                 slide,
-                Inches(11.10),
-                Inches(1.45 + s_idx * 0.58),
-                Inches(1.65),
-                Inches(0.45),
+                Inches(x_in),
+                Inches(1.50 + s_idx * 0.56),
+                Inches(pill_w),
+                Inches(0.40),
                 _hex_to_rgb(color_map[tmpl]),
                 tmpl,
             )
-        return
+            shape = slide.shapes[-1]
+            shape.text_frame.margin_left = Pt(4)
+            shape.text_frame.margin_right = Pt(4)
+            shape.text_frame.paragraphs[0].font.size = Pt(font_pt)
+        return x_in
 
-    top_in = 0.96
-    max_h_in = 3.16  # keeps bottom <= 4.12"
+    top_in = 1.08
+    max_h_in = 3.04  # keeps bottom <= 4.12"
     nrows = math.ceil(len(templates) / 2)
     step_y = min(0.46, max_h_in / max(1, nrows))
-    pill_h = min(0.38, max(0.24, step_y - 0.06))
-    pill_w = 0.94
-    col_x = (10.90, 11.90)
+    pill_h = min(0.36, max(0.24, step_y - 0.06))
+    font_pt = 8.0 if any(len(str(t)) > 10 for t in templates) else 8.6
+    pill_w = compute_dynamic_pill_width(templates, font_pt=font_pt, pad_pt=5.0, min_in=0.76, max_in=1.08)
+    gap_x = 0.08
+    x0 = right_edge_in - (2 * pill_w + gap_x)
     for s_idx, tmpl in enumerate(templates):
         col = s_idx // nrows
         row = s_idx % nrows
-        x_in = col_x[min(col, 1)]
+        x_in = x0 + col * (pill_w + gap_x)
         y_in = top_in + row * step_y
         add_pill(
             slide,
@@ -90,8 +116,10 @@ def add_overview_pills(
             tmpl,
         )
         shape = slide.shapes[-1]
-        p = shape.text_frame.paragraphs[0]
-        p.font.size = Pt(8.0 if len(tmpl) > 10 else 9.0)
+        shape.text_frame.margin_left = Pt(4)
+        shape.text_frame.margin_right = Pt(4)
+        shape.text_frame.paragraphs[0].font.size = Pt(font_pt)
+    return x0
 
 
 def add_concise_sample_table(

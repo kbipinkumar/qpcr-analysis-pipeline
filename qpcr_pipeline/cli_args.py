@@ -69,7 +69,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--classify", action="store_true", help="Add operational target classification labels to summary outputs")
     parser.add_argument("--low-rox-fraction", type=float, default=None, help="Flag Low ROX when passive reference median < fraction * plate median")
     parser.add_argument("--control-chart", action="store_true", help="Generate positive-vs-negative-control summary chart and slide")
-    parser.add_argument("--cycle-diagram", action="store_true", help="Generate schematic PCR thermal protocol diagram and slide")
+    parser.add_argument("--cycle-diagram", action="store_true", default=True, help="Generate schematic PCR thermal protocol diagram and slide (default: enabled)")
+    parser.add_argument("--no-cycle-diagram", action="store_true", help="Disable schematic PCR thermal protocol diagram generation")
     parser.add_argument("--crossvalidate", default=None, help="Explicit path to RDML export for cross-validation against .eds")
     parser.add_argument("--crossval-tol", type=float, default=None, help="Max |ΔCq| tolerance for PASS/FAIL cross-validation verdict")
     parser.add_argument("--telemetry", default="off", choices=["off", "on"], help="Extract optional qslib instrument telemetry from .eds")
@@ -78,3 +79,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--no-standard-curve", action="store_true", help="Disable automatic standard-curve and LoB/LoD/LoQ analysis")
     parser.add_argument("--pdf-engine", default="pdflatex", choices=["pdflatex", "typst", "auto"], help="PDF report engine (default: pdflatex; use typst or auto for Typst CLI)")
     return parser
+
+
+def cycle_diagram_enabled(args: argparse.Namespace) -> bool:
+    """Return effective cycle-diagram toggle, honoring --no-cycle-diagram over the enabled default."""
+    return bool(getattr(args, "cycle_diagram", True)) and not bool(getattr(args, "no_cycle_diagram", False))

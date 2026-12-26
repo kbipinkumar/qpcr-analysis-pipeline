@@ -14,7 +14,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import pandas as pd
 
 from qpcr_pipeline.classification import ClassificationParams, classify_summary
-from qpcr_pipeline.cli_args import _DedupeFilter, _WarningCollector, build_arg_parser
+from qpcr_pipeline.cli_args import _DedupeFilter, _WarningCollector, build_arg_parser, cycle_diagram_enabled
 from qpcr_pipeline.control_chart import plot_control_summary
 from qpcr_pipeline.control_roles import ROLE_NTC, ROLE_STANDARD, apply_cli_control_overrides
 from qpcr_pipeline.crossvalidation import crossvalidate_eds_with_rdml
@@ -46,6 +46,12 @@ from qpcr_pipeline.report_writer import build_latex_and_pdf, build_markdown
 from qpcr_pipeline.typst_helpers import resolve_pdf_engine
 from qpcr_pipeline.typst_reports import build_qpcr_typst_and_pdf
 from qpcr_pipeline.standard_curve import fit_standard_curves, has_standard_curve_groups, merge_concentrations
+from qpcr_pipeline.target_assignments import (
+    build_component_pivot_df,
+    enrich_summary_with_assignments,
+    resolve_assignment_target,
+    sanitize_csv_dataframe,
+)
 from qpcr_pipeline.telemetry import extract_telemetry
 from qpcr_pipeline.thresholds import DEFAULT_THRESHOLDS
 
@@ -182,7 +188,7 @@ def _run(args: argparse.Namespace) -> None:
             "classify": bool(getattr(args, "classify", False)),
             "low_rox_fraction": getattr(args, "low_rox_fraction", None),
             "control_chart": bool(getattr(args, "control_chart", False)),
-            "cycle_diagram": bool(getattr(args, "cycle_diagram", False)),
+            "cycle_diagram": cycle_diagram_enabled(args),
             "crossvalidate": getattr(args, "crossvalidate", None),
             "crossval_tol": getattr(args, "crossval_tol", None),
             "telemetry": getattr(args, "telemetry", "off"),
@@ -305,12 +311,92 @@ def _run(args: argparse.Namespace) -> None:
                     meta, wells_raw = parse_rdml(in_path, md_temps=design_info.get("temps_mentioned"), thresholds=DEFAULT_THRESHOLDS)
                 if not use_oligo_fluor:
                     run_meta = meta
+                    target_assignments = design_info.get("target_assignments")
                     target_primer_map = design_info.get("target_primer_map") or {}
-                    if target_primer_map:
+                    if target_assignments:
+                        disp_names = target_assignments["display_names"]
+                        matched_keys = set()
+                        unmatched_run = set()
+                        if target_primer_map:
+                            logger.info("Using Target Assignments matrix in preference to Oligos Combinations Tested table.")
+                        for msg in target_assignments.get("infos") or []:
+                            logger.info(msg)
+                        for msg in target_assignments.get("warnings") or []:
+                            if isinstance(meta.get("warnings"), list) and msg not in meta["warnings"]:
+                                meta["warnings"].append(msg)
+                        tentative_map: Dict[str, str] = {}
                         for w in wells_raw:
                             orig_target = w.get("Oligo_Combination")
                             if orig_target:
-                                w["Oligo_Combination"] = resolve_target_name(str(orig_target), target_primer_map)
+                                orig_str = str(orig_target)
+                                if orig_str not in tentative_map:
+                                    key = resolve_assignment_target(orig_str, disp_names)
+                                    if key is not None:
+                                        matched_keys.add(key)
+                                        tentative_map[orig_str] = disp_names[key]
+                                    else:
+                                        unmatched_run.add(orig_str)
+                                        tentative_map[orig_str] = orig_str
+                        name_counts: Dict[str, int] = {}
+                        for dn in tentative_map.values():
+                            name_counts[dn] = name_counts.get(dn, 0) + 1
+                        used_names = {dn for dn, cnt in name_counts.items() if cnt == 1}
+                        resolved_display: Dict[str, str] = {}
+                        for orig_str, dn in tentative_map.items():
+                            if name_counts[dn] == 1:
+                                resolved_display[orig_str] = dn
+                            else:
+                                cand = f"{dn} ({orig_str})"
+                                suffix_n = 2
+                                while cand in used_names:
+                                    cand = f"{dn} ({orig_str} #{suffix_n})"
+                                    suffix_n += 1
+                                used_names.add(cand)
+                                resolved_display[orig_str] = cand
+                        for w in wells_raw:
+                            orig_target = w.get("Oligo_Combination")
+                            if orig_target:
+                                orig_str = str(orig_target)
+                                w["Raw_Target"] = orig_str
+                                w["Oligo_Combination"] = resolved_display[orig_str]
+                        for ut in sorted(unmatched_run):
+                            umsg = f"Target '{ut}' from run file not found in Target Assignments matrix; keeping raw target label."
+                            logger.warning(umsg)
+                            if isinstance(meta.get("warnings"), list):
+                                meta["warnings"].append(umsg)
+                        for mk in target_assignments["targets"]:
+                            if mk not in matched_keys:
+                                mmsg = f"Target Assignments column '{mk}' matched zero wells in the run file."
+                                logger.warning(mmsg)
+                                if isinstance(meta.get("warnings"), list):
+                                    meta["warnings"].append(mmsg)
+                        if recipe_cols:
+                            new_rcols = []
+                            for c in recipe_cols:
+                                rk = resolve_assignment_target(c, disp_names)
+                                new_rcols.append(disp_names[rk] if rk is not None else c)
+                            recipe_cols = new_rcols
+                    elif target_primer_map:
+                        tentative_pm: Dict[str, str] = {}
+                        for w in wells_raw:
+                            orig_target = w.get("Oligo_Combination")
+                            if orig_target:
+                                orig_str = str(orig_target)
+                                if orig_str not in tentative_pm:
+                                    tentative_pm[orig_str] = resolve_target_name(orig_str, target_primer_map)
+                        pm_counts: Dict[str, int] = {}
+                        for dn in tentative_pm.values():
+                            pm_counts[dn] = pm_counts.get(dn, 0) + 1
+                        resolved_pm = {
+                            orig_str: (f"{dn} ({orig_str})" if pm_counts[dn] > 1 else dn)
+                            for orig_str, dn in tentative_pm.items()
+                        }
+                        for w in wells_raw:
+                            orig_target = w.get("Oligo_Combination")
+                            if orig_target:
+                                orig_str = str(orig_target)
+                                w["Raw_Target"] = orig_str
+                                w["Oligo_Combination"] = resolved_pm[orig_str]
                         if recipe_cols:
                             recipe_cols = [resolve_target_name(c, target_primer_map) for c in recipe_cols]
                     apply_cli_control_overrides(
@@ -331,7 +417,8 @@ def _run(args: argparse.Namespace) -> None:
                         raise InputError("Probit LoD requested (--lod-method probit|both) requires statsmodels; install with: pip install -e \".[probit]\"")
 
                     wells_raw = merge_concentrations(
-                        wells_raw, design_info, warnings_out=meta.get("warnings"), validate_curves=not no_sc,
+                        wells_raw, design_info, warnings_out=meta.get("warnings"),
+                        validate_curves=not no_sc, use_reserved_raw=bool(target_assignments),
                     )
                     df_wells = pd.DataFrame([{k: v for k, v in w.items() if k not in ("cycs", "fls", "tmps", "dflt")} for w in wells_raw])
                     if wells_raw:
@@ -383,11 +470,23 @@ def _run(args: argparse.Namespace) -> None:
                     meta_json = dirs["csv"] / f"{base_name}_metadata.json"
                     qc_json = dirs["csv"] / f"{base_name}_qc_flags.json"
 
-                    atomic_write_text(wells_csv, df_wells.to_csv(index=False))
-                    atomic_write_text(summary_csv, summary_df.to_csv(index=False))
+                    wells_out_df = sanitize_csv_dataframe(df_wells) if target_assignments else df_wells
+                    summary_out_df = sanitize_csv_dataframe(summary_df) if target_assignments else summary_df
+                    atomic_write_text(wells_csv, wells_out_df.to_csv(index=False))
+                    atomic_write_text(summary_csv, summary_out_df.to_csv(index=False))
                     atomic_write_text(meta_json, json.dumps(meta, indent=2))
                     atomic_write_text(qc_json, json.dumps(qc_flags, indent=2))
                     written_files.extend([wells_csv, summary_csv, meta_json, qc_json])
+                    enriched_summary_df: Optional[pd.DataFrame] = None
+                    if target_assignments:
+                        enriched_summary_df = enrich_summary_with_assignments(summary_df, target_assignments, wells_df=df_wells)
+                        pivot_df = build_component_pivot_df(enriched_summary_df)
+                        enriched_csv = dirs["csv"] / f"{base_name}_summary_enriched.csv"
+                        pivot_csv = dirs["csv"] / f"{base_name}_component_pivot.csv"
+                        atomic_write_text(enriched_csv, sanitize_csv_dataframe(enriched_summary_df).to_csv(index=False))
+                        written_files.append(enriched_csv)
+                        atomic_write_text(pivot_csv, sanitize_csv_dataframe(pivot_df).to_csv(index=False))
+                        written_files.append(pivot_csv)
                     if quant_active and curve_df is not None:
                         sc_csv = dirs["csv"] / f"{base_name}_standard_curve.csv"
                         atomic_write_text(sc_csv, curve_df.to_csv(index=False))
@@ -454,7 +553,7 @@ def _run(args: argparse.Namespace) -> None:
                             )
                             for cp in control_chart_pngs:
                                 written_files.extend([cp, dirs["svg"] / f"{cp.stem}.svg"])
-                        if getattr(args, "cycle_diagram", False):
+                        if cycle_diagram_enabled(args):
                             layout_params_out = asdict(DEFAULT_LAYOUT_PARAMS)
                             proto_model = extract_protocol_model(in_path)
                             cycle_diagram_png = plot_cycle_diagram(
@@ -463,9 +562,17 @@ def _run(args: argparse.Namespace) -> None:
                             )
                             if cycle_diagram_png is not None:
                                 written_files.extend([cycle_diagram_png, dirs["svg"] / f"{cycle_diagram_png.stem}.svg"])
+                        reserved_stems = {"Cq_Comparison", "Cq_Comparison_By_Matrix", "PCR_Cycle", "Control_Summary"}
+                        for p in [cq_png, *control_chart_pngs] + ([cycle_diagram_png] if cycle_diagram_png else []):
+                            prefix_s = f"{base_name} - "
+                            if p.stem.startswith(prefix_s):
+                                reserved_stems.add(p.stem[len(prefix_s):])
                         for oligo in list(dict.fromkeys(df_wells["Oligo_Combination"])):
                             current_target = dirs["png"] / f"{base_name} - {oligo}.png"
-                            ol_png = plot_oligo_combined(oligo, wells_raw, dirs["png"], dirs["svg"], base_name, color_map)
+                            ol_png = plot_oligo_combined(
+                                oligo, wells_raw, dirs["png"], dirs["svg"], base_name, color_map,
+                                reserved_stems=reserved_stems,
+                            )
                             written_files.extend([ol_png, dirs["svg"] / f"{ol_png.stem}.svg"])
                         if quant_active and curve_df is not None:
                             qcq_png = plot_quant_cq_comparison(df_wells, dirs["png"], dirs["svg"], base_name, thresholds=DEFAULT_THRESHOLDS, written_files=written_files)
@@ -490,6 +597,8 @@ def _run(args: argparse.Namespace) -> None:
                             lod_df=lod_df,
                             quant_pngs=quant_pngs,
                             quant_active=quant_active,
+                            target_assignments=target_assignments,
+                            enriched_summary_df=enriched_summary_df,
                         )
                         written_files.append(out_pptx)
                         print("PPTX:", out_pptx)
@@ -507,6 +616,8 @@ def _run(args: argparse.Namespace) -> None:
                             curve_df=curve_df,
                             lod_df=lod_df,
                             quant_pngs=quant_pngs,
+                            target_assignments=target_assignments,
+                            enriched_summary_df=enriched_summary_df,
                         )
                         md_out = dirs["markdown"] / f"{base_name}.md"
                         current_target = md_out
@@ -527,6 +638,8 @@ def _run(args: argparse.Namespace) -> None:
                                 curve_df=curve_df,
                                 lod_df=lod_df,
                                 quant_pngs=quant_pngs,
+                                target_assignments=target_assignments,
+                                enriched_summary_df=enriched_summary_df,
                             )
                         else:
                             current_target = dirs["latex"] / f"{base_name}.tex"
@@ -543,6 +656,8 @@ def _run(args: argparse.Namespace) -> None:
                                 curve_df=curve_df,
                                 lod_df=lod_df,
                                 quant_pngs=quant_pngs,
+                                target_assignments=target_assignments,
+                                enriched_summary_df=enriched_summary_df,
                             )
                         print("Markdown:", md_out)
                         if pdf_out is not None:

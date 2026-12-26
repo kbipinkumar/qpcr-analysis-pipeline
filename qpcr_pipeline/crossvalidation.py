@@ -57,7 +57,7 @@ def crossvalidate_eds_with_rdml(
             rows.append({
                 "Well": wid, "Presence": "eds_only",
                 "EDS_Sample": ew["Template"], "RDML_Sample": None,
-                "EDS_Target": ew["Oligo_Combination"], "RDML_Target": None,
+                "EDS_Target": ew.get("Raw_Target") or ew["Oligo_Combination"], "RDML_Target": None,
                 "Label_Match": False,
                 "EDS_Cq": ew["Cq"], "RDML_Cq": np.nan, "Delta_Cq": np.nan,
                 "Discordant": False,
@@ -65,9 +65,10 @@ def crossvalidate_eds_with_rdml(
             })
             continue
 
+        eds_target = ew.get("Raw_Target") or ew["Oligo_Combination"]
         lbl_ok = (
             str(ew["Template"]).strip() == str(rw["Template"]).strip()
-            and str(ew["Oligo_Combination"]).strip() == str(rw["Oligo_Combination"]).strip()
+            and str(eds_target).strip() == str(rw["Oligo_Combination"]).strip()
         )
         if not lbl_ok:
             label_mismatches.append(wid)
@@ -90,7 +91,7 @@ def crossvalidate_eds_with_rdml(
         rows.append({
             "Well": wid, "Presence": "both",
             "EDS_Sample": ew["Template"], "RDML_Sample": rw["Template"],
-            "EDS_Target": ew["Oligo_Combination"], "RDML_Target": rw["Oligo_Combination"],
+            "EDS_Target": eds_target, "RDML_Target": rw["Oligo_Combination"],
             "Label_Match": lbl_ok,
             "EDS_Cq": ecq, "RDML_Cq": rcq, "Delta_Cq": dcq,
             "Discordant": is_disc,
