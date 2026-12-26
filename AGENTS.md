@@ -77,6 +77,7 @@ qpcr_pipeline/
    - Preflight writability before generating outputs; provenance status is incomplete, complete or failed.
    - Provenance includes a source-tree hash.
    - Example data and instrument run files are never committed.
+   - Never include proprietary or run-specific information (actual oligo/primer/probe names, proprietary reagent/buffer/mix names, sample IDs, or run filenames) in PR titles, PR descriptions, commit messages, or review replies; always substitute generic placeholders (e.g., `Primer 1 (5 µM)`, `2X Master Mix`, `5X Buffer`, `Additive (25 mM)`).
    - Every run writes `provenance.json` last.
 7. **Anti-Fabrication & Parameter Hygiene**:
    - **No invented data.** Every metadata value is read from the file, supplied by the user, derived (formula recorded in `_sources`) or `None` plus a WARNING; plausible defaults are never allowed; missing required structure raises `InputError`.
