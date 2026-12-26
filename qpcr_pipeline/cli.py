@@ -470,8 +470,10 @@ def _run(args: argparse.Namespace) -> None:
                     meta_json = dirs["csv"] / f"{base_name}_metadata.json"
                     qc_json = dirs["csv"] / f"{base_name}_qc_flags.json"
 
-                    atomic_write_text(wells_csv, df_wells.to_csv(index=False))
-                    atomic_write_text(summary_csv, summary_df.to_csv(index=False))
+                    wells_out_df = sanitize_csv_dataframe(df_wells) if target_assignments else df_wells
+                    summary_out_df = sanitize_csv_dataframe(summary_df) if target_assignments else summary_df
+                    atomic_write_text(wells_csv, wells_out_df.to_csv(index=False))
+                    atomic_write_text(summary_csv, summary_out_df.to_csv(index=False))
                     atomic_write_text(meta_json, json.dumps(meta, indent=2))
                     atomic_write_text(qc_json, json.dumps(qc_flags, indent=2))
                     written_files.extend([wells_csv, summary_csv, meta_json, qc_json])
@@ -560,7 +562,7 @@ def _run(args: argparse.Namespace) -> None:
                             )
                             if cycle_diagram_png is not None:
                                 written_files.extend([cycle_diagram_png, dirs["svg"] / f"{cycle_diagram_png.stem}.svg"])
-                        reserved_stems = {"Cq_Comparison", "PCR_Cycle", "Control_Summary"}
+                        reserved_stems = {"Cq_Comparison", "Cq_Comparison_By_Matrix", "PCR_Cycle", "Control_Summary"}
                         for p in [cq_png, *control_chart_pngs] + ([cycle_diagram_png] if cycle_diagram_png else []):
                             prefix_s = f"{base_name} - "
                             if p.stem.startswith(prefix_s):

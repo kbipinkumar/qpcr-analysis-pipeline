@@ -690,3 +690,14 @@ def test_arch_review_fixes(tmp_path):
         validate_curves=False, use_reserved_raw=False,
     )
     assert leg_out[0]["Concentration"] == pytest.approx(50.0)
+
+    # 6) Per-sample reserved_raw allows S1's display match even when S2 uses that name as a raw target
+    ps_wells = [
+        {"Well": "A1", "Template": "S1", "Oligo_Combination": "T_X", "Raw_Target": "T_A"},
+        {"Well": "A2", "Template": "S2", "Oligo_Combination": "Disp X", "Raw_Target": "T_X"},
+    ]
+    ps_out = merge_concentrations(
+        ps_wells, {"sample_concentrations": [{"sample": "S1", "target": "T_X", "concentration": 25.0, "unit": "copies/ul"}]},
+        validate_curves=False, use_reserved_raw=True,
+    )
+    assert ps_out[0]["Concentration"] == pytest.approx(25.0)

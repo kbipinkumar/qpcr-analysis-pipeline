@@ -65,18 +65,25 @@ def merge_concentrations(
 ) -> List[Dict[str, Any]]:
     """Merge .md sample concentrations/Curve_IDs with authoritative run-file quantities."""
     entries = (design_info or {}).get("sample_concentrations") or []
-    reserved_raw = (
-        {str(w.get("Raw_Target") or "").strip() for w in wells if w.get("Raw_Target")}
-        if use_reserved_raw
-        else set()
-    )
+    reserved_by_sample: Dict[str, set[str]] = {}
+    if use_reserved_raw:
+        for w in wells:
+            rt = str(w.get("Raw_Target") or "").strip()
+            if rt:
+                s_key = str(w.get("Template") or "").strip()
+                reserved_by_sample.setdefault(s_key, set()).add(rt)
     for w in wells:
         w.setdefault("Concentration", np.nan)
         w.setdefault("Conc_Unit", None)
         w.setdefault("Conc_Source", "not_recorded")
         w.setdefault("Curve_ID", None)
 
-        entry = _match_md_entry(w, entries, reserved_raw_targets=reserved_raw) if entries else None
+        s_key = str(w.get("Template") or "").strip()
+        entry = (
+            _match_md_entry(w, entries, reserved_raw_targets=reserved_by_sample.get(s_key))
+            if entries
+            else None
+        )
         if entry is None:
             continue
 

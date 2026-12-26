@@ -121,18 +121,18 @@ def _extract_rdml_protocol(zf: zipfile.ZipFile, names: set[str]) -> ProtocolMode
         for run_el in exp_el.findall(f"{ns}run")
     ]
     tcc = tccs[0]
-    if len(all_runs) == 1:
+    if all_runs:
         ref_el = all_runs[0].find(f"{ns}thermalCyclingConditionsId")
-        sole_ref_id = (ref_el.get("id") or "").strip() if ref_el is not None else ""
-        if sole_ref_id:
-            matched_tcc = next((el for el in tccs if (el.get("id") or "").strip() == sole_ref_id), None)
+        first_ref_id = (ref_el.get("id") or "").strip() if ref_el is not None else ""
+        if first_ref_id:
+            matched_tcc = next((el for el in tccs if (el.get("id") or "").strip() == first_ref_id), None)
             if matched_tcc is not None:
                 tcc = matched_tcc
             else:
                 logger.warning(
-                    "RDML sole run references thermalCyclingConditionsId='%s', which is not present in file; "
+                    "RDML first run references thermalCyclingConditionsId='%s', which is not present in file; "
                     "omitting mismatched protocol.",
-                    sole_ref_id,
+                    first_ref_id,
                 )
                 return ProtocolModel()
     lid_el = tcc.find(f"{ns}lidTemperature")
