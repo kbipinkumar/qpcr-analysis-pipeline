@@ -196,7 +196,7 @@ def test_rdml_melt_endpoint_scoped_to_experiment(tmp_path, caplog):
     caplog.clear()
     with caplog.at_level("WARNING", logger="qpcr_pipeline"):
         m_mis = extract_protocol_model(rdml_mismatch)
-    assert m_mis.stages[0].steps[0].melt_end_temp is None
+    assert m_mis.stages == []
     assert any("other" in r.message.lower() for r in caplog.records)
 
 

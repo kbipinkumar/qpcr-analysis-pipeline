@@ -417,7 +417,8 @@ def _run(args: argparse.Namespace) -> None:
                         raise InputError("Probit LoD requested (--lod-method probit|both) requires statsmodels; install with: pip install -e \".[probit]\"")
 
                     wells_raw = merge_concentrations(
-                        wells_raw, design_info, warnings_out=meta.get("warnings"), validate_curves=not no_sc,
+                        wells_raw, design_info, warnings_out=meta.get("warnings"),
+                        validate_curves=not no_sc, use_reserved_raw=bool(target_assignments),
                     )
                     df_wells = pd.DataFrame([{k: v for k, v in w.items() if k not in ("cycs", "fls", "tmps", "dflt")} for w in wells_raw])
                     if wells_raw:

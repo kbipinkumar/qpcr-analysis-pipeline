@@ -112,9 +112,29 @@ def _extract_rdml_protocol(zf: zipfile.ZipFile, names: set[str]) -> ProtocolMode
     xml_name = [n for n in names if n.endswith(".xml")][0]
     root = ET.fromstring(zf.read(xml_name))
     ns = "{http://www.rdml.org}"
-    tcc = root.find(f"{ns}thermalCyclingConditions")
-    if tcc is None:
+    tccs = root.findall(f"{ns}thermalCyclingConditions")
+    if not tccs:
         return ProtocolModel()
+    all_runs: List[ET.Element] = [
+        run_el
+        for exp_el in root.findall(f"{ns}experiment")
+        for run_el in exp_el.findall(f"{ns}run")
+    ]
+    tcc = tccs[0]
+    if len(all_runs) == 1:
+        ref_el = all_runs[0].find(f"{ns}thermalCyclingConditionsId")
+        sole_ref_id = (ref_el.get("id") or "").strip() if ref_el is not None else ""
+        if sole_ref_id:
+            matched_tcc = next((el for el in tccs if (el.get("id") or "").strip() == sole_ref_id), None)
+            if matched_tcc is not None:
+                tcc = matched_tcc
+            else:
+                logger.warning(
+                    "RDML sole run references thermalCyclingConditionsId='%s', which is not present in file; "
+                    "omitting mismatched protocol.",
+                    sole_ref_id,
+                )
+                return ProtocolModel()
     lid_el = tcc.find(f"{ns}lidTemperature")
     lid = (lid_el.text or "").strip() if lid_el is not None else None
     lid = lid or None
@@ -122,14 +142,11 @@ def _extract_rdml_protocol(zf: zipfile.ZipFile, names: set[str]) -> ProtocolMode
     # Scope <mdp> melt readings to the experiment/runs referencing this thermalCyclingConditions.
     tcc_id = (tcc.get("id") or "").strip()
     scoped_runs: List[ET.Element] = []
-    all_runs: List[ET.Element] = []
-    for exp_el in root.findall(f"{ns}experiment"):
-        for run_el in exp_el.findall(f"{ns}run"):
-            all_runs.append(run_el)
-            ref_el = run_el.find(f"{ns}thermalCyclingConditionsId")
-            ref_id = (ref_el.get("id") or "").strip() if ref_el is not None else ""
-            if tcc_id and ref_id == tcc_id:
-                scoped_runs.append(run_el)
+    for run_el in all_runs:
+        ref_el = run_el.find(f"{ns}thermalCyclingConditionsId")
+        ref_id = (ref_el.get("id") or "").strip() if ref_el is not None else ""
+        if tcc_id and ref_id == tcc_id:
+            scoped_runs.append(run_el)
     ambiguous_melt_scope = False
     if not scoped_runs:
         if len(all_runs) == 1:

@@ -422,6 +422,13 @@ def plot_oligo_combined(
         )
     fig.tight_layout(rect=[0, bot_rect, 1, 0.95])
     stem = safe_filename_part(oligo)
-    if reserved_stems and stem in reserved_stems:
-        stem = f"Target_{stem}"
+    if reserved_stems is not None:
+        if stem in reserved_stems:
+            cand = f"Target_{stem}"
+            suffix_n = 2
+            while cand in reserved_stems:
+                cand = f"Target_{stem}_{suffix_n}"
+                suffix_n += 1
+            stem = cand
+        reserved_stems.add(stem)
     return save_dual(fig, png_dir, svg_dir, base_name, stem)

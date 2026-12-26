@@ -61,10 +61,15 @@ def merge_concentrations(
     warnings_out: Optional[List[str]] = None,
     *,
     validate_curves: bool = True,
+    use_reserved_raw: bool = True,
 ) -> List[Dict[str, Any]]:
     """Merge .md sample concentrations/Curve_IDs with authoritative run-file quantities."""
     entries = (design_info or {}).get("sample_concentrations") or []
-    reserved_raw = {str(w.get("Raw_Target") or "").strip() for w in wells if w.get("Raw_Target")}
+    reserved_raw = (
+        {str(w.get("Raw_Target") or "").strip() for w in wells if w.get("Raw_Target")}
+        if use_reserved_raw
+        else set()
+    )
     for w in wells:
         w.setdefault("Concentration", np.nan)
         w.setdefault("Conc_Unit", None)

@@ -668,9 +668,25 @@ def test_arch_review_fixes(tmp_path):
     san = sanitize_csv_dataframe(pd.DataFrame({"label": ["=SUM(A1)", "+CMD", "-1.5", "@foo", "ok"]}))
     assert list(san["label"]) == ["'=SUM(A1)", "'+CMD", "-1.5", "'@foo", "ok"]
 
-    # 4) plot_oligo_combined avoids overwriting reserved figure stems like PCR_Cycle
+    # 4) plot_oligo_combined allocates distinct stems across PCR_Cycle and Target_PCR_Cycle
     png_d = tmp_path / "png"; svg_d = tmp_path / "svg"
     png_d.mkdir(); svg_d.mkdir()
-    wells = [{"Well": "A1", "Oligo_Combination": "PCR_Cycle", "Annealing_Temp_C": 60.0, "Template": "S1", "cycs": [1, 2], "fls": [1.0, 2.0], "tmps": [], "dflt": []}]
-    out_p = plot_oligo_combined("PCR_Cycle", wells, png_d, svg_d, "run", {"S1": "#00897B"}, reserved_stems={"PCR_Cycle"})
-    assert out_p.stem == "run - Target_PCR_Cycle"
+    reserved = {"PCR_Cycle"}
+    wells1 = [{"Well": "A1", "Oligo_Combination": "PCR_Cycle", "Annealing_Temp_C": 60.0, "Template": "S1", "cycs": [1, 2], "fls": [1.0, 2.0], "tmps": [], "dflt": []}]
+    wells2 = [{"Well": "A2", "Oligo_Combination": "Target_PCR_Cycle", "Annealing_Temp_C": 60.0, "Template": "S1", "cycs": [1, 2], "fls": [1.0, 2.0], "tmps": [], "dflt": []}]
+    out_p1 = plot_oligo_combined("PCR_Cycle", wells1, png_d, svg_d, "run", {"S1": "#00897B"}, reserved_stems=reserved)
+    out_p2 = plot_oligo_combined("Target_PCR_Cycle", wells2, png_d, svg_d, "run", {"S1": "#00897B"}, reserved_stems=reserved)
+    assert out_p1.stem == "run - Target_PCR_Cycle"
+    assert out_p2.stem != out_p1.stem
+
+    # 5) Legacy merge_concentrations (use_reserved_raw=False) preserves mapped-name match
+    from qpcr_pipeline.standard_curve import merge_concentrations
+    leg_wells = [
+        {"Well": "A1", "Template": "S1", "Oligo_Combination": "T_B", "Raw_Target": "T_A"},
+        {"Well": "A2", "Template": "S1", "Oligo_Combination": "Disp B", "Raw_Target": "T_B"},
+    ]
+    leg_out = merge_concentrations(
+        leg_wells, {"sample_concentrations": [{"sample": "S1", "target": "T_B", "concentration": 50.0, "unit": "copies/ul"}]},
+        validate_curves=False, use_reserved_raw=False,
+    )
+    assert leg_out[0]["Concentration"] == pytest.approx(50.0)
