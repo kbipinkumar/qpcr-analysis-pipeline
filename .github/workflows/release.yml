@@ -20,37 +20,167 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install package non-editably
-        run: pip install .
-
-      - name: Generate expected_release.json and release notes
+      - name: Validate release tag format
+        id: tag
         run: |
           python - <<'EOF'
+          import os
+          import re
+
+          tag = os.environ["GITHUB_REF_NAME"]
+          if not re.fullmatch(r"v\d+\.\d+\.\d+(?:(?:a|b|rc)\d+)?(?:\.post\d+)?", tag):
+              raise SystemExit(f"Invalid release tag format (expected PEP 440 vX.Y.Z): {tag!r}")
+          expected_version = tag[1:]
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"version={expected_version}\n")
+          print(f"Validated tag {tag} -> version {expected_version}")
+          EOF
+
+      - name: Build wheel and sdist
+        run: |
+          python -m pip install --upgrade build
+          python -m build
+          ls -la dist/
+
+      - name: Verify built artifacts match release tag
+        env:
+          EXPECTED_VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          python - <<'EOF'
+          import os
+          from pathlib import Path
+          import zipfile
+
+          expected = os.environ["EXPECTED_VERSION"]
+          dist = Path("dist")
+          wheels = sorted(dist.glob("*.whl"))
+          sdists = sorted(dist.glob("*.tar.gz"))
+          if len(wheels) != 1:
+              raise SystemExit(f"Expected exactly 1 wheel in dist/, found: {wheels}")
+          if len(sdists) != 1:
+              raise SystemExit(f"Expected exactly 1 sdist in dist/, found: {sdists}")
+
+          whl = wheels[0]
+          sdist = sdists[0]
+          if f"-{expected}-" not in whl.name:
+              raise SystemExit(f"Wheel filename {whl.name!r} does not contain version {expected!r}")
+          if not sdist.name.endswith(f"-{expected}.tar.gz"):
+              raise SystemExit(f"Sdist filename {sdist.name!r} does not match version {expected!r}")
+
+          with zipfile.ZipFile(whl) as zf:
+              meta_names = [n for n in zf.namelist() if n.endswith(".dist-info/METADATA")]
+              if len(meta_names) != 1:
+                  raise SystemExit(f"Expected 1 METADATA in wheel, found: {meta_names}")
+              meta_text = zf.read(meta_names[0]).decode("utf-8")
+              version_lines = [l for l in meta_text.splitlines() if l.startswith("Version: ")]
+              if version_lines != [f"Version: {expected}"]:
+                  raise SystemExit(f"Unexpected wheel metadata version: {version_lines!r} (expected {expected!r})")
+
+          print(f"Verified wheel={whl.name} sdist={sdist.name} version={expected}")
+          EOF
+
+      - name: Smoke-test core wheel install and generate expected_release.json
+        env:
+          EXPECTED_VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          WHL="$(ls "${GITHUB_WORKSPACE}"/dist/*.whl)"
+          python -m venv /tmp/core-wheel-venv
+          /tmp/core-wheel-venv/bin/python -m pip install "${WHL}"
+          (
+            cd /tmp
+            /tmp/core-wheel-venv/bin/qpcr-analyze --version
+            /tmp/core-wheel-venv/bin/python - <<'EOF'
           import importlib.metadata
           import json
+          import os
           from pathlib import Path
           import qpcr_pipeline
           from qpcr_pipeline.provenance import compute_source_hash
 
+          expected = os.environ["EXPECTED_VERSION"]
           pkg_dir = Path(qpcr_pipeline.__file__).resolve().parent
-          tree_sha = compute_source_hash(pkg_dir)["tree_sha256"]
-          version = importlib.metadata.version("qpcr-analysis-pipeline")
-          payload = {"version": version, "tree_sha256": tree_sha, "allow_editable": False}
-          Path("expected_release.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+          if "site-packages" not in pkg_dir.parts:
+              raise SystemExit(f"Expected installed wheel in site-packages, got: {pkg_dir}")
 
+          dist_version = importlib.metadata.version("qpcr-analysis-pipeline")
+          pkg_version = qpcr_pipeline.__version__
+          if dist_version != expected or pkg_version != expected:
+              raise SystemExit(
+                  f"Version mismatch: expected={expected!r}, metadata={dist_version!r}, __version__={pkg_version!r}"
+              )
+          if ".dev" in dist_version or "+" in dist_version:
+              raise SystemExit(f"Release version must not be dev/local: {dist_version!r}")
+
+          tree_sha = compute_source_hash(pkg_dir)["tree_sha256"]
+          workspace = Path(os.environ["GITHUB_WORKSPACE"])
+          payload = {"version": dist_version, "tree_sha256": tree_sha, "allow_editable": False}
+          (workspace / "expected_release.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+          print(f"Generated expected_release.json: version={dist_version} tree_sha256={tree_sha}")
+          EOF
+          )
+
+      - name: Test wheel with [test] extras using pytest
+        env:
+          EXPECTED_VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          WHL="$(ls "${GITHUB_WORKSPACE}"/dist/*.whl)"
+          python -m venv /tmp/test-wheel-venv
+          /tmp/test-wheel-venv/bin/python -m pip install "${WHL}[test]"
+          (
+            cd /tmp
+            /tmp/test-wheel-venv/bin/python -c "import qpcr_pipeline; assert 'site-packages' in qpcr_pipeline.__file__, qpcr_pipeline.__file__"
+            /tmp/test-wheel-venv/bin/python -m pytest "${GITHUB_WORKSPACE}/tests" -q
+          )
+
+      - name: Generate SHA256SUMS.txt and release notes
+        env:
+          EXPECTED_VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          python - <<'EOF'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+
+          tag = os.environ["GITHUB_REF_NAME"]
+          repo = os.environ["GITHUB_REPOSITORY"]
+          version = os.environ["EXPECTED_VERSION"]
+          expected_rel = json.loads(Path("expected_release.json").read_text(encoding="utf-8"))
+          tree_sha = expected_rel["tree_sha256"]
+
+          whl = next(Path("dist").glob("*.whl"))
+          sdist = next(Path("dist").glob("*.tar.gz"))
+          artifacts = [whl, sdist, Path("expected_release.json")]
+
+          sums_lines = []
+          for path in artifacts:
+              digest = hashlib.sha256(path.read_bytes()).hexdigest()
+              sums_lines.append(f"{digest}  {path.name}")
+          Path("SHA256SUMS.txt").write_text("\n".join(sums_lines) + "\n", encoding="utf-8")
+
+          whl_url = f"https://github.com/{repo}/releases/download/{tag}/{whl.name}"
           notes = (
               f"Release `{version}`\n\n"
               f"- `tree_sha256`: `{tree_sha}`\n"
+              f"- **Install from wheel**:\n"
+              f"  ```bash\n"
+              f"  pip install {whl_url}\n"
+              f"  ```\n"
+              f"  Optional extras (`[telemetry]`, `[probit]`) can be installed by downloading `{whl.name}` and running `pip install {whl.name}[telemetry]` (or `[probit]`).\n"
               f"- Attach/copy `expected_release.json` into your `qpcr-analysis` skill folder "
               f"(see `.agents/skills/qpcr-analysis/SETUP_NOTES.md`).\n"
           )
           Path("release_notes.md").write_text(notes, encoding="utf-8")
           EOF
 
-      - name: Create GitHub Release with expected_release.json
+      - name: Create GitHub Release with wheel, sdist, checksums, and expected_release.json
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "${GITHUB_REF_NAME}" expected_release.json \
+          gh release create "${GITHUB_REF_NAME}" \
+            dist/*.whl \
+            dist/*.tar.gz \
+            expected_release.json \
+            SHA256SUMS.txt \
             --title "${GITHUB_REF_NAME}" \
             --notes-file release_notes.md

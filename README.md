@@ -40,10 +40,17 @@ pip install -e .
 
 If dependencies are already installed in an offline environment, you can pass `--no-build-isolation --no-deps` to `pip install -e .`.
 
-Package versions are derived automatically from Git tags (`vX.Y.Z`) via `setuptools-scm` (generating `qpcr_pipeline/_version.py` on build) and live `git describe` in editable checkouts. Create a release tag with:
+Pre-built release wheels (`.whl`), source distributions (`.tar.gz`), `SHA256SUMS.txt`, and `expected_release.json` are attached to every GitHub Release when a `vX.Y.Z` tag is pushed.
+
+```bash
+pip install https://github.com/kbipinkumar/qpcr-analysis-pipeline/releases/download/vX.Y.Z/qpcr_analysis_pipeline-X.Y.Z-py3-none-any.whl
+```
+
+Package versions are derived automatically from Git tags (`vX.Y.Z`) via `setuptools-scm` (generating `qpcr_pipeline/_version.py` on build) and live `git describe` in editable checkouts. Create and push a release tag with:
 
 ```powershell
 git tag -a v0.2.0 -m "Release v0.2.0"
+git push origin v0.2.0
 ```
 
 ## Usage

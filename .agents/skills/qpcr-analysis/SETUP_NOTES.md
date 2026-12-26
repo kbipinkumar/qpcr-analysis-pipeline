@@ -11,6 +11,24 @@ These steps are for you to run manually to provision a locked-down, non-editable
 
 Keep any editable development clone separate from the operator environment.
 
+### Option A: Install from the GitHub Release Wheel (Recommended)
+
+Download `qpcr_analysis_pipeline-X.Y.Z-py3-none-any.whl` (and optionally `SHA256SUMS.txt` and `expected_release.json`) from the GitHub Release for tag `vX.Y.Z`, then install it into a dedicated venv:
+
+```powershell
+# Windows (PowerShell)
+python -m venv C:\path\to\qpcr-operator-venv
+C:\path\to\qpcr-operator-venv\Scripts\python.exe -m pip install qpcr_analysis_pipeline-X.Y.Z-py3-none-any.whl
+```
+
+```bash
+# Linux (bash)
+python3 -m venv ~/qpcr-operator-venv
+~/qpcr-operator-venv/bin/python -m pip install qpcr_analysis_pipeline-X.Y.Z-py3-none-any.whl
+```
+
+### Option B: Install from a Tagged Source Checkout
+
 ```powershell
 # Windows (PowerShell)
 git clone https://github.com/kbipinkumar/qpcr-analysis-pipeline.git C:\path\to\qpcr-release-checkout
