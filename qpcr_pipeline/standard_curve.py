@@ -29,12 +29,22 @@ def _canon_unit(unit: Optional[str]) -> Optional[str]:
     return norm
 
 
-def _match_md_entry(well: Dict[str, Any], entries: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+def _match_md_entry(
+    well: Dict[str, Any],
+    entries: List[Dict[str, Any]],
+    reserved_raw_targets: Optional[set[str]] = None,
+) -> Optional[Dict[str, Any]]:
     sample = str(well.get("Template") or "").strip()
     target = str(well.get("Oligo_Combination") or "").strip()
     raw_target = str(well.get("Raw_Target") or "").strip()
     if target:
-        exact_disp = [e for e in entries if e["sample"] == sample and e.get("target") == target]
+        reserved = reserved_raw_targets or set()
+        exact_disp = [
+            e for e in entries
+            if e["sample"] == sample
+            and e.get("target") == target
+            and (e.get("target") == raw_target or e.get("target") not in reserved)
+        ]
         if exact_disp:
             return exact_disp[0]
     if raw_target:
@@ -54,13 +64,14 @@ def merge_concentrations(
 ) -> List[Dict[str, Any]]:
     """Merge .md sample concentrations/Curve_IDs with authoritative run-file quantities."""
     entries = (design_info or {}).get("sample_concentrations") or []
+    reserved_raw = {str(w.get("Raw_Target") or "").strip() for w in wells if w.get("Raw_Target")}
     for w in wells:
         w.setdefault("Concentration", np.nan)
         w.setdefault("Conc_Unit", None)
         w.setdefault("Conc_Source", "not_recorded")
         w.setdefault("Curve_ID", None)
 
-        entry = _match_md_entry(w, entries) if entries else None
+        entry = _match_md_entry(w, entries, reserved_raw_targets=reserved_raw) if entries else None
         if entry is None:
             continue
 

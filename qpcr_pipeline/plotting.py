@@ -357,6 +357,7 @@ def plot_oligo_combined(
     svg_dir: Path,
     base_name: str,
     color_map: Dict[str, str],
+    reserved_stems: Optional[Set[str]] = None,
 ) -> Path:
     """Generate multi-temperature combined Amplification & Melt curves for one oligo."""
     sub_wells = [w for w in wells if w["Oligo_Combination"] == oligo]
@@ -420,4 +421,7 @@ def plot_oligo_combined(
             ncol=ncol_leg, frameon=True, fontsize=8.5,
         )
     fig.tight_layout(rect=[0, bot_rect, 1, 0.95])
-    return save_dual(fig, png_dir, svg_dir, base_name, safe_filename_part(oligo))
+    stem = safe_filename_part(oligo)
+    if reserved_stems and stem in reserved_stems:
+        stem = f"Target_{stem}"
+    return save_dual(fig, png_dir, svg_dir, base_name, stem)

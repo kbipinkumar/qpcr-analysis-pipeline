@@ -89,7 +89,7 @@ def format_target_assignments_md(
     enriched_df: Optional[pd.DataFrame] = None,
 ) -> str:
     """Format Table A+B reaction setup, derived final concentrations, and split pivot tables in Markdown."""
-    vol_unit = assignments.get("vol_unit") or "µl"
+    vol_unit = assignments.get("vol_unit") or "unit n/r"
     rxn_vol = assignments.get("rxn_vol")
     vol_lbl = f" ({_fmt_num(rxn_vol)} {vol_unit} / reaction)" if rxn_vol else ""
     common_rows, variable_rows = split_recipe_common_and_variable(assignments)
@@ -175,7 +175,7 @@ def format_target_assignments_tex(
     tex_escape: Callable[[str], str],
 ) -> str:
     """Format Table A+B reaction setup, derived final concentrations, and split pivots in LaTeX."""
-    vol_unit = assignments.get("vol_unit") or "µl"
+    vol_unit = assignments.get("vol_unit") or "unit n/r"
     common_rows, variable_rows = split_recipe_common_and_variable(assignments)
     lines: List[str] = [r"\subsection*{Reaction Setup Recipe (Table A + Table B)}"]
     if common_rows:
@@ -250,7 +250,7 @@ def format_target_assignments_typst(
     typst_table: Callable[..., str],
 ) -> str:
     """Format Table A+B reaction setup, derived final concentrations, and split pivots in Typst."""
-    vol_unit = assignments.get("vol_unit") or "µl"
+    vol_unit = assignments.get("vol_unit") or "unit n/r"
     common_rows, variable_rows = split_recipe_common_and_variable(assignments)
     blocks: List[str] = ["\n= Reaction Setup Recipe (Table A + Table B)\n"]
     if common_rows:

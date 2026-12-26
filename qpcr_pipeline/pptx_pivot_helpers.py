@@ -217,7 +217,7 @@ def _fixed_and_varying_for_group(
     members: List[str],
     enriched_df: Optional[pd.DataFrame] = None,
 ) -> Tuple[str, List[Dict[str, Any]]]:
-    vol_unit = assignments.get("vol_unit") or "µl"
+    vol_unit = assignments.get("vol_unit") or "unit n/r"
     volumes = assignments["volumes"]
     final_concs = assignments["final_concs"]
     assigned_keys = [
@@ -255,7 +255,7 @@ def build_reaction_setup_slides(
 ) -> int:
     """Add Table A+B reaction setup slide and chunked raw Component x Target matrix slides."""
     common_rows, variable_rows = split_recipe_common_and_variable(assignments)
-    vol_unit = assignments.get("vol_unit") or "µl"
+    vol_unit = assignments.get("vol_unit") or "unit n/r"
     rxn_vol = assignments.get("rxn_vol")
     vol_txt = f"{_fmt_num(rxn_vol)} {vol_unit}" if rxn_vol else "reaction"
 

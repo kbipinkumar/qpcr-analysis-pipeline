@@ -303,7 +303,7 @@ def build_target_display_names(
     components: List[Dict[str, Any]] = assignments["components"]
     volumes: Dict[str, Dict[str, float]] = assignments["volumes"]
     final_concs: Dict[str, Dict[str, Optional[float]]] = assignments["final_concs"]
-    vol_unit: str = assignments.get("vol_unit") or "µl"
+    vol_unit: Optional[str] = assignments.get("vol_unit")
 
     comp_by_label = {c["raw_label"]: c for c in components}
     oligo_labels = [c["raw_label"] for c in components if c["class"] == "oligo"]
@@ -334,7 +334,8 @@ def build_target_display_names(
             bname = comp_by_label[lbl]["base_name"]
             peer_vals = {round(volumes[p].get(lbl, 0.0), 6) for p in peers if volumes[p].get(lbl, 0.0) > 0}
             if len(peer_vals) > 1:
-                oligo_parts.append(f"{bname} ({_fmt_num(v)} {vol_unit})")
+                u_sfx = f" {vol_unit}" if vol_unit else ""
+                oligo_parts.append(f"{bname} ({_fmt_num(v)}{u_sfx})")
             else:
                 oligo_parts.append(bname)
 
@@ -344,7 +345,8 @@ def build_target_display_names(
             if v <= 0:
                 continue
             bname = comp_by_label[lbl]["base_name"]
-            add_parts.append(f"{bname} {_fmt_num(v)} {vol_unit}")
+            u_sfx = f" {vol_unit}" if vol_unit else ""
+            add_parts.append(f"{bname} {_fmt_num(v)}{u_sfx}")
 
         base_disp = " + ".join(oligo_parts) if oligo_parts else t
         if add_parts:
@@ -464,7 +466,7 @@ def enrich_summary_with_assignments(
     oligo_sets = assignments["oligo_sets"]
     volumes = assignments["volumes"]
     final_concs = assignments["final_concs"]
-    vol_unit = assignments.get("vol_unit") or "µl"
+    vol_unit = assignments.get("vol_unit") or "unit n/r"
 
     raw_targets: List[str] = []
     assignment_keys: List[str] = []
@@ -540,6 +542,30 @@ def build_component_pivot_df(enriched_df: pd.DataFrame) -> pd.DataFrame:
         if col not in out_df.columns:
             out_df[col] = None
     return out_df[ordered_cols]
+
+
+_CSV_FORMULA_PREFIXES = ("=", "+", "-", "@")
+
+
+def sanitize_csv_dataframe(df: pd.DataFrame) -> pd.DataFrame:
+    """Prefix text cells starting with spreadsheet formula characters with a single quote."""
+    if df.empty:
+        return df
+    out = df.copy()
+    for col in out.columns:
+        if pd.api.types.is_string_dtype(out[col]) or out[col].dtype == object:
+            def _esc(val: Any) -> Any:
+                if not isinstance(val, str) or not val:
+                    return val
+                if val.startswith(_CSV_FORMULA_PREFIXES):
+                    try:
+                        float(val)
+                        return val
+                    except ValueError:
+                        return f"'{val}"
+                return val
+            out[col] = out[col].map(_esc)
+    return out
 
 
 def parse_target_assignments_from_md(

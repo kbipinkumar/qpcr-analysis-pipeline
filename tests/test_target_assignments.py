@@ -630,3 +630,47 @@ def test_rxn_vol_normalized_to_component_vol_unit():
     assert ta["vol_unit"] == "µl"
     assert ta["rxn_vol"] == pytest.approx(10.0)
     assert ta["final_concs"]["Target 1"]["Primer 1 (10 µM)"] == pytest.approx(0.4)
+
+
+def test_arch_review_fixes(tmp_path):
+    from qpcr_pipeline.plotting import plot_oligo_combined
+    from qpcr_pipeline.standard_curve import _match_md_entry
+    from qpcr_pipeline.target_assignments import sanitize_csv_dataframe
+    from qpcr_pipeline.target_report_sections import format_target_assignments_md
+
+    # 1) Unknown vol_unit preserved as unit n/r (never silently µl)
+    ta_none = parse_target_assignments_table(
+        ["Component", "Target 1"],
+        [["Primer 1 (10 µM)", "0.4"], ["Total", "10"]],
+    )
+    assert ta_none["vol_unit"] is None
+    enr = enrich_summary_with_assignments(
+        pd.DataFrame([{
+            "Oligo_Combination": ta_none["display_names"]["Target 1"], "Annealing_Temp_C": 60.0,
+            "Template": "S1", "Replicates_Amplified": "3/3", "Amp_Pct": 100.0,
+            "Mean_Cq": 20.0, "SD_Cq": 0.1, "Mean_Tm_C": 82.0, "SD_Tm_C": 0.1,
+        }]),
+        ta_none,
+    )
+    assert "Primer 1 (10 µM) [unit n/r]" in enr.columns
+    assert "µl" not in format_target_assignments_md(ta_none, enr)
+
+    # 2) _match_md_entry prevents a renamed target from stealing another target's raw concentration row
+    entries = [
+        {"sample": "S1", "target": "T_B", "conc": 50.0},
+    ]
+    w_renamed = {"Template": "S1", "Oligo_Combination": "T_B", "Raw_Target": "T_A"}
+    w_owner = {"Template": "S1", "Oligo_Combination": "Disp B", "Raw_Target": "T_B"}
+    assert _match_md_entry(w_renamed, entries, reserved_raw_targets={"T_A", "T_B"}) is None
+    assert _match_md_entry(w_owner, entries, reserved_raw_targets={"T_A", "T_B"})["conc"] == 50.0
+
+    # 3) sanitize_csv_dataframe neutralizes formula prefixes while preserving numeric strings
+    san = sanitize_csv_dataframe(pd.DataFrame({"label": ["=SUM(A1)", "+CMD", "-1.5", "@foo", "ok"]}))
+    assert list(san["label"]) == ["'=SUM(A1)", "'+CMD", "-1.5", "'@foo", "ok"]
+
+    # 4) plot_oligo_combined avoids overwriting reserved figure stems like PCR_Cycle
+    png_d = tmp_path / "png"; svg_d = tmp_path / "svg"
+    png_d.mkdir(); svg_d.mkdir()
+    wells = [{"Well": "A1", "Oligo_Combination": "PCR_Cycle", "Annealing_Temp_C": 60.0, "Template": "S1", "cycs": [1, 2], "fls": [1.0, 2.0], "tmps": [], "dflt": []}]
+    out_p = plot_oligo_combined("PCR_Cycle", wells, png_d, svg_d, "run", {"S1": "#00897B"}, reserved_stems={"PCR_Cycle"})
+    assert out_p.stem == "run - Target_PCR_Cycle"

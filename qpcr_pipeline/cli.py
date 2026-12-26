@@ -50,6 +50,7 @@ from qpcr_pipeline.target_assignments import (
     build_component_pivot_df,
     enrich_summary_with_assignments,
     resolve_assignment_target,
+    sanitize_csv_dataframe,
 )
 from qpcr_pipeline.telemetry import extract_telemetry
 from qpcr_pipeline.thresholds import DEFAULT_THRESHOLDS
@@ -479,9 +480,10 @@ def _run(args: argparse.Namespace) -> None:
                         pivot_df = build_component_pivot_df(enriched_summary_df)
                         enriched_csv = dirs["csv"] / f"{base_name}_summary_enriched.csv"
                         pivot_csv = dirs["csv"] / f"{base_name}_component_pivot.csv"
-                        atomic_write_text(enriched_csv, enriched_summary_df.to_csv(index=False))
-                        atomic_write_text(pivot_csv, pivot_df.to_csv(index=False))
-                        written_files.extend([enriched_csv, pivot_csv])
+                        atomic_write_text(enriched_csv, sanitize_csv_dataframe(enriched_summary_df).to_csv(index=False))
+                        written_files.append(enriched_csv)
+                        atomic_write_text(pivot_csv, sanitize_csv_dataframe(pivot_df).to_csv(index=False))
+                        written_files.append(pivot_csv)
                     if quant_active and curve_df is not None:
                         sc_csv = dirs["csv"] / f"{base_name}_standard_curve.csv"
                         atomic_write_text(sc_csv, curve_df.to_csv(index=False))
@@ -557,9 +559,17 @@ def _run(args: argparse.Namespace) -> None:
                             )
                             if cycle_diagram_png is not None:
                                 written_files.extend([cycle_diagram_png, dirs["svg"] / f"{cycle_diagram_png.stem}.svg"])
+                        reserved_stems = {"Cq_Comparison", "PCR_Cycle", "Control_Summary"}
+                        for p in [cq_png, *control_chart_pngs] + ([cycle_diagram_png] if cycle_diagram_png else []):
+                            prefix_s = f"{base_name} - "
+                            if p.stem.startswith(prefix_s):
+                                reserved_stems.add(p.stem[len(prefix_s):])
                         for oligo in list(dict.fromkeys(df_wells["Oligo_Combination"])):
                             current_target = dirs["png"] / f"{base_name} - {oligo}.png"
-                            ol_png = plot_oligo_combined(oligo, wells_raw, dirs["png"], dirs["svg"], base_name, color_map)
+                            ol_png = plot_oligo_combined(
+                                oligo, wells_raw, dirs["png"], dirs["svg"], base_name, color_map,
+                                reserved_stems=reserved_stems,
+                            )
                             written_files.extend([ol_png, dirs["svg"] / f"{ol_png.stem}.svg"])
                         if quant_active and curve_df is not None:
                             qcq_png = plot_quant_cq_comparison(df_wells, dirs["png"], dirs["svg"], base_name, thresholds=DEFAULT_THRESHOLDS, written_files=written_files)
