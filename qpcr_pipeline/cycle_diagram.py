@@ -251,7 +251,7 @@ def plot_cycle_diagram(
             ax.text((stage_x0 + x_cur) / 2.0, y_bot / 2.0, f"×{stage.repeat}", ha="center", va="center", fontsize=9.8, fontweight="bold", color=_TEXT_DARK, zorder=5)
         elif has_melt:
             mx = (stage_x0 + x_cur) / 2.0
-            melt_lbl = "Stepped" if any(step.melt and step.temp_change for step in stage.steps) else "Continuous"
+            melt_lbl = "Stepped" if any(step.melt and step.temp_change for step in stage.steps) else "Melt"
             ax.text(mx, y_bot / 2.0, melt_lbl, ha="center", va="center", fontsize=9.5, fontweight="bold", color=_ICON_BLUE, zorder=5)
             ax.plot([mx - 0.34, mx + 0.34], [y_bot / 2.0 - 0.022, y_bot / 2.0 - 0.022], color=_ICON_BLUE, linewidth=0.9, zorder=5)
 
